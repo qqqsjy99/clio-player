@@ -2,11 +2,20 @@
 // Copyright 2026 btm_m
 package btm.m.auraplayer.ui.navigation
 
+import android.os.Build
 import android.os.SystemClock
+import android.os.VibrationAttributes
+import android.os.VibrationEffect
+import android.os.VibratorManager
+import android.provider.Settings
+import android.view.HapticFeedbackConstants
+import android.view.View
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.MutatorMutex
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -38,6 +47,7 @@ import com.kyant.backdrop.RuntimeShader
 import com.kyant.backdrop.asComposeShader
 import com.kyant.backdrop.isRuntimeShaderSupported
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
@@ -45,6 +55,24 @@ import kotlinx.coroutines.launch
 import kotlin.math.abs
 
 // Adapted from the Backdrop catalog's Apache-2.0 LiquidBottomTabs interaction helpers.
+internal val LocalMainNavigationEnabled = androidx.compose.runtime.staticCompositionLocalOf<Boolean?> { null }
+
+private val navigationTick = VibrationEffect.createOneShot(16L, 112)
+private val navigationTickAttributes = VibrationAttributes.createForUsage(VibrationAttributes.USAGE_TOUCH)
+
+internal fun View.performLightNavigationTick() {
+    if (!isHapticFeedbackEnabled) return
+    if (Settings.System.getInt(context.contentResolver, Settings.System.HAPTIC_FEEDBACK_ENABLED, 1) == 0) return
+    val vibrator = context.getSystemService(VibratorManager::class.java)?.defaultVibrator
+    if (vibrator?.hasAmplitudeControl() == true) {
+        vibrator.vibrate(navigationTick, navigationTickAttributes)
+        return
+    }
+    val feedback = if (Build.VERSION.SDK_INT >= 34) HapticFeedbackConstants.SEGMENT_FREQUENT_TICK
+        else HapticFeedbackConstants.TEXT_HANDLE_MOVE
+    performHapticFeedback(feedback)
+}
+
 internal class DampedDragAnimation(
     private val animationScope: CoroutineScope,
     initialValue: Float,
@@ -57,8 +85,10 @@ internal class DampedDragAnimation(
     private val awaitTargetBeforeRelease: Boolean = true,
     private val followFingerImmediately: Boolean = false,
     private val onTap: (DampedDragAnimation.(size: IntSize, position: Offset) -> Unit)? = null,
+    private val onDown: (DampedDragAnimation.(size: IntSize, position: Offset) -> Unit)? = null,
     private val onDragStarted: (DampedDragAnimation.(size: IntSize, position: Offset) -> Unit)? = null,
     private val onDragCancelled: (DampedDragAnimation.() -> Unit)? = null,
+    private val quickTap: Boolean = false,
 ) {
     private val valueAnimationSpec = spring(1f, 1000f, visibilityThreshold)
     private val velocityAnimationSpec = spring(0.5f, 300f, visibilityThreshold * 10f)
@@ -76,6 +106,8 @@ internal class DampedDragAnimation(
     var isDragging by mutableStateOf(false)
         private set
     private var directValueJob: Job? = null
+    private var tapTarget: Float? = null
+    private var pressJob: Job? = null
 
     val value: Float get() = directValue ?: valueAnimation.value
     val targetValue: Float get() = directValue ?: valueAnimation.targetValue
@@ -84,9 +116,14 @@ internal class DampedDragAnimation(
     val scaleY: Float get() = scaleYAnimation.value
     val velocity: Float get() = velocityAnimation.value
 
-    val modifier: Modifier = Modifier.pointerInput(Unit) {
+    val modifier: Modifier = Modifier.pointerInput(this) {
         inspectDragGestures(
             ignoreConsumed = followFingerImmediately,
+            startDragAfterSlop = quickTap,
+            onDown = { change ->
+                if (quickTap) press()
+                onDown?.invoke(this@DampedDragAnimation, size, change.position)
+            },
             onDragStart = { change ->
                 if (followFingerImmediately) {
                     directValueJob?.cancel()
@@ -117,7 +154,8 @@ internal class DampedDragAnimation(
     }
 
     private fun press() {
-        animationScope.launch {
+        pressJob?.cancel()
+        pressJob = animationScope.launch {
             launch { pressProgressAnimation.animateTo(1f, pressProgressAnimationSpec) }
             launch { scaleXAnimation.animateTo(pressedScale, scaleXAnimationSpec) }
             launch { scaleYAnimation.animateTo(pressedScale, scaleYAnimationSpec) }
@@ -125,7 +163,8 @@ internal class DampedDragAnimation(
     }
 
     private fun release() {
-        animationScope.launch {
+        pressJob?.cancel()
+        pressJob = animationScope.launch {
             withFrameNanos { }
             if (awaitTargetBeforeRelease && value != targetValue) {
                 val threshold = (valueRange.endInclusive - valueRange.start) * 0.025f
@@ -162,6 +201,8 @@ internal class DampedDragAnimation(
     fun animateToValue(value: Float) {
         if (followFingerImmediately) {
             if (isDragging) return // Host selection updates cannot take ownership mid-drag.
+            if (tapTarget == value && directValueJob?.isActive == true) return
+            tapTarget = null
             directValueJob?.cancel()
             directValueJob = animationScope.launch {
                 directValue?.let { valueAnimation.snapTo(it) }
@@ -177,6 +218,23 @@ internal class DampedDragAnimation(
                 if (velocity != 0f) launch { velocityAnimation.animateTo(0f, velocityAnimationSpec) }
                 release()
             }
+        }
+    }
+
+    fun selectOnTap(value: Float) {
+        if (!quickTap || !followFingerImmediately) {
+            animateToValue(value)
+            return
+        }
+        if (isDragging) return
+        val target = value.coerceIn(valueRange)
+        if (target == this.value || tapTarget == target && directValueJob?.isActive == true) return
+        directValueJob?.cancel()
+        tapTarget = target
+        directValueJob = animationScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            directValue?.let { valueAnimation.snapTo(it) }
+            directValue = null
+            valueAnimation.animateTo(target, tween(105, easing = FastOutSlowInEasing))
         }
     }
 }
@@ -266,6 +324,8 @@ internal class InteractiveHighlight(
 
 private suspend fun PointerInputScope.inspectDragGestures(
     ignoreConsumed: Boolean = false,
+    startDragAfterSlop: Boolean = false,
+    onDown: ((PointerInputChange) -> Unit)? = null,
     onDragStart: (PointerInputChange) -> Unit,
     onDragEnd: (PointerInputChange) -> Unit,
     onTap: (PointerInputChange) -> Unit = onDragEnd,
@@ -274,6 +334,42 @@ private suspend fun PointerInputScope.inspectDragGestures(
 ) {
     awaitEachGesture {
         val initialDown = awaitFirstDown(false, PointerEventPass.Initial)
+        if (startDragAfterSlop) {
+            if (initialDown.isConsumed) return@awaitEachGesture
+            onDown?.invoke(initialDown)
+            initialDown.consume()
+            val slop = viewConfiguration.touchSlop
+            var dragging = false
+            var lastPosition = initialDown.position
+            var completed = false
+            try {
+                while (true) {
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                    val change = event.changes.firstOrNull { it.id == initialDown.id } ?: break
+                    if (change.isConsumed || event.changes.any { it.id != initialDown.id && it.pressed }) break
+                    val travel = change.position - initialDown.position
+                    if (!dragging && abs(travel.y) > slop && abs(travel.y) > abs(travel.x)) break
+                    if (!dragging && abs(travel.x) >= slop) {
+                        dragging = true
+                        onDragStart(initialDown)
+                    }
+                    val delta = change.position - lastPosition
+                    if (dragging && delta != Offset.Zero) onDrag(change, delta)
+                    lastPosition = change.position
+                    change.consume()
+                    if (!change.pressed) {
+                        if (dragging) onDragEnd(change) else onTap(change)
+                        completed = true
+                        break
+                    }
+                    if (!dragging) lastPosition = initialDown.position
+                }
+            } finally {
+                if (!completed) onDragCancel()
+            }
+            return@awaitEachGesture
+        }
+        onDown?.invoke(initialDown)
         val down = awaitFirstDown(false)
         onDragStart(down)
         onDrag(initialDown, Offset.Zero)

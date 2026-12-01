@@ -23,12 +23,15 @@ class AuraApplication : Application(), SingletonImageLoader.Factory {
     lateinit var settings: AuraSettings; private set
     lateinit var cutoutRing: CutoutRingSettings; private set
     lateinit var cutoutRingController: btm.m.auraplayer.ui.CutoutRingOverlayController; private set
+    lateinit var statusLyric: btm.m.auraplayer.playback.StatusBarLyricSettings; private set
     internal lateinit var navigationMaterial: btm.m.auraplayer.ui.navigation.NavigationMaterialStore; private set
     lateinit var history: LibraryHistory; private set
     lateinit var neteaseListenStore: NeteaseListenStore; private set
     lateinit var session: SecureSession; private set
     lateinit var api: NeteaseApi; private set
     lateinit var qq: QqMusicApi; private set
+    lateinit var providers: btm.m.auraplayer.provider.AuraProviderRuntime; private set
+    lateinit var dlna: btm.m.auraplayer.cast.DlnaCastManager; private set
     @Volatile var qqEndpoint: String = ""; private set
     @Volatile var qqUin: String = ""; private set
     @Volatile var qqCookie: String = ""; private set
@@ -70,8 +73,11 @@ class AuraApplication : Application(), SingletonImageLoader.Factory {
         session.saveQq(MultiAccountStateCodec.encode(qqAccountsState))
         qqPrefs.edit().remove("qqUserId").remove("qqNickname").remove("qqAvatar").apply()
         qq = QqMusicApi({ qqEndpoint }, { qqUin }, { qqCookie }, metadataCache = sharedMetadataCache)
+        providers = btm.m.auraplayer.provider.AuraProviderRuntime(this)
+        dlna = btm.m.auraplayer.cast.DlnaCastManager(this)
         I18n.initialize(this, settings.value.language)
         cutoutRing = CutoutRingSettings(this)
+        statusLyric = btm.m.auraplayer.playback.StatusBarLyricSettings(this)
         cutoutRingController = btm.m.auraplayer.ui.CutoutRingOverlayController(this, cutoutRing)
         btm.m.auraplayer.download.MusicDownloads.resume(this)
         if (btm.m.auraplayer.widget.WidgetUpdateCoordinator.hasActiveWidgets(this)) {

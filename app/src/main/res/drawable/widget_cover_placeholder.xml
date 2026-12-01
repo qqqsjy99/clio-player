@@ -12,6 +12,6 @@
         android:gravity="center">
         <bitmap
             android:gravity="fill"
-            android:src="@drawable/ic_auraplayer_sp" />
+            android:src="@drawable/ic_clio_logo" />
     </item>
 </layer-list>

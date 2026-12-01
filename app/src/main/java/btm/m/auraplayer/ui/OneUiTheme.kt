@@ -94,6 +94,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import btm.m.auraplayer.ui.navigation.DampedDragAnimation
+import btm.m.auraplayer.ui.navigation.LocalMainNavigationEnabled
+import btm.m.auraplayer.ui.navigation.performLightNavigationTick
 import btm.m.auraplayer.ui.navigation.HostTab
 import btm.m.auraplayer.ui.player.PlayerExpressiveColors
 import dev.pascal.oneuikit.BoSwitchView
@@ -880,7 +882,9 @@ internal fun OneUiNavigationBar(
     val currentSelected = selectedIndex.intValue.coerceIn(0, tabCount - 1)
     val latestTabs by rememberUpdatedState(tabs)
     val latestSelected by rememberUpdatedState(currentSelected)
-    val dragAnimation = remember(tabCount) {
+    val navigationEnabled = LocalMainNavigationEnabled.current
+    val quickTap = navigationEnabled != null
+    val dragAnimation = remember(tabCount, quickTap) {
         DampedDragAnimation(
             animationScope = scope,
             initialValue = currentSelected.toFloat(),
@@ -888,11 +892,13 @@ internal fun OneUiNavigationBar(
             visibilityThreshold = 0.001f,
             initialScale = 1f,
             pressedScale = 0.97f,
+            quickTap = quickTap,
+            onDown = { _, _ -> if (quickTap) view.performLightNavigationTick() },
             onDragStopped = {
                 val target = targetValue.roundToInt().coerceIn(0, tabCount - 1)
                 animateToValue(target.toFloat())
                 if (target != latestSelected) {
-                    view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+                    if (!quickTap) view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
                     latestTabs[target].onClick()
                 }
             },
@@ -910,9 +916,9 @@ internal fun OneUiNavigationBar(
                 val slot = size.width.toFloat() / tabCount
                 if (slot > 0f) {
                     val target = (pos.x / slot).toInt().coerceIn(0, tabCount - 1)
-                    animateToValue(target.toFloat())
+                    selectOnTap(target.toFloat())
                     if (target != latestSelected) {
-                        view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+                        if (!quickTap) view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
                         latestTabs[target].onClick()
                     }
                 }
@@ -969,8 +975,8 @@ internal fun OneUiNavigationBar(
                             .fillMaxHeight()
                             .clickable(interactionSource = null, indication = null, role = Role.Tab) {
                                 if (index != latestSelected) {
-                                    view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
-                                    dragAnimation.animateToValue(index.toFloat())
+                                    if (!quickTap) view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+                                    dragAnimation.selectOnTap(index.toFloat())
                                     latestTabs[index].onClick()
                                 }
                             },
@@ -1004,7 +1010,7 @@ internal fun OneUiNavigationBar(
                     }
                 }
             }
-            Box(Modifier.fillMaxSize().then(dragAnimation.modifier))
+            if (navigationEnabled != false) Box(Modifier.fillMaxSize().then(dragAnimation.modifier))
         }
     }
 }

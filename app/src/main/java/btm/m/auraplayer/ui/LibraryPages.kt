@@ -1,8 +1,11 @@
 package btm.m.auraplayer.ui
 
+import android.view.HapticFeedbackConstants
+import android.icu.text.Transliterator
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
@@ -22,6 +25,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.scrollBy
@@ -47,15 +53,19 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalContext
+import android.widget.Toast
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -66,6 +76,7 @@ import androidx.compose.ui.unit.*
 import btm.m.auraplayer.AuraViewModel
 import btm.m.auraplayer.R
 import btm.m.auraplayer.data.*
+import btm.m.auraplayer.locallibrary.AlphabetIndex
 import btm.m.auraplayer.ui.navigation.InteractiveHighlight
 import btm.m.auraplayer.ui.player.findCachedArtworkMemoryEntry
 import coil3.SingletonImageLoader
@@ -443,7 +454,7 @@ fun SongRow(
 @Composable
 fun SectionTitle(title: String) { Text(title, style = MiuixTheme.textStyles.title3, fontWeight = FontWeight.Bold) }
 
-private fun LazyListScope.songRows(
+internal fun LazyListScope.songRows(
     tracks: List<Song>,
     model: AuraViewModel,
     columns: Int,
@@ -485,7 +496,7 @@ private fun LazyListScope.songRows(
 @Composable
 internal fun PermissionCard(onClick: () -> Unit) {
     SeamlessCard(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp, insideMargin = PaddingValues(18.dp)) {
-        Text(tr("permission_title", "让 Aura 找到你的音乐"), fontWeight = FontWeight.Bold)
+        Text(tr("permission_title", "让 Clio 找到你的音乐"), fontWeight = FontWeight.Bold)
         Text(tr("permission_summary", "授权读取音频后，歌曲、专辑和艺术家会自动出现在这里"), style = MiuixTheme.textStyles.body2,
             modifier = Modifier.padding(vertical = 10.dp), color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
         GlassDialogButton(onClick, colors = ButtonDefaults.buttonColorsPrimary()) { Text(tr("grant_audio", "授权读取音乐")) }
@@ -496,7 +507,6 @@ internal fun PermissionCard(onClick: () -> Unit) {
 fun SongsPage(
     model: AuraViewModel,
     padding: PaddingValues,
-    requestPermission: () -> Unit,
     selectionMode: Boolean = false,
     selectedKeys: Set<String> = emptySet(),
     onEnterSelection: (Song) -> Unit = {},
@@ -504,49 +514,83 @@ fun SongsPage(
     onOpenSecondary: (Int) -> Unit = {},
 ) {
     val songs = model.sortedSongs
+    val addFolder = rememberMusicFolderPicker(model)
     val columns = LocalAuraLayout.current.listColumns
-    val pullToRefreshState = rememberPullToRefreshState()
-    var isRefreshing by remember { mutableStateOf(false) }
+    val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    val view = LocalView.current
+    val context = LocalContext.current
+    val pullToRefreshState = rememberPullToRefreshState(refreshThreshold = 0.18f)
+    val nameSorted = model.songSort.order == SongSort.TITLE_ASC || model.songSort.order == SongSort.TITLE_DESC
+    val layoutDirection = androidx.compose.ui.platform.LocalLayoutDirection.current
     val effectivePadding = if (selectionMode) {
         PaddingValues(
-            start = padding.calculateStartPadding(androidx.compose.ui.platform.LocalLayoutDirection.current),
+            start = padding.calculateStartPadding(layoutDirection),
             top = padding.calculateTopPadding(),
-            end = padding.calculateEndPadding(androidx.compose.ui.platform.LocalLayoutDirection.current),
+            end = padding.calculateEndPadding(layoutDirection) + if (nameSorted) 30.dp else 0.dp,
             bottom = padding.calculateBottomPadding() + 72.dp,
         )
     } else {
-        padding
+        PaddingValues(
+            start = padding.calculateStartPadding(layoutDirection),
+            top = padding.calculateTopPadding(),
+            end = padding.calculateEndPadding(layoutDirection) + if (nameSorted) 30.dp else 0.dp,
+            bottom = padding.calculateBottomPadding(),
+        )
     }
-
-    LaunchedEffect(isRefreshing) {
-        if (!isRefreshing) return@LaunchedEffect
-        val start = System.currentTimeMillis()
-        try {
-            model.refreshLibrary()
-            snapshotFlow { model.scanning }.first { !it }
-            val elapsed = System.currentTimeMillis() - start
-            if (elapsed < 350L) delay(350L - elapsed)
-        } finally {
-            isRefreshing = false
+    val alphabetSections = remember(songs, nameSorted) {
+        if (nameSorted) songs.map { alphabetSection(it.title) } else emptyList()
+    }
+    val alphabetTargets = remember(alphabetSections, columns) { AlphabetIndex.rowTargets(alphabetSections, columns) }
+    val alphabetCurrent by remember(alphabetSections, columns, listState) {
+        derivedStateOf {
+            alphabetSections.getOrNull((listState.firstVisibleItemIndex - 1).coerceAtLeast(0) * columns)
+        }
+    }
+    val currentLocalIndex = remember(songs, model.current) {
+        localIndexForNowPlaying(songs, model.current)
+    }
+    val pageScroll = LocalPageScroll.current
+    LaunchedEffect(Unit) {
+        // A tab's LazyColumn position is saveable, but MiuixScrollBehavior is not.
+        // Re-collapse the header when returning to an already-scrolled list so the
+        // large title cannot be drawn over the first restored row.
+        withFrameNanos { }
+        withFrameNanos { }
+        if (pageScroll != null) {
+            if (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0) {
+                settlePageHeader(pageScroll, maxFrames = 24)
+            } else {
+                pageScroll.state.heightOffset = 0f
+            }
         }
     }
 
-    PullToRefresh(
-        isRefreshing = isRefreshing,
-        onRefresh = { isRefreshing = true },
-        modifier = Modifier.fillMaxSize(),
-        pullToRefreshState = pullToRefreshState,
-        contentPadding = effectivePadding,
-        topAppBarScrollBehavior = LocalPageScroll.current,
-        color = MiuixTheme.colorScheme.primary,
-        refreshTexts = listOf(
-            tr("pull_to_refresh", "下拉刷新"),
-            tr("release_to_refresh", "松开刷新"),
-            tr("refreshing", "正在刷新…"),
-            tr("refresh_completed", "刷新完成"),
-        ),
-    ) {
-        LazyColumn(pageContentModifier(), contentPadding = effectivePadding) {
+    var pullRefreshing by remember { mutableStateOf(false) }
+    LaunchedEffect(model.scanning) {
+        if (!model.scanning) pullRefreshing = false
+    }
+
+    Box(Modifier.fillMaxSize()) {
+        PullToRefresh(
+            isRefreshing = pullRefreshing && model.scanning,
+            onRefresh = {
+                pullRefreshing = true
+                model.refreshLibrary()
+            },
+            modifier = Modifier.fillMaxSize(),
+            pullToRefreshState = pullToRefreshState,
+            contentPadding = effectivePadding,
+            topAppBarScrollBehavior = LocalPageScroll.current,
+            color = MiuixTheme.colorScheme.primary,
+            refreshTexts = listOf(
+                tr("pull_to_refresh", "下拉刷新"),
+                tr("release_to_refresh", "松开刷新"),
+                tr("refreshing", "正在刷新…"),
+                tr("refresh_completed", "刷新完成"),
+            ),
+        ) {
+            LazyColumn(pageContentModifier(), state = listState, contentPadding = effectivePadding) {
         item("song_categories") {
             if (LocalAppUiStyle.current == AppUiStyle.ONE) {
                 val palette = rememberActiveOneUiPalette()
@@ -622,8 +666,18 @@ fun SongsPage(
                 }
             }
         }
-        if (!model.hasPermission) item { PermissionCard(requestPermission) }
-        else if (model.songs.isEmpty()) item { EmptyState(tr("no_songs", "没有找到歌曲"), tr("check_filters", "请检查音乐权限、文件夹与筛选设置"), tr("rescan", "重新扫描"), { model.refreshLibrary() }) }
+        if (model.selectedFolders.isEmpty()) {
+            item {
+                EmptyState(
+                    title = tr("no_selected_folder", "还没有指定音乐文件夹"),
+                    summary = tr("no_selected_folder_summary", "本地库只显示你添加并授权的文件夹；其他目录不会自动扫描"),
+                    action = tr("add_folder", "添加文件夹"),
+                    onAction = addFolder,
+                )
+            }
+        } else if (model.songs.isEmpty() && !model.scanning) {
+            item { EmptyState(tr("no_songs", "没有找到歌曲"), tr("check_filters", "请检查文件夹、权限与筛选设置"), tr("rescan", "重新扫描"), { model.refreshLibrary() }) }
+        }
         songRows(
             tracks = songs,
             model = model,
@@ -633,6 +687,266 @@ fun SongsPage(
             onToggleSelect = onToggleSelect,
             onLongPress = onEnterSelection,
         )
+            }
+        }
+        if (alphabetTargets.isNotEmpty()) {
+            AlphabetSectionBar(
+                targets = alphabetTargets,
+                current = alphabetCurrent,
+                showLocate = model.current != null,
+                firstSongRow = 1,
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .offset(y = 26.dp)
+                    .padding(end = 6.dp),
+                onSelect = { item ->
+                    listState.requestScrollToItem(item)
+                    pageScroll?.state?.let { state ->
+                        if (state.heightOffsetLimit < 0f && state.heightOffset != state.heightOffsetLimit) {
+                            state.heightOffset = state.heightOffsetLimit
+                        }
+                    }
+                },
+                onLocate = {
+                    if (currentLocalIndex < 0) {
+                        Toast.makeText(
+                            context,
+                            tr("now_playing_not_in_local", "当前播放不在已扫描的本地文件夹中"),
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                        return@AlphabetSectionBar
+                    }
+                    val target = 1 + currentLocalIndex / columns
+                    listState.requestScrollToItem(target)
+                    scope.launch { settlePageHeader(pageScroll) }
+                },
+            )
+        }
+    }
+}
+
+/**
+ * MIUIX stores scroll consumption as a negative offset: expanded is 0 and fully
+ * collapsed is [TopAppBarState.heightOffsetLimit]. Setting a positive offset is
+ * clamped back to zero, which left the large title floating over the list.
+ */
+private suspend fun settlePageHeader(pageScroll: ScrollBehavior?, maxFrames: Int = 12) {
+    val state = pageScroll?.state ?: return
+    var attempts = 0
+    while (state.heightOffsetLimit >= 0f && attempts++ < maxFrames) {
+        withFrameNanos { }
+    }
+    if (state.heightOffsetLimit < 0f) state.heightOffset = state.heightOffsetLimit
+}
+
+/**
+ * A downloaded cloud track has a different media key from its local copy. Match
+ * exact keys first, then title plus artist so the locate button remains useful
+ * after downloading a song from the cloud library.
+ */
+internal fun localIndexForNowPlaying(songs: List<Song>, current: Song?): Int {
+    if (current == null || songs.isEmpty()) return -1
+    val exact = songs.indexOfFirst { it.key == current.key }
+    if (exact >= 0) return exact
+
+    val title = locateText(current.title)
+    if (title.isEmpty()) return -1
+    val artists = locateArtists(current.artists.map { it.name }.ifEmpty {
+        current.artist.split('/', '&', '、').map(String::trim)
+    })
+    val matches = songs.withIndex().filter { locateText(it.value.title) == title }
+    if (matches.isEmpty()) return -1
+    if (artists.isEmpty()) {
+        return matches.minByOrNull { kotlin.math.abs(it.value.duration - current.duration) }?.index ?: -1
+    }
+    return matches.firstOrNull { candidate ->
+        val localArtists = locateArtists(candidate.value.artists.map { it.name }.ifEmpty {
+            candidate.value.artist.split('/', '&', '、').map(String::trim)
+        })
+        localArtists.any { local -> artists.any { it == local } }
+    }?.index ?: matches.minByOrNull { kotlin.math.abs(it.value.duration - current.duration) }?.index ?: -1
+}
+
+private fun locateText(value: String): String =
+    value.lowercase().replace(Regex("[\\s\\p{Punct}]+"), "")
+
+private fun locateArtists(values: List<String>): Set<String> =
+    values.map(::locateText).filter(String::isNotEmpty).toSet()
+
+private val pinyinTransliterator: Transliterator? by lazy {
+    runCatching { Transliterator.getInstance("Han-Latin; Latin-ASCII") }.getOrNull()
+}
+
+private fun alphabetSection(title: String): String {
+    val trimmed = title.trim()
+    val first = trimmed.firstOrNull() ?: return "#"
+    if (first.code < 128) return AlphabetIndex.bucket(first.toString())
+    val latin = runCatching { pinyinTransliterator?.transliterate(first.toString()) }.getOrNull()
+    return AlphabetIndex.bucket(latin.orEmpty())
+}
+
+@Composable
+private fun AlphabetSectionBar(
+    targets: Map<String, Int>,
+    current: String?,
+    showLocate: Boolean,
+    firstSongRow: Int,
+    modifier: Modifier = Modifier,
+    onSelect: (Int) -> Unit,
+    onLocate: () -> Unit,
+) {
+    val view = LocalView.current
+    val selectTarget by rememberUpdatedState(onSelect)
+    val resolvedSections = remember(targets) { AlphabetIndex.letters.map { AlphabetIndex.nearestAvailable(it, targets.keys) } }
+    var pressed by remember { mutableStateOf(false) }
+    var active by remember { mutableStateOf<String?>(null) }
+    var bubbleLetter by remember { mutableStateOf("A") }
+    var bubbleY by remember { mutableFloatStateOf(0f) }
+    val bubbleAlpha by animateFloatAsState(
+        targetValue = if (pressed && active != null) 1f else 0f,
+        animationSpec = tween(90, easing = FastOutLinearInEasing),
+        label = "alphabetBubbleAlpha",
+    )
+    val bubbleScale by animateFloatAsState(
+        targetValue = if (pressed && active != null) 1f else .82f,
+        animationSpec = spring(dampingRatio = .84f, stiffness = 520f),
+        label = "alphabetBubbleScale",
+    )
+    val lastScrollTarget = remember { intArrayOf(-1) }
+    val configuration = LocalConfiguration.current
+    val density = LocalDensity.current
+    val railHeight = (configuration.screenHeightDp * 0.48f).coerceIn(300f, 380f).dp
+
+    fun selectAt(y: Float, height: Int) {
+        if (height <= 0) return
+        val fraction = (y / height).coerceIn(0f, 0.9999f)
+        val target = resolvedSections[(fraction * resolvedSections.size).toInt()] ?: return
+        if (target != active) {
+            active = target
+            bubbleLetter = target
+            // A clock tick is crisper than a context click and fires on the first
+            // pointer frame, rather than waiting for the finger to lift.
+            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+        }
+        pressed = true
+        bubbleY = y
+        val item = firstSongRow + (targets[target] ?: 0)
+        if (item != lastScrollTarget[0]) {
+            lastScrollTarget[0] = item
+            selectTarget(item)
+        }
+    }
+
+    // The rail sits in the system back-gesture strip on gesture-navigation
+    // phones. Without an exclusion rect a drag (or even a deliberate tap near
+    // the letters) is stolen by the system and navigates out of the app.
+    Box(modifier.width(56.dp).height(railHeight).zIndex(2f).systemGestureExclusion()) {
+        if (showLocate) {
+            val locateSize = 38.dp
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .offset(x = (-32).dp)
+                    .size(locateSize)
+                    .clip(CircleShape)
+                    .background(MiuixTheme.colorScheme.surfaceContainerHigh.copy(alpha = .92f))
+                    .border(1.dp, MiuixTheme.colorScheme.onSurface.copy(alpha = .06f), CircleShape)
+                    .clickable {
+                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        onLocate()
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = MiuixIcons.Regular.Location,
+                    contentDescription = tr("locate_current_song", "定位当前播放"),
+                    modifier = Modifier.size(19.dp),
+                    tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                )
+            }
+        }
+        Column(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .width(24.dp)
+                .fillMaxHeight()
+                .pointerInput(targets) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown(
+                            requireUnconsumed = false,
+                            pass = PointerEventPass.Initial,
+                        )
+                        down.consume()
+                        val railHeight = size.height
+                        try {
+                            selectAt(down.position.y, railHeight)
+                            while (true) {
+                                val event = awaitPointerEvent(PointerEventPass.Initial)
+                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                if (change.position != change.previousPosition) selectAt(change.position.y, railHeight)
+                                change.consume()
+                                if (!change.pressed) break
+                            }
+                        } finally {
+                            pressed = false
+                            active = null
+                            lastScrollTarget[0] = -1
+                        }
+                    }
+                },
+            verticalArrangement = Arrangement.SpaceEvenly,
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            AlphabetIndex.letters.forEach { letter ->
+                val available = letter in targets
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .width(24.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = letter,
+                        fontSize = 9.sp,
+                        fontWeight = if (letter == active) FontWeight.Bold else FontWeight.Medium,
+                        color = when {
+                            letter == active -> MiuixTheme.colorScheme.onSurface
+                            letter == current -> MiuixTheme.colorScheme.onSurface
+                            available -> MiuixTheme.colorScheme.onSurfaceVariantSummary
+                            else -> MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = .28f)
+                        },
+                    )
+                }
+            }
+        }
+        val railHeightPx = with(density) { railHeight.toPx() }
+        val bubbleSizePx = with(density) { 48.dp.toPx() }
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .offset(x = (-4).dp)
+                .requiredSize(48.dp)
+                .graphicsLayer {
+                    translationY = (bubbleY - bubbleSizePx / 2f).coerceIn(0f, railHeightPx - bubbleSizePx)
+                    alpha = bubbleAlpha
+                    scaleX = bubbleScale
+                    scaleY = bubbleScale
+                }
+                .clip(CircleShape)
+                .background(MiuixTheme.colorScheme.surfaceContainerHigh.copy(alpha = .94f))
+                .border(
+                    1.dp,
+                    MiuixTheme.colorScheme.onSurface.copy(alpha = .06f),
+                    CircleShape,
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = bubbleLetter,
+                color = MiuixTheme.colorScheme.onSurface,
+                fontSize = 21.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
         }
     }
 }

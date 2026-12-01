@@ -1,4 +1,4 @@
-# Aura Player 贡献指南
+# Clio Player 贡献指南
 
 <p>
   <strong>简体中文</strong> |
@@ -6,9 +6,9 @@
   <a href="CONTRIBUTING_ja.md">日本語</a>
 </p>
 
-Aura Player 的贡献内容遵循项目开源许可证 [GNU AGPL-3.0-or-later](LICENSE)。提交贡献即表示你同意你的改动依照 [LICENSE](LICENSE) 中的条款分发；第三方组件与上游致敬说明见 [NOTICE.md](NOTICE.md)。
+Clio Player 的贡献内容遵循项目开源许可证 [GNU AGPL-3.0-or-later](LICENSE)。提交贡献即表示你同意你的改动依照 [LICENSE](LICENSE) 中的条款分发；第三方组件与上游致敬说明见 [NOTICE.md](NOTICE.md)。
 
-感谢你为 Aura Player 做出贡献。请遵循以下约定，以便维护者能够高效审查并保持发布质量。
+感谢你为 Clio Player 做出贡献。请遵循以下约定，以便维护者能够高效审查并保持发布质量。
 
 ## 开始前
 
@@ -16,8 +16,8 @@ Aura Player 的贡献内容遵循项目开源许可证 [GNU AGPL-3.0-or-later](L
 2. 将你的 Fork 克隆到本地：
 
    ```bash
-   git clone https://github.com/YOUR_USERNAME/AuraPlayer.git
-   cd AuraPlayer
+   git clone https://github.com/qqqsjy99/clio-player.git
+   cd clio-player
    ```
 
 3. 为一个独立改动创建分支：
@@ -81,7 +81,7 @@ Windows PowerShell：
 
 - 提交 **Bug 报告** 遵循 **NO LOG, NO FIX** 原则，请务必填写并提供：
   - 设备型号、Android 版本与系统定制版本（如 HyperOS 版本）
-  - Aura Player 版本号（或提交哈希）与涉及功能模块
+  - Clio Player 版本号（或提交哈希）与涉及功能模块
   - 复现步骤、预期行为与实际行为（有效正文描述至少 60 个字符）
   - 移除账号 Cookie、私有 API 地址与个人文件路径等敏感信息后的 Logcat 输出，以及上传至 GitHub 的 `.log`、`.txt`、`.zip` 或报错截图附件
   - 缺少日志关键词、有效描述不足或未上传合规附件的 Bug 报告将由 `.github/workflows/issue-triage.yml` 自动标记 `invalid` 并关闭。

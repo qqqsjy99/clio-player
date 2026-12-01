@@ -138,6 +138,7 @@ internal fun GlassCascadingListPopupLayout(
 
     val currentOnDismiss by rememberUpdatedState(onDismissRequest)
     val currentOnDismissFinished by rememberUpdatedState(onDismissFinished)
+    val currentlyShown by rememberUpdatedState(show)
     val coroutineScope = rememberCoroutineScope()
     // Defer enter until both are measured — otherwise transformOrigin and offset jump on frame 1.
     var primarySize by remember { mutableStateOf(IntSize.Zero) }
@@ -156,15 +157,16 @@ internal fun GlassCascadingListPopupLayout(
             launch { enterAlpha.animateTo(1f, ListPopupDefaults.AlphaEnterAnimationSpec) }
         } else {
             if (!internalVisible.value) return@LaunchedEffect
-            expandedItemPosition = null
             launch { enterFraction.animateTo(0f, ListPopupDefaults.FractionAnimationSpec) }
             launch { dimProgress.animateTo(0f, ListPopupDefaults.DimExitAnimationSpec) }
             enterAlpha.animateTo(0f, ListPopupDefaults.AlphaExitAnimationSpec)
-            enterFraction.stop()
-            dimProgress.stop()
+            enterFraction.snapTo(0f)
+            dimProgress.snapTo(0f)
             backEnterProgress.snapTo(0f)
             backExpandProgress.snapTo(0f)
             internalVisible.value = false
+            expandedItemPosition = null
+            displayedItemPosition = null
             currentOnDismissFinished?.invoke()
             pendingLeafClick?.let { click ->
                 pendingLeafClick = null
@@ -246,8 +248,9 @@ internal fun GlassCascadingListPopupLayout(
         val backState = rememberNavigationEventState(currentInfo = NavigationEventInfo.None)
         NavigationBackHandler(
             state = backState,
-            isBackEnabled = show,
+            isBackEnabled = internalVisible.value,
             onBackCancelled = {
+                if (!show) return@NavigationBackHandler
                 // Reset whichever track the gesture drove; depth cannot change mid-gesture.
                 coroutineScope.launch {
                     if (expandedItemPosition != null) {
@@ -262,10 +265,12 @@ internal fun GlassCascadingListPopupLayout(
             },
             // Mirror outside-tap: depth > 0 collapses the secondary, depth 0 dismisses the popup.
             onBackCompleted = {
-                if (expandedItemPosition != null) {
-                    expandedItemPosition = null
-                } else {
-                    currentOnDismiss()
+                if (show) {
+                    if (expandedItemPosition != null) {
+                        expandedItemPosition = null
+                    } else {
+                        currentOnDismiss()
+                    }
                 }
             },
         )
@@ -275,7 +280,7 @@ internal fun GlassCascadingListPopupLayout(
             snapshotFlow { backState.transitionState }
                 .collect { transitionState ->
                     if (
-                        transitionState is NavigationEventTransitionState.InProgress &&
+                        currentlyShown && transitionState is NavigationEventTransitionState.InProgress &&
                         transitionState.direction == NavigationEventTransitionState.TRANSITIONING_BACK
                     ) {
                         val progress = transitionState.latestEvent.progress
@@ -316,6 +321,7 @@ internal fun GlassCascadingListPopupLayout(
                         }
                         .pointerInput(Unit) {
                             detectTapGestures(onTap = {
+                                if (!currentlyShown) return@detectTapGestures
                                 if (expandedItemPosition != null) {
                                     expandedItemPosition = null
                                 } else {
@@ -328,14 +334,13 @@ internal fun GlassCascadingListPopupLayout(
                         entries = entries,
                         expandedItem = expandedItem,
                         displayedItem = displayedItem,
-                        onExpand = { item -> expandedItemPosition = entries.positionOf(item) },
-                        onCollapseSecondary = { expandedItemPosition = null },
+                        onExpand = { item -> if (show) expandedItemPosition = entries.positionOf(item) },
+                        onCollapseSecondary = { if (show) expandedItemPosition = null },
                         onLeafSelected = { item ->
-                            if (collapseOnSelection) {
+                            if (show && collapseOnSelection) {
                                 pendingLeafClick = item.onClick
-                                expandedItemPosition = null
                                 currentOnDismiss()
-                            } else {
+                            } else if (show) {
                                 item.onClick?.invoke()
                             }
                         },

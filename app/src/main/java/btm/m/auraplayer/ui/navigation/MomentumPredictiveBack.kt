@@ -65,8 +65,11 @@ internal class MomentumBackState {
 
     // A button/key back can complete with an empty event flow. It must retain
     // the default exit instead of reusing a previous gesture's edge.
-    val exitDirection: Int
-        get() = if (isSwiping && hasGestureEvent && swipeEdge == BackEventCompat.EDGE_LEFT) 1 else -1
+    fun exitDirection(default: Int): Int = when {
+        !isSwiping || !hasGestureEvent -> default
+        swipeEdge == BackEventCompat.EDGE_RIGHT -> -1
+        else -> 1
+    }
 
     internal fun stopAnimations() {
         activeJob?.cancel()
@@ -127,12 +130,14 @@ internal class MomentumBackState {
 @Composable
 internal fun rememberMomentumPredictiveBack(
     enabled: Boolean,
-    onBack: () -> Unit,
+    onBack: (exitDirection: Int) -> Unit,
     maxProgress: Float = 0.9f,
+    defaultExitDirection: Int = 1,
     resetDelayMillis: Long = 280L
 ): MomentumBackState {
     val state = remember { MomentumBackState() }
     val latestOnBack by rememberUpdatedState(onBack)
+    val latestDefaultDirection by rememberUpdatedState(defaultExitDirection)
     val scope = rememberCoroutineScope()
 
     PredictiveBackHandler(enabled = enabled) { events ->
@@ -142,7 +147,7 @@ internal fun rememberMomentumPredictiveBack(
             events.collect { event -> state.update(event, maxProgress.coerceIn(0.1f, 1f)) }
             committed = true
             state.commit(scope)
-            latestOnBack()
+            latestOnBack(state.exitDirection(latestDefaultDirection))
         } catch (_: CancellationException) {
             withContext(NonCancellable) {
                 if (!committed) state.recoverAfterCancel()
@@ -187,15 +192,11 @@ internal fun Modifier.momentumBackTransform(state: MomentumBackState): Modifier 
     val deviceCorner = rememberDeviceCornerRadius()
     val progress = if (state.isSwiping) state.progress.coerceIn(0f, 1f) else 0f
     val direction = if (state.swipeEdge == BackEventCompat.EDGE_LEFT) 1f else -1f
-    val scale = 1f - progress * 0.12f
+    val scale = 1f - progress * 0.07f
     val maxFollowY = with(density) { 80.dp.toPx() }.coerceAtLeast(1f)
     val clampedFollowY = state.verticalOffsetPx.coerceIn(-maxFollowY, maxFollowY)
-    val followNormY = (clampedFollowY / maxFollowY).coerceIn(-1f, 1f)
-    val translationX = direction * progress * with(density) { 44.dp.toPx() }
-    val translationY = progress * with(density) { 8.dp.toPx() } + clampedFollowY * 0.45f
-    val tiltY = direction * progress * 7.5f
-    val tiltX = -followNormY * 4.5f * (0.35f + 0.65f * progress)
-    val tiltZ = direction * progress * 1.4f + followNormY * direction * 0.8f
+    val translationX = direction * progress * with(density) { 56.dp.toPx() }
+    val translationY = clampedFollowY * 0.28f
 
     return graphicsLayer {
         transformOrigin = TransformOrigin.Center
@@ -203,9 +204,5 @@ internal fun Modifier.momentumBackTransform(state: MomentumBackState): Modifier 
         scaleY = scale
         this.translationX = translationX
         this.translationY = translationY
-        rotationX = tiltX
-        rotationY = tiltY
-        rotationZ = tiltZ
-        cameraDistance = 22f
-    }.clip(RoundedCornerShape(deviceCorner * progress))
+    }.clip(RoundedCornerShape(deviceCorner * progress * 0.8f))
 }

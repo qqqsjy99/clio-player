@@ -1,5 +1,6 @@
 package btm.m.auraplayer.ui
 
+
 import android.Manifest
 import android.content.Intent
 import android.net.Uri
@@ -33,6 +34,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import android.content.res.Configuration
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.*
@@ -68,7 +70,7 @@ import com.itos.coui.theme.CouiTheme
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
@@ -88,6 +90,7 @@ internal val colorPresets = listOf(
 internal val paletteStyles = listOf(ThemePaletteStyle.TonalSpot, ThemePaletteStyle.Neutral, ThemePaletteStyle.Vibrant,
     ThemePaletteStyle.Expressive, ThemePaletteStyle.Rainbow, ThemePaletteStyle.FruitSalad, ThemePaletteStyle.Monochrome,
     ThemePaletteStyle.Fidelity, ThemePaletteStyle.Content)
+private val AuraNavigationEase = CubicBezierEasing(0.2f, 0f, 0f, 1f)
 
 @Composable
 fun AuraRoot(model: AuraViewModel) {
@@ -190,11 +193,12 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
         if (permissionDenied) context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")))
         else permission.launch(Manifest.permission.READ_MEDIA_AUDIO)
     }
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { model.refreshLibrary() }
     val selected = rememberSaveable { mutableIntStateOf(0) }
     // Pure local mode has no Cloud tab; never stay on it.
     if (!model.cloudEnabled && selected.intValue == 1) selected.intValue = 0
     val pages = remember { mutableStateListOf<String>() }
+    val pageVisibility = remember { mutableStateMapOf<Pair<Int, String>, MutableTransitionState<Boolean>>() }
+    val forwardDirection = if (LocalLayoutDirection.current == LayoutDirection.Ltr) 1 else -1
     val tagEditorExitGuard = remember { TagEditorExitGuard() }
     val seamless = remember { SeamlessNavigationState() }
     val lyricShareTransition = remember { LyricShareTransitionState() }
@@ -217,30 +221,6 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
     var songActions by remember { mutableStateOf<SongActionRequest?>(null) }
     var songActionsOpen by remember { mutableStateOf(false) }
     var pendingUpdate by remember { mutableStateOf<UpdateInfo?>(AppUpdateManager.startupUpdatePending) }
-    LaunchedEffect(Unit) {
-        if (AppUpdateManager.startupUpdateChecked) {
-            pendingUpdate = AppUpdateManager.startupUpdatePending
-            return@LaunchedEffect
-        }
-        var resolved: UpdateInfo? = null
-        val updateChannel = AppUpdateManager.getUpdateChannel(context)
-        for (attempt in 0 until 3) {
-            if (attempt > 0) delay(3_000L)
-            val result = withContext(Dispatchers.IO) {
-                runCatching { AppUpdateManager.fetchUpdateInfo(updateChannel) }
-            }
-            if (result.isSuccess) {
-                resolved = result.getOrNull()
-                break
-            }
-        }
-        val info = resolved ?: return@LaunchedEffect
-        AppUpdateManager.startupUpdateChecked = true
-        if (info.versionCode > BuildConfig.VERSION_CODE.toLong()) {
-            AppUpdateManager.startupUpdatePending = info
-            pendingUpdate = info
-        }
-    }
     LaunchedEffect(model.current) { if (model.current == null) playerOpen = false }
     val playerDark = MiuixTheme.colorScheme.surface.luminance() < .5f
     val nowPlayingConfig by (context.applicationContext as btm.m.auraplayer.AuraApplication).nowPlaying.state.collectAsState()
@@ -340,21 +320,30 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
     LaunchedEffect(model.directory) {
         if (model.directory != null && "directory" !in pages) open("directory")
     }
-    val dismissPage: () -> Unit = {
+    var pageExitDirection by remember { mutableIntStateOf(1) }
+    val dismissPage: (Int) -> Unit = { requestedDirection ->
         if (!closing && pages.isNotEmpty() && !tagEditorExitGuard.intercept(pages.lastOrNull())) {
+            pageExitDirection = requestedDirection
             val index = pages.lastIndex
             val leaving = pages.last()
+            val visibility = pageVisibility[index to leaving]
             val entry = seamless.entries[index]
             val returnToPlayer = index == playerReturnIndex
             closing = true
-            if (entry == null) closingIndex = index
+            if (entry == null) {
+                closingIndex = index
+                visibility?.targetState = false
+            }
             scope.launch {
                 try {
                     if (entry != null) entry.close(if (entry.gesturing) entry.releaseVelocity else 0f,
                         if (entry.gesturing) entry.progress.value else null)
-                    else delay(207)
+                    else if (visibility != null) {
+                        snapshotFlow { visibility.isIdle || pages.getOrNull(index) != leaving }.first { it }
+                    }
+                    if (pages.lastIndex != index || pages.lastOrNull() != leaving) return@launch
                     seamless.entries.remove(index)
-                    if (pages.lastIndex == index) pages.removeAt(index)
+                    pages.removeAt(index)
                     if (returnToPlayer) {
                         playerReturnIndex = -1
                         if (leaving == "lyricShare") restoreLyricsRequest++
@@ -368,18 +357,19 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
     }
     val backState = rememberMomentumPredictiveBack(
         enabled = page != null && settings.predictive && seamless.entries[pages.lastIndex] == null && !closing && !searchVisible && !playerOpen,
-        maxProgress = settings.maxBackProgress, onBack = dismissPage)
-    val exitDirection = remember(closingIndex) { backState.exitDirection }
+        defaultExitDirection = forwardDirection,
+        maxProgress = settings.maxBackProgress, onBack = { direction -> dismissPage(direction) })
+    val exitDirection = pageExitDirection
     val momentumOwner = remember(backState.isSwiping) { pages.lastIndex to page }
     LaunchedEffect(pages.size) { if (pages.isNotEmpty()) backState.reset() }
-    BackHandler(enabled = page != null && (closing || !settings.predictive) && !searchVisible && !playerOpen, onBack = dismissPage)
+    BackHandler(enabled = page != null && (closing || !settings.predictive) && !searchVisible && !playerOpen, onBack = { dismissPage(forwardDirection) })
     SeamlessPredictiveBack(seamless.entries[pages.lastIndex], page != null && settings.predictive && !closing && !searchVisible && !playerOpen,
-        settings.maxBackProgress, dismissPage)
+        settings.maxBackProgress, { dismissPage(forwardDirection) })
     val surface = MiuixTheme.colorScheme.surface
     val backdrop = rememberLayerBackdrop { drawRect(surface); drawContent() }
     val topEntry = seamless.entries[pages.lastIndex]
-    val gestureBlur = if (topEntry != null) 12f * topEntry.progress.value
-        else 12f - 8f * (backState.gestureProgress / settings.maxBackProgress).coerceIn(0f, 1f)
+    val gestureBlur = if (topEntry != null) 8f * topEntry.progress.value
+        else 8f - 5f * (backState.gestureProgress / settings.maxBackProgress).coerceIn(0f, 1f)
     val revealingBase = page == null || closingIndex == 0
     // A completed nested back gesture can outlive the page that owned it until the
     // stack-size effect resets backState. Never apply that gesture to the revealed page.
@@ -403,10 +393,12 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
     val baseBlur by animateFloatAsState(when {
         revealingBase -> 0f
         rootBackGesture || (topEntry != null && pages.size == 1) -> gestureBlur
-        else -> 12f
-    }, animationSpec = if (!revealingBase && (rootBackGesture || (topEntry != null && pages.size == 1))) snap() else tween(252, easing = FastOutSlowInEasing))
+        else -> 8f
+    }, animationSpec = if (!revealingBase && (rootBackGesture || (topEntry != null && pages.size == 1))) snap() else tween(220, easing = AuraNavigationEase))
     val rootLabels = listOf(tr("home", "首页"), tr("cloud", "云端"), tr("local", "本地"))
     val saveableTabs = rememberSaveableStateHolder()
+    val mainTabInputEnabled = !searchVisible && searchProgress < .01f && pages.isEmpty() &&
+        secondaryProgress < .01f && !playerOpen && playerExpansion < .01f && bannerOverviewRequest == null
     CompositionLocalProvider(LocalSeamlessNavigation provides seamless, LocalDialogBackdrop provides backdrop,
         LocalLyricShareTransition provides lyricShareTransition,
         LocalTagEditorExitGuard provides tagEditorExitGuard,
@@ -450,13 +442,12 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                 Box(pageBackdropModifier) {
                 Box(Modifier.fillMaxSize().blur(baseBlur.dp)) {
                     AnimatedContent(targetState = selected.intValue, transitionSpec = {
-                        val direction = if (targetState >= initialState) 1 else -1
-                        (slideInHorizontally(tween(280, easing = FastOutSlowInEasing)) { direction * it / 7 } + fadeIn(tween(210)) + scaleIn(tween(280), initialScale = .985f)) togetherWith
-                            (slideOutHorizontally(tween(230, easing = FastOutSlowInEasing)) { -direction * it / 3 } + fadeOut(tween(180)) + scaleOut(tween(230), targetScale = .975f))
+                        val direction = forwardDirection * if (targetState >= initialState) 1 else -1
+                        val motion = tween<IntOffset>(180, easing = AuraNavigationEase)
+                        val incoming = fadeIn(tween(140)) + slideInHorizontally(motion) { direction * it / 32 }
+                        val outgoing = fadeOut(tween(140, delayMillis = 40)) + slideOutHorizontally(motion) { -direction * it / 40 }
+                        (incoming togetherWith outgoing).apply { targetContentZIndex = 1f }.using(null)
                     }, modifier = Modifier.fillMaxSize(), label = "mainTabNavigation") { tab ->
-                        val tabBlur by transition.animateFloat(transitionSpec = { tween(280, easing = FastOutSlowInEasing) }) { state ->
-                            if (state == EnterExitState.Visible) 0f else 12f
-                        }
                         saveableTabs.SaveableStateProvider(tab) {
                             val activeHomeTarget = when {
                                 tab != 0 -> null
@@ -490,9 +481,9 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                                 } else {
                                     0.dp
                                 }
-                            Box(Modifier.fillMaxSize().blur(tabBlur.dp)) {
+                            Box(Modifier.fillMaxSize()) {
                                 AppPage(
-                                    title = if (immersiveHomeBanner) "" else if (tab == 0) "Aura Player" else rootLabels[tab],
+                                    title = if (immersiveHomeBanner) "" else if (tab == 0) "Clio Player" else rootLabels[tab],
                                     showLargeTitle = !immersiveHomeBanner,
                                     topBarTint = homeBannerTheme?.topBarTint,
                                     useLegacyTopBarBackdrop = false,
@@ -589,7 +580,6 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                                         2 -> SongsPage(
                                             model = model,
                                             padding = contentPadding,
-                                            requestPermission = requestPermission,
                                             selectionMode = localSelectionMode,
                                             selectedKeys = localSelectedKeys,
                                             onEnterSelection = { song ->
@@ -620,22 +610,26 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                         val coveredBlur by animateFloatAsState(when {
                             revealing -> 0f
                             index == pages.lastIndex - 1 && (backState.isSwiping || topEntry != null) -> gestureBlur
-                            else -> 12f
-                        }, animationSpec = if (!revealing && index == pages.lastIndex - 1 && (backState.isSwiping || topEntry != null)) snap() else tween(252, easing = FastOutSlowInEasing))
+                            else -> 8f
+                        }, animationSpec = if (!revealing && index == pages.lastIndex - 1 && (backState.isSwiping || topEntry != null)) snap() else tween(220, easing = AuraNavigationEase))
                         val visible = remember { MutableTransitionState(false).apply { targetState = true } }
-                        if (closingIndex == index) visible.targetState = false
+                        DisposableEffect(visible) {
+                            val identity = index to stackPage
+                            pageVisibility[identity] = visible
+                            onDispose { if (pageVisibility[identity] === visible) pageVisibility.remove(identity) }
+                        }
                         val seamlessLyricEntry = stackPage == "lyricShare" && lyricShareTransition.active
                         AnimatedVisibility(visibleState = visible,
-                            enter = if (entry != null || seamlessLyricEntry) EnterTransition.None else slideInHorizontally(tween(252, easing = FastOutSlowInEasing)) { it / 7 } + fadeIn(tween(189)) + scaleIn(tween(252), initialScale = .985f),
-                            exit = if (entry != null) ExitTransition.None else slideOutHorizontally(tween(207, easing = FastOutSlowInEasing)) { exitDirection * it / 3 } + fadeOut(tween(162)) + scaleOut(tween(207), targetScale = .975f),
+                            enter = if (entry != null || seamlessLyricEntry) EnterTransition.None else slideInHorizontally(tween(238, easing = AuraNavigationEase)) { forwardDirection * it / 7 } + fadeIn(tween(168)) + scaleIn(tween(238), initialScale = .985f),
+                            exit = if (entry != null) ExitTransition.None else slideOutHorizontally(tween(196, easing = AuraNavigationEase)) { exitDirection * it / 3 } + fadeOut(tween(146)) + scaleOut(tween(196), targetScale = .975f),
                             modifier = Modifier.fillMaxSize()) {
-                            val transitionBlur by transition.animateFloat(transitionSpec = { tween(207, easing = FastOutSlowInEasing) }) { state ->
-                                if (entry != null || seamlessLyricEntry || state == EnterExitState.Visible) 0f else 12f
+                            val transitionBlur by transition.animateFloat(transitionSpec = { tween(196, easing = AuraNavigationEase) }) { state ->
+                                if (entry != null || seamlessLyricEntry || state == EnterExitState.Visible) 0f else 8f
                             }
                             Box(Modifier.fillMaxSize().blur((coveredBlur + transitionBlur).dp).then(
                                 if (isTop && entry == null && momentumOwner == (index to stackPage)) Modifier.momentumBackTransform(backState) else Modifier)) {
                                 SeamlessPageFrame(entry) {
-                                    DetailPage(stackPage, model, if (isTop) dismissPage else ({}), open, isActive = isTop && closingIndex != index, onEnterOobe = onEnterOobe)
+                                    DetailPage(stackPage, model, if (isTop) ({ dismissPage(forwardDirection) }) else ({}), open, isActive = isTop && closingIndex != index, onEnterOobe = onEnterOobe)
                                 }
                             }
                         }
@@ -655,7 +649,8 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                     searchVisible, searchProgress, secondaryProgress,
                     { if (searchAnchor.width > 0f) { searchVisible = true; searchOpen = true } },
                     { if (!searchVisible && materialChromeExit < .01f) searchAnchor = it },
-                    searchExitProgress = materialChromeExit)
+                    searchExitProgress = materialChromeExit,
+                    tabsEnabled = mainTabInputEnabled)
                 Box(
                     Modifier.fillMaxSize().graphicsLayer {
                         val radius = (bannerOverviewProgress * 18f).dp.toPx()
@@ -678,6 +673,15 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                             requiresService = false, onClick = {
                                 model.openSearchHit(hit)
                                 if (hit.kind in listOf(btm.m.auraplayer.data.SearchCategory.ALBUM, btm.m.auraplayer.data.SearchCategory.ARTIST, btm.m.auraplayer.data.SearchCategory.BLOG)) searchOpen = false
+                            },
+                            onMore = hit.song?.takeIf {
+                                hit.kind == btm.m.auraplayer.data.SearchCategory.SONG ||
+                                    hit.kind == btm.m.auraplayer.data.SearchCategory.LYRICS
+                            }?.let { song ->
+                                {
+                                    songActions = SongActionRequest(song, backdrop)
+                                    songActionsOpen = true
+                                }
                             }) }.toMutableList()
                         if (model.searchHasMore) results += HomeSearchResult("more", tr("load_more", "加载更多"), "", "", requiresService = false, onClick = model::loadMoreSearch)
                         HomeSearchOverlay(searchOpen, navigationStyle = settings.navigation, anchorInWindow = searchAnchor,
@@ -721,6 +725,16 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                             openPage = open)
                     }
                 } }
+                val statusLyricConfig by model.app.statusLyric.state.collectAsState()
+                LaunchedEffect(
+                    model.current?.key,
+                    model.lyrics,
+                    statusLyricConfig,
+                    model.showTranslation,
+                    model.playbackRequested,
+                ) {
+                    model.syncSystemStatusLyric(statusLyricConfig)
+                }
                 val activeLocalSelectedSongs = remember(model.sortedSongs, localSelectedKeys) {
                     model.sortedSongs.filter { it.key in localSelectedKeys }
                 }
@@ -859,8 +873,10 @@ private fun DetailPage(route: String, model: AuraViewModel, back: () -> Unit, op
     val title = when (page) {
         "tagEditor" -> tr("tag_editor", "标签编辑器")
         "settings" -> tr("settings", "设置")
+        "dlna" -> tr("dlna_cast", "DLNA 投送")
         "cloud_settings" -> tr("cloud", "云端")
         "local_settings" -> tr("local", "本地")
+        "sources" -> tr("sources_manage", "音源管理")
         "theme" -> tr("theme_color", "主题与颜色")
         "navigation_material" -> tr("nav_material_title", "底部导航栏材质参数调整")
         "login" -> tr("netease", "网易云音乐")
@@ -886,7 +902,8 @@ private fun DetailPage(route: String, model: AuraViewModel, back: () -> Unit, op
         "llm_auto_language_rules" -> tr("llm_auto_rules_title", "自动翻译语言规则")
         "song_credits" -> tr("production_team", "制作团队")
         "now_playing_settings" -> tr("now_playing_page", "正在播放界面")
-        "aura_sing" -> tr("aura_sing_title", "Aura Sing")
+        "status_bar_lyric" -> tr("status_bar_lyric", "词幕状态栏歌词")
+        "aura_sing" -> tr("aura_sing_title", "Clio Voice")
         "aura_sing_downloads" -> tr("spatial_model_downloads", "模型下载")
         "aura_sing_cache" -> tr("aura_sing_cache_title", "伴奏与人声分离缓存")
         "spatial_cover_downloads" -> tr("spatial_model_downloads", "模型下载")
@@ -896,7 +913,6 @@ private fun DetailPage(route: String, model: AuraViewModel, back: () -> Unit, op
         "about" -> tr("about", "关于")
         "software_update" -> tr("software_update", "软件更新")
         "update_log" -> tr("update_log", "更新日志")
-        "donate" -> tr("donate", "捐赠")
         "localPlaylists" -> tr("playback_lists", "播放列表")
         "albums" -> tr("albums", "专辑")
         "artists" -> tr("artists", "艺术家")
@@ -1241,8 +1257,10 @@ private fun DetailPage(route: String, model: AuraViewModel, back: () -> Unit, op
         val contentPadding = auraContentPadding(padding, chromeSpace)
         when (page) {
             "settings" -> SettingsPage(model, contentPadding, open)
+            "dlna" -> DlnaSettingsPage(model, contentPadding)
             "cloud_settings" -> CloudSettingsPage(model, contentPadding, cloudTab, open)
             "local_settings" -> LocalSettingsPage(model, contentPadding)
+            "sources" -> SourcesPage(model, contentPadding)
             "theme" -> ThemePage(model, contentPadding)
             "navigation_material" -> NavigationMaterialPage(model, contentPadding, NavigationMaterialSettings.styles[materialTab])
             "login" -> LoginPage(model, contentPadding, open)
@@ -1275,6 +1293,7 @@ private fun DetailPage(route: String, model: AuraViewModel, back: () -> Unit, op
                 SongCreditsPage(songId, model, contentPadding)
             }
             "now_playing_settings" -> NowPlayingSettingsPage(contentPadding, open)
+            "status_bar_lyric" -> StatusBarLyricSettingsPage(contentPadding)
             "spatial_cover_downloads" -> SpatialCoverDownloadsPage(contentPadding)
             "spatial_cover_cache" -> SpatialCoverCachePage(contentPadding, open)
             "cutout_ring" -> CutoutRingSettingsPage(contentPadding)
@@ -1282,7 +1301,6 @@ private fun DetailPage(route: String, model: AuraViewModel, back: () -> Unit, op
             "about" -> AboutPage(model, contentPadding, open, onEnterOobe)
             "software_update" -> SoftwareUpdatePage(contentPadding, open)
             "update_log" -> UpdateLogPage(contentPadding)
-            "donate" -> DonatePage(contentPadding)
             "localPlaylists" -> LocalPlaylistsPage(model, contentPadding)
             "albums" -> AlbumsArtistsPage(model, contentPadding, 0)
             "artists" -> AlbumsArtistsPage(model, contentPadding, 1)
@@ -1378,7 +1396,8 @@ internal fun shouldHideBottomChrome(pages: List<String>, closingIndex: Int): Boo
 internal fun AuraBottomBar(selected: MutableIntState, model: AuraViewModel, backdrop: com.kyant.backdrop.Backdrop,
     modifier: Modifier, searchMounted: Boolean, searchProgress: Float, secondaryProgress: Float,
     onSearch: () -> Unit, onPositioned: (Rect) -> Unit,
-    navigationStyle: String = model.settings.value.navigation, searchExitProgress: Float = 0f) {
+    navigationStyle: String = model.settings.value.navigation, searchExitProgress: Float = 0f,
+    tabsEnabled: Boolean = !searchMounted && secondaryProgress < .01f) {
     val settings = model.settings.value
     val liquid = navigationStyle == "liquid_glass"
     val view = LocalView.current
@@ -1413,13 +1432,15 @@ internal fun AuraBottomBar(selected: MutableIntState, model: AuraViewModel, back
         }.blur(if (navExit < .999f) (navExit * 10f).dp else 0.dp).drawWithContent {
             if (navExit < .999f) drawContent()
         }) {
-            CustomNavigation(view, tabs = labels.mapIndexed { index, label -> HostTab(label, "aura.${tabIds[index]}") {
-                if (!searchMounted && secondaryProgress < .01f) selected.intValue = tabIds[index]
-            } }, selectedIndex = navSelected, blurRadius = if (liquid) 3 else 18, labelMode = settings.labels,
-                navigationStyle = navigationStyle, advancedMaterial = LocalAdvancedMaterialEnabled.current, colorMode = settings.theme,
-                accentColorOverride = accent, material = rememberModuleNavigationMaterial(navigationStyle),
-                dimensionScale = dimensions, liquidBottomSpacingDp = 7, onHostPreDraw = {}, backdropOverride = backdrop,
-                tabIconContent = { index, color -> AuraTabIcon(tabIds.getOrElse(index) { index }, color) })
+            CompositionLocalProvider(btm.m.auraplayer.ui.navigation.LocalMainNavigationEnabled provides tabsEnabled) {
+                CustomNavigation(view, tabs = labels.mapIndexed { index, label -> HostTab(label, "aura.${tabIds[index]}") {
+                    if (tabsEnabled) selected.intValue = tabIds[index]
+                } }, selectedIndex = navSelected, blurRadius = if (liquid) 3 else 18, labelMode = settings.labels,
+                    navigationStyle = navigationStyle, advancedMaterial = LocalAdvancedMaterialEnabled.current, colorMode = settings.theme,
+                    accentColorOverride = accent, material = rememberModuleNavigationMaterial(navigationStyle),
+                    dimensionScale = dimensions, liquidBottomSpacingDp = 7, onHostPreDraw = {}, backdropOverride = backdrop,
+                    tabIconContent = { index, color -> AuraTabIcon(tabIds.getOrElse(index) { index }, color) })
+            }
         }
         if (!searchMounted) SearchRoundButton(backdrop, buttonSize, false, 0f, navigationStyle,
             icon = appleMusicTabIcon(4),

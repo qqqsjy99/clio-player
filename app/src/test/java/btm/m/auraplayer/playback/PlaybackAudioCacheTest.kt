@@ -20,6 +20,8 @@ class PlaybackAudioCacheTest {
         assertEquals("aura://qqmusic/test?quality=lossless", playbackAudioCacheKey("qqmusic", "test", "lossless"))
         assertNotEquals(playbackAudioCacheKey("qqmusic", "test", "standard"), playbackAudioCacheKey("qqmusic", "test", "lossless"))
         assertEquals("aura://qqmusic/test?quality=lossless&scope=q10086", playbackAudioCacheKey("qqmusic", "test", "lossless", "q10086"))
+        assertEquals("aura://kuwo/42?quality=standard&scope=public", playbackAudioCacheKey("kuwo", "42", "standard", "public"))
+        assertEquals("aura://kugou/hash?quality=standard&scope=public", playbackAudioCacheKey("kugou", "hash", "standard", "public"))
         assertNull(playbackAudioCacheKey("local", "42", "standard"))
     }
 

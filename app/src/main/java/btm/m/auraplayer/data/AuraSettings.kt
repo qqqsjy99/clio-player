@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import btm.m.auraplayer.R
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -336,7 +337,11 @@ class AuraSettings(context: Context) {
             disableAdvancedMaterial = prefs.getBoolean("disableAdvancedMaterial", false),
             adaptIrregularCovers = prefs.getBoolean("adaptIrregularCovers", false),
             cloudSource = prefs.getString("cloudSource", "all")!!.takeIf { it in setOf("netease", "qq", "all") } ?: "all",
-            cloudSearchSource = normalizeCloudSearchSource(prefs.getString("cloudSearchSource", null), prefs.getString("cloudSource", "all")),
+            cloudSearchSource = normalizeCloudSearchSource(
+                prefs.getString("cloudSearchSource", null)
+                    ?: appContext.getString(R.string.default_cloud_search_source),
+                prefs.getString("cloudSource", "all"),
+            ),
             cloudDisabled = prefs.getBoolean("cloudDisabled", false),
             heartbeatEnabled = prefs.getBoolean("heartbeatEnabled", true),
             neteaseScrobbleEnabled = prefs.getBoolean("neteaseScrobbleEnabled", true),
@@ -540,6 +545,9 @@ class AuraSettings(context: Context) {
         fun normalizeCloudSearchSource(raw: String?, previousDisplaySource: String? = null): String = when (raw) {
             "qq" -> "qq"
             "netease" -> "netease"
+            "kuwo" -> "kuwo"
+            "kugou" -> "kugou"
+            "all" -> "all"
             null -> if (previousDisplaySource == "qq") "qq" else "netease"
             else -> "netease"
         }

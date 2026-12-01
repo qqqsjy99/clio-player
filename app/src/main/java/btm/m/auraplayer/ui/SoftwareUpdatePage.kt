@@ -51,7 +51,6 @@ import btm.m.auraplayer.BuildConfig
 import btm.m.auraplayer.ui.navigation.DampedDragAnimation
 import btm.m.auraplayer.ui.navigation.InteractiveHighlight
 import btm.m.auraplayer.update.AppUpdateManager
-import btm.m.auraplayer.update.UpdateChannel
 import btm.m.auraplayer.update.UpdateInfo
 import com.kyant.backdrop.backdrops.LayerBackdrop
 import com.kyant.backdrop.backdrops.layerBackdrop
@@ -136,8 +135,6 @@ fun SoftwareUpdatePage(
     var installing by remember { mutableStateOf(false) }
     val installPreferences = remember { context.getSharedPreferences("software_update", Context.MODE_PRIVATE) }
     var installMode by remember { mutableStateOf(installPreferences.getString("install_mode", "manual") ?: "manual") }
-    var updateChannel by remember { mutableStateOf(AppUpdateManager.getUpdateChannel(context)) }
-    var showRedirectDialog by remember { mutableStateOf(false) }
     var checkJob by remember { mutableStateOf<Job?>(null) }
     val updateInfo = (state as? UpdateState.Ready)?.info
     val hasUpdate = updateInfo?.versionCode?.let { it > BuildConfig.VERSION_CODE.toLong() } == true
@@ -145,21 +142,19 @@ fun SoftwareUpdatePage(
         LocalAppUiStyle.current != AppUiStyle.HYPER ||
         LocalAuraOklabScheme.current != null
 
-    fun checkUpdate(channel: UpdateChannel = updateChannel) {
+    fun checkUpdate() {
         checkJob?.cancel()
         state = UpdateState.Checking
         downloaded = false
         checkJob = scope.launch {
             val nextState = withContext(Dispatchers.IO) {
                 runCatching {
-                    val info = AppUpdateManager.fetchUpdateInfo(channel)
+                    val info = AppUpdateManager.fetchUpdateInfo()
                     val note = AppUpdateManager.fetchReleaseNote(info.releaseNoteUrl)
                     UpdateState.Ready(info, note)
                 }.getOrElse { UpdateState.Error }
             }
-            if (channel == updateChannel) {
-                state = nextState
-            }
+            state = nextState
         }
     }
 
@@ -245,13 +240,13 @@ fun SoftwareUpdatePage(
             return
         }
         val request = DownloadManager.Request(Uri.parse(info.apkUrl)).apply {
-            setTitle("Aura Player v${info.versionName}")
+            setTitle("Clio Player v${info.versionName}")
             setDescription(tr("update_downloading_description", "下载更新"))
             setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
             setDestinationInExternalFilesDir(
                 context,
                 Environment.DIRECTORY_DOWNLOADS,
-                "AuraPlayer-v${info.versionName.replace(' ', '-')}.apk",
+                "ClioPlayer-v${info.versionName.replace(' ', '-')}.apk",
             )
             setMimeType("application/vnd.android.package-archive")
         }
@@ -265,29 +260,6 @@ fun SoftwareUpdatePage(
     ) {
         item {
             SeamlessCard(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp, insideMargin = PaddingValues(0.dp)) {
-                GlassDropdownPreference(
-                    title = tr("update_channel", "更新通道"),
-                    items = listOf(
-                        tr("update_channel_github", "GitHub"),
-                        tr("update_channel_cloud_disk", "网盘"),
-                    ),
-                    selectedIndex = if (updateChannel == UpdateChannel.CLOUD_DISK) 1 else 0,
-                    backdrop = backdrop,
-                ) { index ->
-                    val nextChannel = if (index == 1) UpdateChannel.CLOUD_DISK else UpdateChannel.GITHUB
-                    if (nextChannel != updateChannel) {
-                        updateChannel = nextChannel
-                        AppUpdateManager.setUpdateChannel(context, nextChannel)
-                        showRedirectDialog = false
-                        downloadId?.let { id ->
-                            context.getSystemService(DownloadManager::class.java)?.remove(id)
-                        }
-                        downloadId = null
-                        downloadProgress = 0
-                        downloaded = false
-                        checkUpdate(nextChannel)
-                    }
-                }
                 GlassDropdownPreference(
                     title = tr("update_install_mode", "安装方式"),
                     items = listOf(
@@ -312,7 +284,7 @@ fun SoftwareUpdatePage(
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(
-                            "Aura Player v${if (hasUpdate) updateInfo?.versionName else BuildConfig.VERSION_NAME}",
+                            "Clio Player v${if (hasUpdate) updateInfo?.versionName else BuildConfig.VERSION_NAME}",
                             style = MiuixTheme.textStyles.body1.copy(fontSize = MiuixTheme.textStyles.body1.fontSize * 1.2f),
                             fontWeight = FontWeight.Bold,
                         )
@@ -368,24 +340,16 @@ fun SoftwareUpdatePage(
                                         .layerBackdrop(buttonBackdrop)
                                         .background(MiuixTheme.colorScheme.surfaceContainer.copy(alpha = .12f)),
                                 )
-                                val isCloudDisk = updateChannel == UpdateChannel.CLOUD_DISK
                                 UpdateToolbarButton(
-                                    onClick = {
-                                        if (isCloudDisk) {
-                                            showRedirectDialog = true
-                                        } else {
-                                            startDownload()
-                                        }
-                                    },
+                                    onClick = ::startDownload,
                                     text = when {
-                                        isCloudDisk -> tr("update_redirect", "跳转")
                                         installing -> tr("update_installing", "安装中")
                                         downloaded -> tr("update_install_now", "立即安装")
                                         downloadId != null -> "${tr("update_downloading", "下载中")} $downloadProgress%"
                                         else -> tr("update_download_now", "立即下载")
                                     },
                                     primary = true,
-                                    enabled = isCloudDisk || !installing,
+                                    enabled = !installing,
                                     modifier = Modifier.fillMaxWidth(),
                                     backdrop = buttonBackdrop,
                                 )
@@ -397,68 +361,15 @@ fun SoftwareUpdatePage(
         }
     }
 
-    WindowDialog(
-        show = showRedirectDialog && updateInfo != null,
-        title = tr("update_redirect_dialog_title", "前往网盘下载"),
-        summary = tr("update_redirect_dialog_message", "将跳转到网盘页面下载更新安装包，也可以复制链接后在浏览器中打开。"),
-        titleTextAlign = TextAlign.Start,
-        summaryTextAlign = TextAlign.Start,
-        onDismissRequest = { showRedirectDialog = false },
-    ) {
-        Column(Modifier.fillMaxWidth()) {
-            GlassDialogButton(
-                onClick = {
-                    val url = updateInfo?.apkUrl ?: return@GlassDialogButton
-                    showRedirectDialog = false
-                    runCatching {
-                        context.startActivity(
-                            Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                        )
-                    }.onFailure {
-                        Toast.makeText(
-                            context,
-                            tr("update_open_link_failed", "无法打开浏览器，请复制链接后手动访问"),
-                            Toast.LENGTH_SHORT,
-                        ).show()
-                    }
-                },
-                modifier = Modifier.fillMaxWidth(),
-                colors = ButtonDefaults.buttonColorsPrimary(),
-            ) {
-                Text(tr("update_redirect_now", "立即跳转"))
-            }
-            Spacer(Modifier.height(12.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                GlassDialogButton(
-                    onClick = {
-                        val url = updateInfo?.apkUrl ?: return@GlassDialogButton
-                        copyToClipboard(context, tr("update_channel_cloud_disk", "网盘"), url)
-                        Toast.makeText(context, tr("copied", "已复制"), Toast.LENGTH_SHORT).show()
-                    },
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Text(tr("copy", "复制"))
-                }
-                GlassDialogButton(
-                    onClick = { showRedirectDialog = false },
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Text(tr("cancel", "取消"))
-                }
-            }
-        }
-    }
 }
 
 @Composable
 fun UpdateLogPage(padding: PaddingValues) {
-    val context = LocalContext.current
     var note by remember { mutableStateOf<String?>(null) }
     var failed by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
-        val channel = AppUpdateManager.getUpdateChannel(context)
         val loaded = withContext(Dispatchers.IO) {
-            runCatching { AppUpdateManager.fetchReleaseNote(AppUpdateManager.fetchUpdateInfo(channel).releaseNoteUrl) }.getOrNull()
+            runCatching { AppUpdateManager.fetchReleaseNote(AppUpdateManager.fetchUpdateInfo().releaseNoteUrl) }.getOrNull()
         }
         note = loaded
         failed = loaded == null

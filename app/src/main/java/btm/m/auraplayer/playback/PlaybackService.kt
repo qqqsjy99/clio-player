@@ -34,6 +34,8 @@ import btm.m.auraplayer.MainActivity
 import btm.m.auraplayer.R
 import btm.m.auraplayer.auramix.AuraMixManager
 import btm.m.auraplayer.data.LocalAudioArtwork
+import btm.m.auraplayer.data.PROVIDER_NETEASE
+import btm.m.auraplayer.data.PROVIDER_QQ
 import btm.m.auraplayer.widget.WidgetActionReceiver
 import btm.m.auraplayer.widget.WidgetPlaybackSnapshot
 import btm.m.auraplayer.widget.WidgetPlaybackState
@@ -51,6 +53,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
 
 @UnstableApi
 class PlaybackService : MediaSessionService() {
@@ -65,6 +68,8 @@ class PlaybackService : MediaSessionService() {
     private var session: MediaSession? = null
     private var playerInstance: ExoPlayer? = null
     private var transportInstance: btm.m.auraplayer.audio.FadingPlayer? = null
+    private val systemLyricPublisher by lazy { SystemLyricPublisher { session } }
+    private var lyriconBridge: LyriconPlaybackBridge? = null
     private var usbAudioSink: btm.m.auraplayer.audio.usb.UsbExclusiveAudioSink? = null
     private var usbReceiver: BroadcastReceiver? = null
     private var audioDeviceCallback: AudioDeviceCallback? = null
@@ -83,9 +88,60 @@ class PlaybackService : MediaSessionService() {
             if (spec.uri.scheme == "aura" && spec.uri.host == "netease") {
                 val id = spec.uri.lastPathSegment?.toLongOrNull() ?: throw java.io.IOException("INVALID_SONG")
                 val level = spec.uri.getQueryParameter("quality") ?: PlaybackPreferences(this).defaultQualityFor(isQq = false).level
-                val resolvedUrl = app.api.resolveBlocking(id, level)
+                val nativeUrl = runCatching { app.api.resolveBlocking(id, level) }.getOrNull()
+                var resolvedInfo = PlaybackStreams.records[id]
+                var usedLx = false
+                val hint = spec.uri.playbackHint()
+                // A successful API response can still be a 30-second VIP preview. Only use
+                // the built-in URL when it is a complete stream; otherwise let the imported
+                // LX source supply the full track before falling back to the preview.
+                val preferLx = app.providers.lxAvailable(PROVIDER_NETEASE)
+                val resolvedUrl = if (preferLx || nativeUrl == null || resolvedInfo?.isTrial == true) {
+                    var fallbackUrl = app.providers.resolveLxBlocking(
+                        PROVIDER_NETEASE, id.toString(), level,
+                        hint.title, hint.artists, hint.album, hint.durationMs,
+                    )?.url?.also {
+                        usedLx = true
+                    }
+                    if (fallbackUrl == null && hint.title.isNotBlank()) {
+                        val resolution = runBlocking {
+                            app.providers.resolveByMetadata(
+                                title = hint.title,
+                                artists = hint.artists,
+                                album = hint.album,
+                                durationMs = hint.durationMs,
+                                qualityLevel = level,
+                                excludedTrackKeys = setOf("netease:$id"),
+                            )
+                        }
+                        if (resolution != null && !resolution.stream.isTrial) {
+                            fallbackUrl = resolution.stream.url
+                            usedLx = true
+                            android.util.Log.i(
+                                "AuraPlayback",
+                                "netease $id resolved via ${resolution.track.providerId}:${resolution.track.trackId}",
+                            )
+                        }
+                    }
+                    fallbackUrl ?: nativeUrl ?: throw java.io.IOException("NO_PLAYABLE_STREAM")
+                } else {
+                    nativeUrl
+                }
+                if (usedLx) {
+                    resolvedInfo = resolvedInfo?.copy(isTrial = false)
+                        ?: StreamInfo(level = level, codec = "", bitrate = 0, sampleRate = 0)
+                    PlaybackStreams.records[id] = resolvedInfo
+                    android.util.Log.i("AuraPlayback", "netease $id switched to LX full stream (${level})")
+                    btm.m.auraplayer.provider.ProviderDiagnostics.log(
+                        this@PlaybackService, "PLAY", "netease $id 使用 LX 完整音源 q=$level",
+                    )
+                } else if (resolvedInfo?.isTrial == true) {
+                    android.util.Log.w("AuraPlayback", "netease $id remains a preview; no LX stream available (${level})")
+                    btm.m.auraplayer.provider.ProviderDiagnostics.log(
+                        this@PlaybackService, "PLAY", "netease $id 仍为试听，LX 不可用 q=$level",
+                    )
+                }
                 val cacheKey = playbackAudioCacheKey("netease", "$id", level, app.neteaseAudioCacheScope())
-                val resolvedInfo = PlaybackStreams.records[id]
                 if (cacheKey != null) {
                     if (resolvedInfo?.isTrial == true) {
                         PlaybackAudioCache.markTrialKey(cacheKey)
@@ -101,13 +157,79 @@ class PlaybackService : MediaSessionService() {
             } else if (spec.uri.scheme == "aura" && spec.uri.host == "qqmusic") {
                 val mid = spec.uri.lastPathSegment ?: throw java.io.IOException("INVALID_SONG")
                 val level = spec.uri.getQueryParameter("quality") ?: PlaybackPreferences(this).defaultQualityFor(isQq = true).level
-                val resolvedUrl = app.qq.resolveBlocking(mid, level)
+                val nativeUrl = runCatching { app.qq.resolveBlocking(mid, level) }.getOrNull()
+                var resolvedInfo = PlaybackStreams.qqRecords[mid]
+                var usedLx = false
+                val hint = spec.uri.playbackHint()
+                val preferLx = app.providers.lxAvailable(PROVIDER_QQ)
+                val resolvedUrl = if (preferLx || nativeUrl == null || resolvedInfo?.isTrial == true) {
+                    var fallbackUrl = app.providers.resolveLxBlocking(
+                        PROVIDER_QQ, mid, level,
+                        hint.title, hint.artists, hint.album, hint.durationMs,
+                    )?.url?.also {
+                        usedLx = true
+                    }
+                    if (fallbackUrl == null && hint.title.isNotBlank()) {
+                        val resolution = runBlocking {
+                            app.providers.resolveByMetadata(
+                                title = hint.title,
+                                artists = hint.artists,
+                                album = hint.album,
+                                durationMs = hint.durationMs,
+                                qualityLevel = level,
+                                excludedTrackKeys = setOf("qqmusic:$mid"),
+                            )
+                        }
+                        if (resolution != null && !resolution.stream.isTrial) {
+                            fallbackUrl = resolution.stream.url
+                            usedLx = true
+                            android.util.Log.i(
+                                "AuraPlayback",
+                                "qqmusic $mid resolved via ${resolution.track.providerId}:${resolution.track.trackId}",
+                            )
+                        }
+                    }
+                    fallbackUrl ?: nativeUrl ?: throw java.io.IOException("NO_PLAYABLE_STREAM")
+                } else {
+                    nativeUrl
+                }
+                if (usedLx) {
+                    resolvedInfo = resolvedInfo?.copy(isTrial = false)
+                        ?: StreamInfo(level = level, codec = "", bitrate = 0, sampleRate = 0)
+                    PlaybackStreams.qqRecords[mid] = resolvedInfo
+                    android.util.Log.i("AuraPlayback", "qqmusic $mid switched to LX full stream (${level})")
+                    btm.m.auraplayer.provider.ProviderDiagnostics.log(
+                        this@PlaybackService, "PLAY", "qqmusic $mid 使用 LX 完整音源 q=$level",
+                    )
+                } else if (resolvedInfo?.isTrial == true) {
+                    btm.m.auraplayer.provider.ProviderDiagnostics.log(
+                        this@PlaybackService, "PLAY", "qqmusic $mid 仍为试听，LX 不可用 q=$level",
+                    )
+                }
                 val cacheKey = playbackAudioCacheKey("qqmusic", mid, level, app.qqAudioCacheScope())
-                val resolvedInfo = PlaybackStreams.qqRecords[mid]
                 if (cacheKey != null && resolvedInfo != null) {
                     PlaybackAudioCache.saveStreamInfo(this, cacheKey, resolvedInfo)
                 }
                 spec.withUri(Uri.parse(resolvedUrl))
+            } else if (spec.uri.scheme == "aura" && app.providers.supports(spec.uri.host.orEmpty())) {
+                val provider = spec.uri.host.orEmpty()
+                val trackId = spec.uri.lastPathSegment ?: throw java.io.IOException("INVALID_SONG")
+                val level = spec.uri.getQueryParameter("quality")
+                    ?: PlaybackPreferences(this).defaultQualityFor(isQq = false).level
+                val resolved = app.providers.streamBlocking(provider, trackId, level)
+                    ?: throw java.io.IOException("NO_PLAYABLE_STREAM")
+                val cacheKey = playbackAudioCacheKey(provider, trackId, level, "public")
+                val resolvedSpec = if (cacheKey != null) {
+                    spec.buildUpon()
+                        .setUri(Uri.parse(resolved.url))
+                        .setKey(cacheKey)
+                        .setFlags(playbackAudioCacheFlags(spec.flags))
+                        .build()
+                } else {
+                    spec.withUri(Uri.parse(resolved.url))
+                }
+                if (resolved.requestHeaders.isEmpty()) resolvedSpec
+                else resolvedSpec.withRequestHeaders(resolved.requestHeaders)
             } else spec
         }
         val cacheSource = androidx.media3.datasource.cache.CacheDataSource.Factory()
@@ -117,6 +239,10 @@ class PlaybackService : MediaSessionService() {
         val cloudSource = ResolvingDataSource.Factory(cacheSource) { spec ->
             val uri = spec.uri
             if (uri.scheme == "aura") {
+                uri.getQueryParameter("sourceSwitch")?.let(app.providers::selectedPlaybackStream)?.let { stream ->
+                    return@Factory spec.withUri(Uri.parse(stream.url))
+                        .withRequestHeaders(spec.httpRequestHeaders + stream.requestHeaders)
+                }
                 val host = uri.host.orEmpty()
                 val trackId = uri.lastPathSegment
                 if (trackId != null && (host == "netease" || host == "qqmusic")) {
@@ -153,7 +279,12 @@ class PlaybackService : MediaSessionService() {
                         }
                     }
                     val effectiveUri = if (effectiveLevel != uri.getQueryParameter("quality") || manualOverride) {
-                        uri.buildUpon().clearQuery().appendQueryParameter("quality", effectiveLevel).build()
+                        uri.buildUpon().clearQuery().apply {
+                            uri.queryParameterNames.filterNot { it == "quality" || it == "manual" }.forEach { name ->
+                                uri.getQueryParameters(name).forEach { appendQueryParameter(name, it) }
+                            }
+                            appendQueryParameter("quality", effectiveLevel)
+                        }.build()
                     } else {
                         uri
                     }
@@ -226,6 +357,12 @@ class PlaybackService : MediaSessionService() {
                     scrobbleTracker.onMediaItemTransition(player)
                 }
                 if (events.containsAny(
+                        androidx.media3.common.Player.EVENT_MEDIA_METADATA_CHANGED,
+                        androidx.media3.common.Player.EVENT_MEDIA_ITEM_TRANSITION,
+                    )) {
+                    systemLyricPublisher.reapplyIfMissing(trackKey(player.currentMediaItem))
+                }
+                if (events.containsAny(
                         androidx.media3.common.Player.EVENT_PLAYBACK_STATE_CHANGED,
                         androidx.media3.common.Player.EVENT_IS_PLAYING_CHANGED,
                     )) {
@@ -260,6 +397,7 @@ class PlaybackService : MediaSessionService() {
             .setSessionActivity(activity)
             .setBitmapLoader(bitmapLoader)
             .build()
+        lyriconBridge = LyriconPlaybackBridge(app, player, serviceScope)
         WidgetUpdateCoordinator.requestUpdate(this)
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
@@ -452,14 +590,14 @@ class PlaybackService : MediaSessionService() {
             nm.createNotificationChannel(
                 NotificationChannel(
                     WIDGET_FALLBACK_CHANNEL_ID,
-                    "Aura Player Playback",
+                    "Clio Player Playback",
                     NotificationManager.IMPORTANCE_LOW,
                 ),
             )
         }
         val notification: Notification = NotificationCompat.Builder(this, WIDGET_FALLBACK_CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_aura)
-            .setContentTitle("Aura Player")
+            .setContentTitle("Clio Player")
             .setSilent(true)
             .build()
         startForeground(WIDGET_FALLBACK_NOTIFICATION_ID, notification)
@@ -485,6 +623,8 @@ class PlaybackService : MediaSessionService() {
             runCatching { getSystemService(AudioManager::class.java)?.unregisterAudioDeviceCallback(cb) }
         }
         audioDeviceCallback = null
+        lyriconBridge?.close()
+        lyriconBridge = null
         serviceScope.cancel()
         auraMix?.close(); auraMix = null
         (application as AuraApplication).effects.audioSessionId = 0
@@ -499,6 +639,12 @@ class PlaybackService : MediaSessionService() {
 
     private fun trackKey(item: MediaItem?): String =
         item?.let { it.mediaId.ifBlank { it.localConfiguration?.uri?.toString().orEmpty() } }.orEmpty()
+
+    /** Updates ColorOS lyric metadata without touching the player's playlist or current item. */
+    internal fun publishSystemLyric(trackKey: String, lyricInfo: String?) =
+        systemLyricPublisher.publish(trackKey, lyricInfo)
+
+    internal fun refreshLyricon() = lyriconBridge?.refreshTranslation()
 
     private fun notifyAuraSingTrack(app: AuraApplication, player: androidx.media3.common.Player) {
         val item = player.currentMediaItem
@@ -640,4 +786,22 @@ class PlaybackService : MediaSessionService() {
             return fallback.loadBitmap(uri)
         }
     }
+}
+
+private data class PlaybackHint(
+    val title: String = "",
+    val artists: List<String> = emptyList(),
+    val album: String = "",
+    val durationMs: Long = 0L,
+)
+
+private fun Uri.playbackHint(): PlaybackHint {
+    val title = getQueryParameter("title").orEmpty()
+    val artistLine = getQueryParameter("artist").orEmpty()
+    return PlaybackHint(
+        title = title,
+        artists = artistLine.split('/', '&', '、').map(String::trim).filter(String::isNotBlank),
+        album = getQueryParameter("album").orEmpty(),
+        durationMs = getQueryParameter("duration")?.toLongOrNull() ?: 0L,
+    )
 }

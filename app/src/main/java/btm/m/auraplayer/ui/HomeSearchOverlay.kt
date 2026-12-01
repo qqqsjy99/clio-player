@@ -86,6 +86,7 @@ internal data class HomeSearchResult(
     val showVipBadge: Boolean = false,
     val requiresService: Boolean = true,
     val onClick: () -> Unit,
+    val onMore: (() -> Unit)? = null,
 )
 
 private data class SearchResultsState(val query: String, val searching: Boolean, val results: List<HomeSearchResult>)
@@ -139,7 +140,10 @@ internal fun HomeSearchOverlay(
         val topInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
         val navInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
         val fieldTop = topInset + 64.dp
-        val filtersHeight = if (filterContent != null) 116.dp else 0.dp
+        // Filter rows differ by page (scope / category / source). Measure them instead of
+        // assuming one row height, otherwise the first result sits under the last row.
+        var filtersHeightPx by remember { mutableStateOf(0) }
+        val filtersHeight = with(density) { filtersHeightPx.toDp() }
         val fieldWidth = minOf(maxWidth - 32.dp, 560.dp)
         val fieldLeft = (maxWidth - fieldWidth) / 2
         val source = anchorInWindow.translate(-origin)
@@ -196,7 +200,7 @@ internal fun HomeSearchOverlay(
                     state = listState,
                     userScrollEnabled = expanded && contentAlpha > .98f,
                     contentPadding = PaddingValues(start = fieldLeft, end = fieldLeft,
-                        top = fieldTop + 76.dp + filtersHeight, bottom = 144.dp),
+                        top = fieldTop + 80.dp + filtersHeight, bottom = 144.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     if (snapshot.searching && snapshot.query.isNotBlank()) {
@@ -224,6 +228,7 @@ internal fun HomeSearchOverlay(
                                 result = result,
                                 enabled = interactionEnabled && (enabled || !result.requiresService) && expanded && contentAlpha > .98f && snapshot.query == query,
                                 onClick = result.onClick,
+                                onMore = result.onMore,
                             )
                         }
                     }
@@ -247,6 +252,21 @@ internal fun HomeSearchOverlay(
                     ),
             )
         }
+        // Results scroll behind the header. A surface scrim keeps the stacked filter
+        // rows legible instead of letting cards show through the gaps between pills.
+        val headerBottom = fieldTop + 64.dp + filtersHeight
+        val scrimHeight = headerBottom + 18.dp
+        Box(
+            Modifier.fillMaxWidth().height(scrimHeight)
+                .graphicsLayer { alpha = contentAlpha }
+                .background(
+                    Brush.verticalGradient(
+                        0f to surface,
+                        (headerBottom / scrimHeight).coerceIn(0f, 1f) to surface,
+                        1f to surface.copy(alpha = 0f),
+                    ),
+                ),
+        )
         Text(searchTitle,
             modifier = Modifier.offset(y = topInset + 12.dp).fillMaxWidth().height(40.dp)
                 .searchContentMotion(contentAlpha).wrapContentSize(Alignment.Center),
@@ -261,8 +281,14 @@ internal fun HomeSearchOverlay(
             floating = false, drawSurface = false,
             requestFocus = interactionEnabled && expanded && progress > .96f, enabled = interactionEnabled && expanded && progress > .96f,
         )
-        if (filterContent != null) Box(Modifier.offset(y = fieldTop + 64.dp).fillMaxWidth().searchContentMotion(contentAlpha)) {
-            CompositionLocalProvider(LocalToolbarBackdrop provides foregroundBackdrop) { filterContent() }
+        if (filterContent != null) {
+            Box(
+                Modifier.offset(y = fieldTop + 64.dp).fillMaxWidth()
+                    .onGloballyPositioned { filtersHeightPx = it.size.height }
+                    .searchContentMotion(contentAlpha),
+            ) {
+                CompositionLocalProvider(LocalToolbarBackdrop provides foregroundBackdrop) { filterContent() }
+            }
         }
         // One fixed circle moves between the two anchors; it never stretches or fuses.
         // Render it last so both its background and icon stay above every card.
@@ -283,9 +309,15 @@ internal fun HomeSearchOverlay(
 }
 
 @Composable
-private fun SearchResultPreference(result: HomeSearchResult, enabled: Boolean, onClick: () -> Unit) {
+private fun SearchResultPreference(
+    result: HomeSearchResult,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    onMore: (() -> Unit)?,
+) {
     val colors = MiuixTheme.colorScheme
     val interactionSource = remember { MutableInteractionSource() }
+    val moreInteraction = remember { MutableInteractionSource() }
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -345,12 +377,32 @@ private fun SearchResultPreference(result: HomeSearchResult, enabled: Boolean, o
                 style = MiuixTheme.textStyles.footnote1,
                 color = colors.onSurfaceVariantSummary.copy(alpha = if (enabled) 1f else .38f),
             )
-            androidx.compose.foundation.Image(
-                imageVector = MiuixIcons.Regular.ChevronForward,
-                contentDescription = null,
-                modifier = Modifier.padding(start = 12.dp).size(18.dp),
-                colorFilter = ColorFilter.tint(colors.onSurfaceVariantSummary.copy(alpha = if (enabled) 1f else .38f)),
-            )
+            Box(
+                modifier = Modifier
+                    .padding(start = 6.dp)
+                    .size(44.dp)
+                    .clip(CircleShape)
+                    .then(
+                        if (onMore != null) {
+                            Modifier.clickable(
+                                interactionSource = moreInteraction,
+                                indication = null,
+                                enabled = enabled,
+                                onClick = onMore,
+                            )
+                        } else {
+                            Modifier
+                        },
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                androidx.compose.foundation.Image(
+                    imageVector = MiuixIcons.Regular.ChevronForward,
+                    contentDescription = if (onMore != null) tr("song_actions", "歌曲操作") else null,
+                    modifier = Modifier.size(18.dp),
+                    colorFilter = ColorFilter.tint(colors.onSurfaceVariantSummary.copy(alpha = if (enabled) 1f else .38f)),
+                )
+            }
         }
     }
 }

@@ -1,5 +1,7 @@
 package btm.m.auraplayer.ui.player
 
+import btm.m.auraplayer.ui.rememberDownloadFolderAccess
+
 import android.content.SharedPreferences
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -23,6 +25,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import btm.m.auraplayer.AuraViewModel
 import btm.m.auraplayer.data.Song
+import btm.m.auraplayer.data.isAdditionalProvider
 import btm.m.auraplayer.data.isQq
 import btm.m.auraplayer.data.qqMid
 import btm.m.auraplayer.download.MusicDownloads
@@ -287,7 +290,11 @@ internal fun SongDownloadPreference(
         if (!active || !song.cloud) return@LaunchedEffect
         loading = true; failed = false
         try {
-            levels = if (song.isQq) model.app.qq.qualityDetails(song.qqMid()) else model.app.api.qualityDetails(song.id)
+            levels = when {
+                song.isQq -> model.app.qq.qualityDetails(song.qqMid())
+                song.isAdditionalProvider -> sourceFallbackQualities()
+                else -> model.app.api.qualityDetails(song.id)
+            }
         }
         catch (e: CancellationException) { throw e }
         catch (_: Exception) { failed = true }
@@ -309,18 +316,38 @@ internal fun SongDownloadPreference(
             if (failed || !loading && options.isEmpty()) add(DropdownItem(tr("quality_retry", "获取音质失败，点击重试"), onClick = { retry++ }))
         }), expressive = expressive, position = position)
     val choice = selected
+    val withDownloadFolder = rememberDownloadFolderAccess(model)
+    val targetFolder = model.selectedFolders.firstOrNull()?.uri?.let { folder ->
+        btm.m.auraplayer.download.DownloadFolder.label(android.net.Uri.parse(folder))
+    }
     WindowDialog(choice != null,
         title = (if (choice != null && downloaded(choice.quality)) tr("download_again", "是否再次下载") else tr("download_confirm", "即将下载")) + " ${song.title}",
         titleTextAlign = TextAlign.Start, summaryTextAlign = TextAlign.Start,
-        summary = if (downloadFailed) tr("download_unavailable", "下载失败，此音质可能需要会员或购买，请选择其他音质重试") else choice?.let { cloudDownloadText(it, song) },
+        summary = if (downloadFailed) tr("download_queue_failed", "无法加入下载队列，请检查文件夹权限并重试") else choice?.let {
+            val destination = targetFolder?.let { folder -> tr("download_save_to", "保存至 %s").format(folder) }
+                ?: tr("download_choose_folder", "下载前选择本地扫描文件夹")
+            "${cloudDownloadText(it, song)}\n$destination"
+        },
         onDismissRequest = { if (!model.downloadBusy) selected = null }) {
         Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             GlassDialogButton({ selected = null }, Modifier.weight(1f), enabled = !model.downloadBusy) { Text(tr("cancel", "取消")) }
-            GlassDialogButton({ if (choice != null) model.download(song, choice.quality) {
-                if (it) selected = null else downloadFailed = true
+            GlassDialogButton({ if (choice != null) withDownloadFolder {
+                model.download(song, choice.quality) { if (it) selected = null else downloadFailed = true }
             } }, Modifier.weight(1f), enabled = !model.downloadBusy && choice != null, colors = ButtonDefaults.buttonColorsPrimary()) {
                 Text(if (model.downloadBusy) tr("preparing_download", "正在准备…") else tr("download", "下载"))
             }
         }
     }
 }
+
+/**
+ * LX-backed providers expose their quality list at resolution time rather than
+ * through the NetEase catalogue endpoint. Offer the three standard LX buckets;
+ * [LxSourceManager.chooseQuality] maps them to whatever the imported script
+ * actually advertises and falls back safely when one is unavailable.
+ */
+private fun sourceFallbackQualities(): List<CloudQuality> = listOf(
+    CloudQuality(StreamQuality.STANDARD, AudioDetails(codec = "mp3", sampleRate = 44_100, bitrate = 128_000)),
+    CloudQuality(StreamQuality.HIGHER, AudioDetails(codec = "mp3", sampleRate = 44_100, bitrate = 320_000)),
+    CloudQuality(StreamQuality.LOSSLESS, AudioDetails(codec = "flac", sampleRate = 44_100, bitrate = 900_000)),
+)

@@ -1,9 +1,9 @@
-Aura Player Privacy Policy
+Clio Player Privacy Policy
 
 Effective date: November 10, 2026
 Last revised: November 17, 2026
 
-This Privacy Policy explains how Aura Player handles local storage, system permissions, online music connections, and lyric searches. Aura Player has no user account system of its own, contains no commercial ads or behavioral analytics SDKs, and does not build user profiles. Network requests are sent to relevant providers only when you actively use online features.
+This Privacy Policy explains how Clio Player handles local storage, system permissions, online music connections, and lyric searches. Clio Player has no user account system of its own, contains no commercial ads or behavioral analytics SDKs, and does not build user profiles. Network requests are sent to relevant providers only when you actively use online features.
 
 ## 1. Local Storage and Security
 
@@ -23,7 +23,7 @@ This Privacy Policy explains how Aura Player handles local storage, system permi
 
 3.2 Custom API Services: If you configure and enable a custom NeteaseCloudMusicApiEnhanced or QQMusicApi service URL in advanced connection settings, playback, search, playlist, and login requests are sent to that server. Local network endpoints may use HTTP while public endpoints require HTTPS; only connect to services you fully trust.
 
-3.3 Online Downloads: When downloading a song or album artwork, the resource URL returned by NetEase is passed to the Android system downloader, and downloaded tracks are saved to public music storage (such as Music/Aura Player).
+3.3 Online Downloads: When downloading a song or album artwork, the resource URL returned by the provider is passed to the Android system downloader, and downloaded tracks are saved to your selected scan folder (Music/Clio Player by default).
 
 ## 4. Network Access: Online Lyrics and External Links
 
@@ -31,18 +31,18 @@ This Privacy Policy explains how Aura Player handles local storage, system permi
 
 4.2 Local Audio Is Never Uploaded: None of the online lyric, artwork, or streaming requests ever upload your local audio files.
 
-4.3 External Links: Tapping external links in About or Settings (author homepage, GitHub repository, Telegram group, QQ group, Afdian, or API source project) opens your browser or third-party apps, which are governed by those platforms' privacy policies.
+4.3 External Links: Opening the project page, feedback, or third-party source links in About or Settings opens your browser or another app. Those platforms' privacy policies apply.
 
 ## 5. Network Connection Metadata
 
-5.1 When sending requests to music services, custom servers, repositories, or CDNs, the receiving servers observe standard internet connection metadata such as your IP address, timestamp, request path, query parameters, and User-Agent. Aura Player does not attach unrelated identifiers such as IMEI, Android ID, contacts, or installed app lists, though third-party servers may log requests under their own policies.
+5.1 When sending requests to music services, custom servers, repositories, or CDNs, the receiving servers observe standard internet connection metadata such as your IP address, timestamp, request path, query parameters, and User-Agent. Clio Player does not attach unrelated identifiers such as IMEI, Android ID, contacts, or installed app lists, though third-party servers may log requests under their own policies.
 
 ## 6. Retention, Deletion, and Your Controls
 
-6.1 You can clear artwork, metadata, and audio playback caches in Settings anytime, delete custom audio presets, log out of cloud accounts to wipe encrypted session cookies, enable "Disable all cloud features" under Settings → Features for pure local mode, or revoke storage/network permissions in system settings to use Aura Player purely as an offline local player.
+6.1 You can clear artwork, metadata, and audio playback caches in Settings anytime, delete custom audio presets, log out of cloud accounts to wipe encrypted session cookies, enable "Disable all cloud features" under Settings → Features for pure local mode, or revoke storage/network permissions in system settings to use Clio Player purely as an offline local player.
 
-6.2 Uninstalling the app removes app-private settings, caches, and encrypted credentials. However, music files downloaded to public directories (such as Music/Aura Player), manually exported presets or shared images, and server-side logs retained by third parties are not automatically deleted upon uninstallation and must be managed separately.
+6.2 Uninstalling the app removes app-private settings, caches, and encrypted credentials. However, music files downloaded to public directories (such as Music/Clio Player), manually exported presets or shared images, and server-side logs retained by third parties are not automatically deleted upon uninstallation and must be managed separately.
 
 ## 7. Policy Updates and Contact
 
-7.1 This policy is updated alongside feature changes, with the revision date shown at the top of the page. If you have questions or suggestions regarding privacy handling, please open an Issue at https://github.com/ColdP/AuraPlayer (never include session cookies or sensitive personal data in public posts).
+7.1 This policy is updated alongside feature changes, with the revision date shown at the top of the page. For privacy questions or suggestions, use the project feedback link on the Clio Player About page. Do not include session cookies or sensitive personal data in public posts.

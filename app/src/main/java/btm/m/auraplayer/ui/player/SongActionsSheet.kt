@@ -1,5 +1,6 @@
 package btm.m.auraplayer.ui.player
 
+import android.widget.Toast
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -11,6 +12,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -35,6 +37,7 @@ internal fun SongActionsSheet(model: AuraViewModel, request: SongActionRequest, 
                               dismiss: () -> Unit, onDismissFinished: () -> Unit,
                               openPage: (String) -> Unit = {}) {
     val song = request.song
+    val context = LocalContext.current
     val editTags = LocalOpenTagEditor.current
     val foreground = sheetForeground()
     val expressive = if (LocalAppUiStyle.current == AppUiStyle.MATERIAL) {
@@ -123,9 +126,22 @@ internal fun SongActionsSheet(model: AuraViewModel, request: SongActionRequest, 
             divider()
             val groupModifier = if (expressive != null) Modifier.fillMaxWidth().padding(horizontal = 16.dp) else Modifier.fillMaxWidth()
             Column(groupModifier, verticalArrangement = Arrangement.spacedBy(if (expressive != null) 2.dp else 0.dp)) {
-                if (song.netease) SongDownloadPreference(model, song, show, request.backdrop, expressive = expressive, position = SheetItemPosition.TOP)
+                if (song.cloud) SongDownloadPreference(model, song, show, request.backdrop, expressive = expressive, position = SheetItemPosition.TOP)
+                action(
+                    MiuixIcons.Regular.Merge,
+                    tr("smart_switch_source", "智能换源"),
+                    tr("smart_switch_source_summary", "在已配置平台中匹配同名、同歌手版本"),
+                    enabled = !model.sourceSwitching,
+                    position = if (song.cloud) SheetItemPosition.MIDDLE else SheetItemPosition.TOP,
+                ) {
+                    dismiss()
+                    Toast.makeText(context, tr("smart_switch_searching", "正在匹配可用完整音源…"), Toast.LENGTH_SHORT).show()
+                    model.smartSwitchSource(song) { message ->
+                        Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+                    }
+                }
                 action(MiuixIcons.Regular.Layers, tr("play_next", "下一首播放"),
-                    position = if (song.netease) SheetItemPosition.MIDDLE else SheetItemPosition.TOP) { model.enqueueNext(song); dismiss() }
+                    position = SheetItemPosition.MIDDLE) { model.enqueueNext(song); dismiss() }
                 action(MiuixIcons.Regular.Playlist, tr("add_to_queue", "添加到播放队列"), position = SheetItemPosition.MIDDLE) { model.enqueue(song); dismiss() }
                 action(MiuixIcons.Regular.AddFolder, tr("add_to_playlist", "收藏到歌单"),
                     position = if (request.remove != null) SheetItemPosition.MIDDLE else SheetItemPosition.BOTTOM) { playlistMounted = true; playlistOpen = true }
@@ -135,16 +151,16 @@ internal fun SongActionsSheet(model: AuraViewModel, request: SongActionRequest, 
             }
             divider()
             Column(groupModifier, verticalArrangement = Arrangement.spacedBy(if (expressive != null) 2.dp else 0.dp)) {
-                action(MiuixIcons.Regular.Album, tr("album", "专辑"), song.album, song.albumId > 0 || !song.cloud,
+                action(MiuixIcons.Regular.Album, tr("album", "专辑"), song.album, song.albumId > 0 || song.album.isNotBlank(),
                     position = SheetItemPosition.TOP) { model.openSongAlbum(song); dismiss() }
                 val artistPosition = SheetItemPosition.MIDDLE
                 if (artists.size > 1) SheetDropdown(MiuixIcons.Regular.ContactsCircle, tr("artist", "艺术家"), song.artist, request.backdrop,
-                    DropdownEntry(artists.map { artist -> DropdownItem(artist.name, enabled = !song.cloud || artist.id > 0,
+                    DropdownEntry(artists.map { artist -> DropdownItem(artist.name, enabled = artist.name.isNotBlank() || artist.id > 0,
                         icon = { Artwork(artist.artwork, it.size(30.dp), circular = true) },
                         onClick = { model.openSongArtist(song, artist); dismiss() }) }), expressive = expressive, position = artistPosition)
-                else action(MiuixIcons.Regular.ContactsCircle, tr("artist", "艺术家"), song.artist, song.artistId > 0 || !song.cloud,
+                else action(MiuixIcons.Regular.ContactsCircle, tr("artist", "艺术家"), song.artist, song.artistId > 0 || song.artist.isNotBlank(),
                     position = artistPosition) { model.openSongArtist(song); dismiss() }
-                if (song.cloud) {
+                if (song.netease) {
                     action(
                         MiuixIcons.Regular.Merge,
                         tr("production_team", "制作团队"),
@@ -154,7 +170,7 @@ internal fun SongActionsSheet(model: AuraViewModel, request: SongActionRequest, 
                         dismiss()
                         openPage(songCreditsRoute(song))
                     }
-                } else {
+                } else if (!song.cloud) {
                     action(MiuixIcons.Regular.File, tr("tag_editor", "标签编辑器"), position = SheetItemPosition.MIDDLE) { dismiss(); editTags(song) }
                     action(MiuixIcons.Regular.Info, tr("audio_info", "音频信息"), position = SheetItemPosition.BOTTOM) { audioInfoOpen = true }
                 }

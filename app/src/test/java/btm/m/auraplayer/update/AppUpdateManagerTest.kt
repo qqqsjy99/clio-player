@@ -3,6 +3,7 @@ package btm.m.auraplayer.update
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AppUpdateManagerTest {
@@ -35,5 +36,17 @@ class AppUpdateManagerTest {
         assertFalse(stripped.contains("##"))
         assertFalse(stripped.contains("**"))
         assertEquals("Title\nBold item link", stripped)
+    }
+
+    @Test
+    fun updateAssetsMustBelongToConfiguredGitHubRepository() {
+        val repository = "clio-owner/ClioPlayer"
+        val asset = "https://github.com/$repository/releases/download/v1.0.12/ClioPlayer-1.0.12-craft.apk"
+        assertTrue(ClioGitHub.isReleaseAsset(asset, repository))
+        assertFalse(ClioGitHub.isReleaseAsset(asset, ""))
+        assertFalse(ClioGitHub.isReleaseAsset(asset, "another-owner/ClioPlayer"))
+        assertFalse(ClioGitHub.isReleaseAsset(asset.replace("github.com", "github.com.example.net"), repository))
+        assertFalse(ClioGitHub.isReleaseAsset(asset.replace("https://", "http://"), repository))
+        assertFalse(ClioGitHub.isReleaseAsset("$asset?redirect=elsewhere", repository))
     }
 }

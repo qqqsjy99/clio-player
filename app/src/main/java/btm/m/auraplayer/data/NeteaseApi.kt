@@ -1042,6 +1042,10 @@ class NeteaseApi(
     suspend fun downloadSource(id: Long, quality: btm.m.auraplayer.playback.StreamQuality): btm.m.auraplayer.playback.DownloadSource {
         val response = request("song/download/url/v1", mapOf("id" to "$id", "level" to quality.level))
         val data = response.optJSONObject("data") ?: throw IOException("DOWNLOAD_UNAVAILABLE")
+        val trial = data.opt("freeTrialInfo")
+        require(trial == null || trial == JSONObject.NULL || trial.toString() == "null") {
+            "DOWNLOAD_TRIAL_ONLY"
+        }
         val url = data.optString("url").takeIf { it.isNotBlank() && it != "null" } ?: throw IOException("DOWNLOAD_UNAVAILABLE")
         val parsed = url.toHttpUrl()
         val actual = data.optString("level", quality.level)
@@ -1125,8 +1129,11 @@ class NeteaseApi(
         val album = o.optJSONObject("al") ?: o.optJSONObject("album") ?: JSONObject()
         val id = o.getLong("id")
         val vip = o.optInt("fee", 0) == 1
+        val published = o.optLong("publishTime").takeIf { it > 0 } ?: album.optLong("publishTime")
+        val year = if (published > 0) java.time.Instant.ofEpochMilli(published).atOffset(java.time.ZoneOffset.UTC).year else 0
         Song(id, o.optString("name"), artists.joinToString(" / ") { it.name },
             album.optString("name"), album.optLong("id"), artists.firstOrNull()?.id ?: 0,
-            o.optLong("dt", o.optLong("duration")), "aura://netease/$id", album.optString("picUrl"), cloud = true, artists = artists, vip = vip)
+            o.optLong("dt", o.optLong("duration")), "aura://netease/$id", album.optString("picUrl"),
+            cloud = true, artists = artists, vip = vip, track = o.optInt("no", o.optInt("track")), year = year)
     }
 }

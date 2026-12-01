@@ -162,7 +162,7 @@ internal fun formatImportFailureMessage(failure: SpatialModelImportResult.Failur
         } else {
             tr(
                 "model_import_fail_unknown",
-                "文件「%s」（%s）不是现有的 Aura Sing 或空间封面模型/运行库，未检测到匹配的特征信息，导入失败。",
+                "文件「%s」（%s）不是现有的 Clio Voice 或空间封面模型/运行库，未检测到匹配的特征信息，导入失败。",
             ).format(failure.fileName, sizeText)
         }
     }
@@ -358,15 +358,15 @@ fun SpatialCoverDownloadsPage(padding: PaddingValues) {
                 val qnnSummary = when {
                     isEliteSoc -> tr(
                         "spatial_qnn_runtime_summary_elite",
-                        "已检测到骁龙旗舰芯片（%s）。与 Aura Sing 共用，按需下载后空间封面也将启用 Hexagon HTP NPU 与 Adreno GPU 硬件加速（约 53 MB）。",
+                        "已检测到骁龙旗舰芯片（%s）。与 Clio Voice 共用，按需下载后空间封面也将启用 Hexagon HTP NPU 与 Adreno GPU 硬件加速（约 53 MB）。",
                     ).format(socLabel)
                     isQtiSoc -> tr(
                         "spatial_qnn_runtime_summary_qcom",
-                        "当前检测到高通平台（%s）。与 Aura Sing 共用，按需下载以尝试启用 QNN HTP / Adreno GPU 加速。",
+                        "当前检测到高通平台（%s）。与 Clio Voice 共用，按需下载以尝试启用 QNN HTP / Adreno GPU 加速。",
                     ).format(socLabel)
                     else -> tr(
                         "spatial_qnn_runtime_summary_other",
-                        "与 Aura Sing 共用，高通骁龙 8 Elite 及以上专属 Hexagon NPU (v79/v81) & Adreno GPU 加速运行库（约 53 MB）。",
+                        "与 Clio Voice 共用，高通骁龙 8 Elite 及以上专属 Hexagon NPU (v79/v81) & Adreno GPU 加速运行库（约 53 MB）。",
                     )
                 }
                 SpatialResourceCard(

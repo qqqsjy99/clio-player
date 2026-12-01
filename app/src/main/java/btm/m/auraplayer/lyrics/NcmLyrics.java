@@ -98,6 +98,10 @@ public final class NcmLyrics {
      * report needs to be able to re-run.
      */
     public static Query build(String title, String artist, String album, long dur) {
+        return build(title, artist, album, dur, null);
+    }
+
+    public static Query build(String title, String artist, String album, long dur, String qqId) {
         title = title == null ? "" : title.trim();
         artist = artist == null ? "" : artist.trim();
         album = album == null ? "" : album.trim();
@@ -149,7 +153,7 @@ public final class NcmLyrics {
         if (title.isEmpty() && artist.isEmpty()) {
             return null;
         }
-        return new Query(title, artist, album, dur);
+        return new Query(title, artist, album, dur, qqId);
     }
 
     private static String str(MediaMetadata md, String key) {

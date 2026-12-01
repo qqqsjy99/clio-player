@@ -24,7 +24,15 @@ data class Song(
     val provider: String = "",
     val fileName: String = "",
     val vip: Boolean = false,
-) { val key: String get() = if (cloud) (if (provider == "qq") "cloud:qq:$id" else "cloud:$id") else "local:$uri" }
+    val size: Long = 0,
+) {
+    val key: String
+        get() = if (cloud) {
+            if (provider.isBlank() || provider == PROVIDER_NETEASE) "cloud:$id" else "cloud:$provider:$id"
+        } else {
+            "local:$uri"
+        }
+}
 
 data class MusicCollection(val key: String, val title: String, val subtitle: String, val songs: List<Song>, val artwork: String = "")
 data class LocalPlaylist(val id: String, val name: String, val songKeys: List<String>)
@@ -74,5 +82,8 @@ data class MusicSearchRequest(val query: String = "", val cloud: Boolean = false
                               val source: String = "netease", val revision: Int = 0)
 data class MusicSearchHit(val id: Long, val kind: SearchCategory, val title: String, val subtitle: String,
                           val artwork: String = "", val song: Song? = null, val artistId: Long = 0, val cloud: Boolean = true) {
-    val key: String get() = "${if (cloud) "cloud" else "local:${song?.volume.orEmpty()}"}:${kind.name}:$id"
+    val key: String get() {
+        val provider = song?.provider.orEmpty()
+        return "${if (cloud) "cloud${if (provider.isBlank()) "" else ":$provider"}" else "local:${song?.volume.orEmpty()}"}:${kind.name}:$id"
+    }
 }

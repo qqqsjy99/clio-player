@@ -9,7 +9,7 @@
 - AndroidX (Core, Activity Compose, Lifecycle, WorkManager), AndroidX Media3, JetBrains Compose Multiplatform, Coil, and OkHttp retain their respective upstream notices and licenses (Apache-2.0).
 - jaudiotagger — LGPL-2.1, https://github.com/Adonai/jaudiotagger-android. Used for local audio tag editing; the complete license is included in `app/src/main/assets/licenses/jaudiotagger-LGPL-2.1.txt`.
 
-The HyperChanger About/Donate assets and author references are retained at the user's explicit request.
+Clio Player adds multi-provider search, smart source switching, DLNA casting, chosen-folder local scanning, download tagging/lyrics export and status-bar lyrics as new modules and files. Upstream About/Donate content, author promotional links and upstream update feeds have been removed from the app UI; the attributions above remain for license compliance.
 
 
 HyperMusicCover — https://github.com/zyl6932/HyperMusicCover

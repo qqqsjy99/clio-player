@@ -9,6 +9,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import btm.m.auraplayer.AuraViewModel
+import btm.m.auraplayer.data.PROVIDER_KUGOU
+import btm.m.auraplayer.data.PROVIDER_KUWO
+import btm.m.auraplayer.data.PROVIDER_QQ
 import btm.m.auraplayer.data.SearchCategory
 import btm.m.auraplayer.data.CloudFollow
 import btm.m.auraplayer.data.cloudSection
@@ -213,15 +216,38 @@ internal fun searchCategoryLabel(category: SearchCategory): String = when (categ
 internal fun SearchFilters(model: AuraViewModel) {
     val types = when {
         !model.searchCloud -> SearchCategory.entries.take(4)
-        model.settings.value.cloudSearchSource == "qq" -> listOf(SearchCategory.ALL, SearchCategory.SONG)
+        model.settings.value.cloudSearchSource in setOf("qq", "kuwo", "kugou", "all") ->
+            listOf(SearchCategory.ALL, SearchCategory.SONG)
         else -> SearchCategory.entries
     }
     val navigationStyle = model.settings.value.navigation
     val material = rememberModuleNavigationMaterial(navigationStyle)
     Column {
         if (model.cloudEnabled) SoftGlassHeaderTabs(listOf(tr("local", "本地"), tr("cloud", "云端")), if (model.searchCloud) 1 else 0,
-            navigationStyle = navigationStyle, material = material) { model.changeSearchScope(it == 1) }
+            navigationStyle = navigationStyle, material = material, surfaceAlpha = .94f) { model.changeSearchScope(it == 1) }
         SoftGlassHeaderTabs(types.map { searchCategoryLabel(it) }, types.indexOf(model.searchCategory).coerceAtLeast(0),
-            widthScale = 1f, scrollable = true, navigationStyle = navigationStyle, material = material) { model.changeSearchCategory(types[it]) }
+            widthScale = 1f, scrollable = true, navigationStyle = navigationStyle, material = material,
+            surfaceAlpha = .94f) { model.changeSearchCategory(types[it]) }
+        if (model.searchCloud) {
+            val sources = listOf("netease", PROVIDER_QQ, PROVIDER_KUWO, PROVIDER_KUGOU, "all")
+            val labels = listOf(
+                tr("netease", "网易云"),
+                tr("qq_music", "QQ音乐"),
+                tr("kuwo_music", "酷我音乐"),
+                tr("kugou_music", "酷狗音乐"),
+                tr("cloud_source_all", "全部平台"),
+            )
+            SoftGlassHeaderTabs(
+                labels,
+                sources.indexOf(model.settings.value.cloudSearchSource).coerceAtLeast(0),
+                widthScale = 1f,
+                scrollable = true,
+                navigationStyle = navigationStyle,
+                material = material,
+                surfaceAlpha = .94f,
+            ) { index ->
+                model.updateSettings { it.copy(cloudSearchSource = sources[index]) }
+            }
+        }
     }
 }

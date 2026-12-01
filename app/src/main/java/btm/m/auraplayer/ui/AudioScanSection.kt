@@ -49,33 +49,43 @@ import btm.m.auraplayer.data.ManualImportStore
 import btm.m.auraplayer.data.SCAN_MINIMUM_SECONDS_RANGE
 import btm.m.auraplayer.data.mergeManualAudioSelection
 import btm.m.auraplayer.data.removeManualAudioSelection
+import btm.m.auraplayer.folderscan.SavedFolder
+import java.text.DateFormat
+import java.util.Date
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.HorizontalDivider
+import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
+/**
+ * Adds one SAF tree to the local library. Only trees granted here (plus explicit manual imports)
+ * ever enter the local song list; there is no whole-library MediaStore scan.
+ */
 @Composable
-internal fun AudioScanGroup(model: AuraViewModel, open: (String) -> Unit) {
+internal fun rememberMusicFolderPicker(model: AuraViewModel): () -> Unit {
     val context = LocalContext.current
-    val settings = model.settings.value
-    val scanning = model.scanning
-    val manualCount = model.manualImportCount
-
-    var showBlacklist by remember { mutableStateOf(false) }
-    var showFilenameBlockRules by rememberSaveable { mutableStateOf(false) }
-    var showManualImport by remember { mutableStateOf(false) }
-    var showRescanDialog by remember { mutableStateOf(false) }
-
     val treePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
-        runCatching {
+        val persisted = runCatching {
             context.contentResolver.takePersistableUriPermission(
                 uri,
                 Intent.FLAG_GRANT_READ_URI_PERMISSION,
             )
+            true
+        }.getOrDefault(false)
+        if (!persisted) {
+            Toast.makeText(
+                context,
+                tr("folder_permission_failed", "无法保存文件夹访问权限，请重新选择"),
+                Toast.LENGTH_SHORT,
+            ).show()
+            return@rememberLauncherForActivityResult
         }
+        runCatching { btm.m.auraplayer.download.DownloadFolder.persist(context, uri) }
+        model.saveSelectedFolder(uri)
         Toast.makeText(
             context,
             tr("partial_scan_started", "正在扫描所选文件夹…"),
@@ -89,6 +99,23 @@ internal fun AudioScanGroup(model: AuraViewModel, open: (String) -> Unit) {
             ).show()
         }
     }
+    return remember(treePicker) { { treePicker.launch(null) } }
+}
+
+@Composable
+internal fun AudioScanGroup(model: AuraViewModel, open: (String) -> Unit) {
+    val context = LocalContext.current
+    val settings = model.settings.value
+    val scanning = model.scanning
+    val manualCount = model.manualImportCount
+
+    var showBlacklist by remember { mutableStateOf(false) }
+    var showFilenameBlockRules by rememberSaveable { mutableStateOf(false) }
+    var showManualImport by remember { mutableStateOf(false) }
+    var showRescanDialog by remember { mutableStateOf(false) }
+    var showSelectedFolders by remember { mutableStateOf(false) }
+
+    val treePicker = rememberMusicFolderPicker(model)
 
     val manualSummary = if (manualCount > 0) {
         tr("manual_import_count_summary", "已导入 %d 首手动选择的歌曲").format(manualCount)
@@ -97,6 +124,15 @@ internal fun AudioScanGroup(model: AuraViewModel, open: (String) -> Unit) {
     }
 
     Group(tr("scan", "扫描")) {
+        Preference(
+            title = tr("selected_folders", "本地指定文件夹"),
+            summary = if (model.selectedFolders.isEmpty()) {
+                tr("selected_folders_empty", "本地库为空；只会扫描你添加的文件夹")
+            } else {
+                tr("selected_folders_summary", "已添加 %d 个文件夹，只扫描这些文件夹").format(model.selectedFolders.size)
+            },
+            enabled = !scanning,
+        ) { showSelectedFolders = true }
         Preference(
             title = tr("blacklist", "黑名单"),
             summary = if (settings.whitelist) tr("scan_folder_blacklist_paused", "白名单已开启，文件夹黑名单暂不生效")
@@ -134,6 +170,18 @@ internal fun AudioScanGroup(model: AuraViewModel, open: (String) -> Unit) {
         ) {
             model.updateSettings { current -> current.copy(durationFilter = it) }
         }
+        SwitchPreference(
+            title = tr("filter_short_audio_60", "跳过不足 60 秒的音频"),
+            summary = tr("filter_short_audio_60_summary", "Salt Player 默认使用的最短时长规则"),
+            checked = settings.durationFilter && settings.minimumSeconds >= 60,
+        ) { enabled ->
+            model.updateSettings { current ->
+                current.copy(
+                    durationFilter = enabled,
+                    minimumSeconds = if (enabled) 60 else current.minimumSeconds,
+                )
+            }
+        }
         BlurAnimatedVisibility(settings.durationFilter, label = "duration_filter") {
             EditableSliderPreference(
                 value = settings.minimumSeconds.toFloat(),
@@ -156,7 +204,7 @@ internal fun AudioScanGroup(model: AuraViewModel, open: (String) -> Unit) {
         ) { showManualImport = true }
         Preference(
             title = tr("rescan", "重新扫描"),
-            summary = tr("rescan_summary", "选择全盘扫描或部分扫描"),
+            summary = tr("rescan_summary", "重新扫描已选文件夹，或添加新的文件夹"),
             enabled = !scanning,
         ) { showRescanDialog = true }
     }
@@ -170,6 +218,12 @@ internal fun AudioScanGroup(model: AuraViewModel, open: (String) -> Unit) {
             showFilenameBlockRules = false
         }, onDismiss = { showFilenameBlockRules = false })
     }
+    SelectedFoldersDialog(
+        show = showSelectedFolders,
+        model = model,
+        onAdd = treePicker,
+        onDismiss = { showSelectedFolders = false },
+    )
     ManualImportSongsDialog(
         show = showManualImport,
         model = model,
@@ -189,7 +243,7 @@ internal fun AudioScanGroup(model: AuraViewModel, open: (String) -> Unit) {
         },
         onPartialScan = {
             showRescanDialog = false
-            treePicker.launch(null)
+            treePicker()
         },
         onDismiss = { showRescanDialog = false },
     )
@@ -548,6 +602,87 @@ private fun ManualImportSongsDialog(
 }
 
 @Composable
+private fun SelectedFoldersDialog(
+    show: Boolean,
+    model: AuraViewModel,
+    onAdd: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    WindowDialog(
+        show = show,
+        title = tr("selected_folders", "本地指定文件夹"),
+        summary = tr("selected_folders_dialog_summary", "仅扫描你明确授权的文件夹；保存后在下次启动时自动扫描。"),
+        titleTextAlign = TextAlign.Start,
+        summaryTextAlign = TextAlign.Start,
+        onDismissRequest = onDismiss,
+    ) {
+        Column(Modifier.fillMaxWidth()) {
+            if (model.selectedFolders.isEmpty()) {
+                Text(
+                    tr("selected_folders_empty_dialog", "尚未添加文件夹"),
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    modifier = Modifier.padding(vertical = 18.dp),
+                )
+            } else {
+                Column(Modifier.fillMaxWidth().heightIn(max = 300.dp).verticalScroll(rememberScrollState())) {
+                    model.selectedFolders.forEach { folder ->
+                        SelectedFolderRow(folder) { model.removeSelectedFolder(folder.id, releasePermission = true) }
+                    }
+                }
+            }
+            Row(
+                Modifier.fillMaxWidth().padding(top = 14.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                GlassDialogButton(
+                    onClick = onAdd,
+                    modifier = Modifier.weight(1f),
+                    enabled = !model.scanning,
+                ) { Text(tr("add_folder", "添加文件夹")) }
+                GlassDialogButton(
+                    onClick = { model.scanSavedFolders() },
+                    modifier = Modifier.weight(1f),
+                    enabled = model.selectedFolders.isNotEmpty() && !model.scanning,
+                    colors = ButtonDefaults.buttonColorsPrimary(),
+                ) { Text(tr("scan_now", "立即扫描")) }
+            }
+            Spacer(Modifier.height(10.dp))
+            GlassDialogButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) {
+                Text(tr("done", "完成"))
+            }
+        }
+    }
+}
+
+@Composable
+private fun SelectedFolderRow(folder: SavedFolder, onRemove: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(folder.displayName, style = MiuixTheme.textStyles.body2)
+            val details = buildString {
+                if (folder.lastCount > 0) append(tr("folder_song_count", "%d 首歌曲").format(folder.lastCount))
+                if (folder.lastScanAt > 0L) {
+                    if (isNotEmpty()) append(" · ")
+                    append(DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(folder.lastScanAt)))
+                }
+                if (isEmpty()) append(tr("folder_not_scanned", "尚未扫描"))
+            }
+            Text(
+                details,
+                style = MiuixTheme.textStyles.footnote1,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            )
+        }
+        IconButton(onClick = onRemove) {
+            Text("×", style = MiuixTheme.textStyles.title2)
+        }
+    }
+}
+
+@Composable
 private fun RescanModeDialog(
     show: Boolean,
     onFullScan: () -> Unit,
@@ -566,14 +701,14 @@ private fun RescanModeDialog(
                 modifier = Modifier.fillMaxWidth(),
                 colors = ButtonDefaults.buttonColorsPrimary(),
             ) {
-                Text(tr("full_scan", "全盘扫描"))
+                Text(tr("rescan_selected_folders", "重新扫描已选文件夹"))
             }
             Spacer(Modifier.height(10.dp))
             GlassDialogButton(
                 onClick = onPartialScan,
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Text(tr("partial_scan", "部分扫描"))
+                Text(tr("add_scan_folder", "添加新的文件夹"))
             }
             Spacer(Modifier.height(10.dp))
             GlassDialogButton(

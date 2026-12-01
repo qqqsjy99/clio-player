@@ -12,6 +12,10 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
@@ -59,8 +63,15 @@ internal fun SoftGlassHeaderTabs(
     selected: Int,
     navigationStyle: String = "",
     material: NavigationMaterial? = null,
+    surfaceAlpha: Float? = null,
     onSelected: (Int) -> Unit,
-) = SoftGlassHeaderTabs(tabs, selected, 1f, navigationStyle = navigationStyle, material = material, onSelected = onSelected)
+) = SoftGlassHeaderTabs(
+    tabs, selected, 1f,
+    navigationStyle = navigationStyle,
+    material = material,
+    surfaceAlpha = surfaceAlpha,
+    onSelected = onSelected,
+)
 
 @Composable
 internal fun SoftGlassHeaderTabs(
@@ -71,6 +82,7 @@ internal fun SoftGlassHeaderTabs(
     scrollable: Boolean = false,
     navigationStyle: String = "",
     material: NavigationMaterial? = null,
+    surfaceAlpha: Float? = null,
     onSelected: (Int) -> Unit,
 ) {
     when (LocalAppUiStyle.current) {
@@ -112,6 +124,7 @@ internal fun SoftGlassHeaderTabs(
     val surfaceTint by animateColorAsState(colors.surfaceTint, tween(320, easing = FastOutSlowInEasing), label = "tabsSurfaceTint")
     val shape = remember { Capsule() }
     val advancedMaterial = LocalAdvancedMaterialEnabled.current
+    val resolvedSurfaceAlpha = surfaceAlpha ?: glassSpec?.surfaceAlpha ?: .6f
     val glass = if (advancedMaterial && backdrop != null && isRuntimeShaderSupported()) Modifier.drawBackdrop(
         backdrop = backdrop,
         shape = { shape },
@@ -131,11 +144,27 @@ internal fun SoftGlassHeaderTabs(
             }
         },
         highlight = { Highlight.Default.copy(alpha = glassSpec?.highlightAlpha ?: .62f) },
-        onDrawSurface = { drawRect(surfaceTint.copy(alpha = glassSpec?.surfaceAlpha ?: .6f)) },
-    ) else Modifier.background(if (!advancedMaterial) surfaceTint.copy(alpha = 1f) else surfaceTint, shape)
+        onDrawSurface = { drawRect(surfaceTint.copy(alpha = resolvedSurfaceAlpha)) },
+    ) else Modifier.background(surfaceTint.copy(alpha = surfaceAlpha ?: 1f), shape)
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val tabsWidth = ((maxWidth - LocalAuraLayout.current.pageMargin * 2).coerceAtLeast(0.dp) * widthScale).coerceAtMost(maxWidth) * finalWidthScale
-        BoxWithConstraints(Modifier.align(Alignment.Center).width(tabsWidth).padding(vertical = 8.dp)) {
+        BoxWithConstraints(Modifier.align(Alignment.Center).width(tabsWidth).padding(vertical = 8.dp).clip(shape)) {
+        Box(Modifier.fillMaxSize().drawWithContent {
+            drawContent()
+            if (scrollable) {
+                val fade = 32.dp.toPx()
+                drawRect(
+                    brush = Brush.horizontalGradient(
+                        0f to surfaceTint.copy(alpha = 0f),
+                        1f to surfaceTint.copy(alpha = .96f),
+                        startX = size.width - fade,
+                        endX = size.width,
+                    ),
+                    topLeft = Offset(size.width - fade, 0f),
+                    size = Size(fade, size.height),
+                )
+            }
+        }) {
         Box(
             Modifier.matchParentSize()
                 .clip(shape)
@@ -176,6 +205,7 @@ internal fun SoftGlassHeaderTabs(
                     )
                 }
             }
+        }
         }
     }
     }

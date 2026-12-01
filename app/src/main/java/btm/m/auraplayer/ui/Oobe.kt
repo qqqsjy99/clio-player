@@ -447,7 +447,7 @@ private fun OobeWelcomePage(next: () -> Unit) {
     OobeFrame(backgroundBackdrop = backdrop) {
         Spacer(Modifier.weight(.37f))
         Text(tr("oobe_welcome", "欢迎使用"), fontSize = 36.sp, fontWeight = FontWeight.Bold)
-        Text("Aura Player", color = brandAccent, fontSize = 39.sp, fontWeight = FontWeight.Bold)
+        Text("Clio Player", color = brandAccent, fontSize = 39.sp, fontWeight = FontWeight.Bold)
         Text(
             tr("oobe_intro", "一款开源的\n本地与云端一体化\n高解析度音乐播放器"),
             modifier = Modifier.padding(top = 25.dp),
@@ -787,7 +787,7 @@ private fun OobeAgreementsPage(
                     Text(
                         tr(
                             "oobe_agreement_checkbox",
-                            "我已阅读并同意《用户协议》《免责声明》及《隐私政策》，了解 Aura Player 作为本地与第三方音乐播放器的使用范围与相关说明，自愿按上述条款使用本应用。",
+                            "我已阅读并同意《用户协议》《免责声明》及《隐私政策》，了解 Clio Player 作为本地与第三方音乐播放器的使用范围与相关说明，自愿按上述条款使用本应用。",
                         ),
                         Modifier.padding(start = 12.dp),
                         style = MiuixTheme.textStyles.body2,
@@ -861,7 +861,7 @@ private fun OobeFeaturesPage(
         OobeFeatureItem(
             artwork = OobeFeatureArtwork.AURA_SING,
             badge = tr("oobe_feat_sing_badge", "端侧 AI"),
-            title = tr("oobe_feat_sing_title", "Aura Sing 人声伴奏分离"),
+            title = tr("oobe_feat_sing_title", "Clio Voice 人声伴奏分离"),
             description = tr(
                 "oobe_feat_sing_desc",
                 "本地端侧模型实时分离人声与伴奏，无需上传云端，随时调节人声音量开启伴唱。",
@@ -1424,7 +1424,7 @@ private fun OobeCompletePage(
                 Text(tr("oobe_complete_title", "设置完成！"), fontSize = 36.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(54.dp))
                 Text(tr("oobe_welcome", "欢迎使用"), fontSize = 36.sp, fontWeight = FontWeight.Bold)
-                Text("Aura Player", color = brandAccent, fontSize = 39.sp, fontWeight = FontWeight.Bold)
+                Text("Clio Player", color = brandAccent, fontSize = 39.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.weight(.68f))
             }
         }

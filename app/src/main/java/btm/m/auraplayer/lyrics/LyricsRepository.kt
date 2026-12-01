@@ -5,6 +5,9 @@ import android.content.Context
 import android.net.Uri
 import android.provider.MediaStore
 import btm.m.auraplayer.data.Song
+import btm.m.auraplayer.data.netease
+import btm.m.auraplayer.data.isQq
+import btm.m.auraplayer.data.qqMid
 import btm.m.auraplayer.playback.LyricTranslationSource
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
@@ -37,6 +40,8 @@ class LyricsRepository(
     private val context: Context,
     private val llmConfigProvider: () -> LlmTranslationConfig = { LlmTranslationConfig() },
     private val llmApiKeyProvider: () -> String = { "" },
+    private val persistCloudResults: Boolean = true,
+    private val enrichCachedLyrics: Boolean = false,
 ) {
     private val cache = object : LinkedHashMap<String, ResolvedLyrics>(24, .75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ResolvedLyrics>) = size > 24
@@ -71,14 +76,14 @@ class LyricsRepository(
             )
             if (own.isNotEmpty()) {
                 cache[song.key] = resolved
-                if (persistCloud && song.cloud) {
+                if (persistCloud && song.cloud && persistCloudResults) {
                     withContext(Dispatchers.IO) { writeDiskLyrics(song.key, own) }
                 }
             }
             emit(resolved)
         }
         if (own.isNotEmpty()) publish()
-        if (fromCloudDiskCache) {
+        if (fromCloudDiskCache && !enrichCachedLyrics) {
             val llmConfig = llmConfigProvider()
             val llmApiKey = llmApiKeyProvider()
             if (llmConfig.enabled && !LlmLyricLanguageSupport.isSameLanguage(llmConfig, own)) {
@@ -111,9 +116,10 @@ class LyricsRepository(
                     answers.trySend(Answer(rank, rows))
                 }
             }
-            val neteaseSong = song.cloud && song.provider != "qq"
+            val neteaseSong = song.netease
             val pkg = if (neteaseSong) "com.netease.cloudmusic" else "btm.m.auraplayer"
-            val query = NcmLyrics.build(song.title, song.artist, song.album, song.duration)
+            val query = NcmLyrics.build(song.title, song.artist, song.album, song.duration,
+                song.qqMid().takeIf { song.isQq && it.isNotBlank() })
             val order = OnlineLyrics.order(pkg)
             if (neteaseSong) {
                 request(1) { NcmLyrics.lyricsOf(song.id.toString(), android.os.SystemClock.uptimeMillis())?.let {
@@ -130,7 +136,7 @@ class LyricsRepository(
                     OnlineLyrics.ask(source, query)?.let { LyricParse.parse(it.body, it.translation, it.roma) }.orEmpty()
                 } }
             }
-            var rank = if (own.isEmpty()) Int.MAX_VALUE else -1
+            var rank = if (own.isEmpty() || fromCloudDiskCache) Int.MAX_VALUE else -1
             var grace: Answer? = null
             val overallDeadline = android.os.SystemClock.uptimeMillis() + 8000L
             var deadline = overallDeadline
@@ -306,13 +312,30 @@ class LyricsRepository(
 
     private fun local(song: Song): List<LyricLine> {
         if (song.cloud) return emptyList()
+        val uri = Uri.parse(song.uri)
         val embedded = runCatching { btm.m.auraplayer.tags.LocalAudioTags.embeddedLyrics(context, song) }.getOrDefault("")
         if (embedded.isNotBlank()) {
             val parsed = LyricParse.splitInlineTranslations(LyricParse.parse(embedded))
             if (parsed.isNotEmpty()) return parsed
         }
+        if (uri.authority == "com.android.externalstorage.documents" && android.provider.DocumentsContract.isTreeUri(uri)) {
+            val documentId = runCatching { android.provider.DocumentsContract.getDocumentId(uri) }.getOrNull()
+            if (documentId != null) {
+                for (extension in listOf("ttml", "yrc", "lrc")) {
+                    val sibling = android.provider.DocumentsContract.buildDocumentUriUsingTree(uri, documentId.substringBeforeLast('.') + ".$extension")
+                    val text = runCatching {
+                        context.contentResolver.openInputStream(sibling)?.use { input ->
+                            input.readNBytes(1024 * 1024 + 1).takeIf { it.size <= 1024 * 1024 }?.toString(Charsets.UTF_8)
+                        }
+                    }.getOrNull()
+                    if (!text.isNullOrBlank()) {
+                        val parsed = LyricParse.splitInlineTranslations(LyricParse.parse(text))
+                        if (parsed.isNotEmpty()) return parsed
+                    }
+                }
+            }
+        }
         return runCatching {
-            val uri = Uri.parse(song.uri)
             val resolver = context.contentResolver
             val columns = arrayOf(MediaStore.Audio.Media.DISPLAY_NAME, MediaStore.Audio.Media.DATA)
             resolver.query(uri, columns, null, null, null)?.use { cursor ->

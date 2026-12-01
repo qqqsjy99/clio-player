@@ -80,6 +80,10 @@ fun SettingsPage(model: AuraViewModel, padding: PaddingValues, open: (String) ->
                 SwitchPreference(tr("disable_cloud", "关闭所有云端功能"),
                     tr("disable_cloud_summary", "开启后隐藏并关闭网易云音乐、QQ音乐等所有云端功能，成为纯本地播放器"),
                     checked = value.cloudDisabled, onCheckedChange = { checked -> model.updateSettings { it.copy(cloudDisabled = checked) } })
+                Preference(
+                    tr("sources_manage", "音源管理"),
+                    tr("sources_manage_summary", "启用平台、导入 JSON / LX Music 音源"),
+                ) { open("sources") }
                 BlurAnimatedVisibility(visible = !value.cloudDisabled, label = "cloud-settings-entry") {
                     Preference(tr("cloud", "云端")) { open("cloud_settings") }
                 }
@@ -101,7 +105,9 @@ fun SettingsPage(model: AuraViewModel, padding: PaddingValues, open: (String) ->
         item {
             Group(tr("playback", "播放")) {
                 Preference(tr("audio_effects", "音效")) { open("audio_effects") }
+                Preference(tr("dlna_cast", "DLNA 投送")) { open("dlna") }
                 Preference(tr("now_playing_page", "正在播放界面")) { open("now_playing_settings") }
+                Preference(tr("status_bar_lyric", "词幕状态栏歌词")) { open("status_bar_lyric") }
                 Preference(tr("audio_settings", "音频")) { open("audio_settings") }
                 val cutoutRingState by model.app.cutoutRing.state.collectAsState()
                 Preference(
@@ -123,8 +129,6 @@ fun SettingsPage(model: AuraViewModel, padding: PaddingValues, open: (String) ->
         item {
             Group(tr("information", "信息")) {
                 Preference(tr("about", "关于")) { open("about") }
-                Preference(tr("software_update", "软件更新")) { open("software_update") }
-                Preference(tr("donate", "捐赠")) { open("donate") }
             }
         }
     }
@@ -397,10 +401,16 @@ private fun LazyListScope.cloudGeneralItems(model: AuraViewModel) {
             ) { index ->
                 model.updateSettings { it.copy(cloudSource = cloudSources[index]) }
             }
-            val searchSources = listOf("netease", "qq")
+            val searchSources = listOf("netease", "qq", "kuwo", "kugou", "all")
             GlassDropdownPreference(
                 tr("cloud_search_source", "云端搜索内容"),
-                listOf(tr("netease", "网易云音乐"), tr("qq_music", "QQ音乐")),
+                listOf(
+                    tr("netease", "网易云音乐"),
+                    tr("qq_music", "QQ音乐"),
+                    tr("kuwo_music", "酷我音乐"),
+                    tr("kugou_music", "酷狗音乐"),
+                    tr("cloud_source_all", "全部平台"),
+                ),
                 searchSources.indexOf(value.cloudSearchSource).coerceAtLeast(0),
                 backdrop = LocalToolbarBackdrop.current,
             ) { index ->

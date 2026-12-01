@@ -75,6 +75,7 @@ import com.kyant.backdrop.highlight.Highlight
 import com.kyant.backdrop.shadow.Shadow
 import btm.m.auraplayer.ui.navigation.InteractiveHighlight
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.coroutineScope
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.BasicComponentColors
 import top.yukonga.miuix.kmp.basic.BasicComponentDefaults
@@ -447,14 +448,10 @@ internal fun GlassDropdownPopup(
             }
             launch { alpha.animateTo(1f, tween(120)) }
         } else if (hostVisible) {
-            launch {
-                fraction.animateTo(
-                    0f,
-                    spring(dampingRatio = .78f, stiffness = 400f, visibilityThreshold = .0001f),
-                )
+            coroutineScope {
+                launch { fraction.animateTo(0f, tween(175, easing = androidx.compose.animation.core.FastOutSlowInEasing)) }
+                launch { alpha.animateTo(0f, tween(175)) }
             }
-            alpha.animateTo(0f, tween(320))
-            fraction.snapTo(0f)
             hostVisible = false
             currentDismissFinished?.invoke()
         }
@@ -496,7 +493,7 @@ internal fun GlassDropdownPopup(
         exitTransition = androidx.compose.animation.ExitTransition.None,
         renderInRootScaffold = true,
     ) {
-        BackHandler(enabled = show) { (currentBack ?: currentDismiss)() }
+        BackHandler(enabled = hostVisible) { if (show) (currentBack ?: currentDismiss)() }
         Box(Modifier.fillMaxSize()) {
             Layout(
                 content = {
@@ -507,8 +504,10 @@ internal fun GlassDropdownPopup(
                         onSizeChanged = { popupSize = it },
                     ) {
                         if (content != null) content() else GlassDropdownEntries(entries, dropdownColors) { entryIndex, itemIndex ->
-                            entries[entryIndex].items[itemIndex].onClick?.invoke()
-                            if (dismissOnItemClick) currentDismiss()
+                            if (show) {
+                                entries[entryIndex].items[itemIndex].onClick?.invoke()
+                                if (dismissOnItemClick) currentDismiss()
+                            }
                         }
                     }
                 },

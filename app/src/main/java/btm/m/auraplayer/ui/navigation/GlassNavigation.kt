@@ -45,13 +45,11 @@ import androidx.compose.runtime.MutableIntState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -115,8 +113,6 @@ import com.kyant.backdrop.highlight.Highlight
 import com.kyant.backdrop.shadow.InnerShadow
 import com.kyant.backdrop.shadow.Shadow
 import com.kyant.shapes.Capsule
-import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.NavigationBar
@@ -130,7 +126,6 @@ import top.yukonga.miuix.kmp.theme.ColorSchemeMode
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.theme.ThemeController
 import kotlin.math.abs
-import kotlin.math.sign
 
 data class HostTab(
     val label: String,
@@ -313,6 +308,7 @@ internal fun CustomNavigation(
         return@CompositionLocalProvider
     }
     val view = LocalView.current
+    val navigationEnabled = LocalMainNavigationEnabled.current
 
     Box(Modifier.fillMaxSize()) {
         if (concealHostBottomBar) {
@@ -331,7 +327,6 @@ internal fun CustomNavigation(
             LiquidBottomTabs(
                 selectedTabIndex = { selectedIndex.intValue.coerceIn(0, tabs.lastIndex) },
                 onTabSelected = { index ->
-                    view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
                     tabs[index].onClick()
                 },
                 backdrop = backdrop,
@@ -362,7 +357,8 @@ internal fun CustomNavigation(
                 tabs.forEachIndexed { index, tab ->
                     LiquidBottomTab(
                         onClick = {
-                            view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+                            if (navigationEnabled == null) view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                            else if (navigationEnabled) view.performLightNavigationTick()
                             tab.onClick()
                         }
                     ) {
@@ -408,7 +404,6 @@ internal fun CustomNavigation(
             LiquidBottomTabs(
                 selectedTabIndex = { selectedIndex.intValue.coerceIn(0, tabs.lastIndex) },
                 onTabSelected = { index ->
-                    view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
                     tabs[index].onClick()
                 },
                 backdrop = backdrop,
@@ -428,7 +423,8 @@ internal fun CustomNavigation(
                 tabs.forEachIndexed { index, tab ->
                     LiquidBottomTab(
                         onClick = {
-                            view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+                            if (navigationEnabled == null) view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                            else if (navigationEnabled) view.performLightNavigationTick()
                             tab.onClick()
                         }
                     ) {
@@ -673,6 +669,14 @@ private fun HyperNavigation(
     }
     val recipe = LocalNavigationMaterial.current
     val view = LocalView.current
+    val navigationEnabled = LocalMainNavigationEnabled.current
+    val selectDockedTab: (HostTab) -> Unit = { tab ->
+        if (navigationEnabled != false) {
+            if (navigationEnabled == true) view.performLightNavigationTick()
+            else view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+            tab.onClick()
+        }
+    }
     MiuixTheme(controller = controller) {
         val isDarkTheme = hostIsDarkTheme
         val useAdvancedMaterial = advancedMaterial && isRuntimeShaderSupported()
@@ -703,7 +707,7 @@ private fun HyperNavigation(
                     tabImageVector = tabImageVector,
                     tabIconContent = tabIconContent,
                     onTabSelected = { index ->
-                        view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+                        if (navigationEnabled == null) view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
                         tabs[index].onClick()
                     }
                 )
@@ -740,7 +744,7 @@ private fun HyperNavigation(
                         modifier = Modifier.weight(1f),
                         fillAvailableWidth = true,
                         onTabSelected = { index ->
-                            view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+                            if (navigationEnabled == null) view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
                             tabs[index].onClick()
                         }
                     )
@@ -811,7 +815,7 @@ private fun HyperNavigation(
                         if (textOnly && !tab.iconOnly) {
                             FontNavigationItem(
                                 selected = selectedIndex.intValue == index,
-                                onClick = { view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK); tab.onClick() },
+                                onClick = { selectDockedTab(tab) },
                                 label = tab.label,
                                 modifier = Modifier.weight(1f),
                                 textOnly = true,
@@ -821,7 +825,7 @@ private fun HyperNavigation(
                         } else if (tabIconContent != null) {
                             FontNavigationItem(
                                 selected = selectedIndex.intValue == index,
-                                onClick = { view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK); tab.onClick() },
+                                onClick = { selectDockedTab(tab) },
                                 label = if (showLabels && !tab.iconOnly) tab.label else "",
                                 modifier = Modifier.weight(1f),
                                 selectedColor = accentColorOverride,
@@ -837,7 +841,7 @@ private fun HyperNavigation(
                         } else if (accentColorOverride != null) {
                             FontNavigationItem(
                                 selected = selectedIndex.intValue == index,
-                                onClick = { view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK); tab.onClick() },
+                                onClick = { selectDockedTab(tab) },
                                 label = if (showLabels && !tab.iconOnly) tab.label else "",
                                 modifier = Modifier.weight(1f), selectedColor = accentColorOverride,
                                 icon = { color ->
@@ -849,7 +853,7 @@ private fun HyperNavigation(
                         } else {
                             NavigationBarItem(
                                 selected = selectedIndex.intValue == index,
-                                onClick = { view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK); tab.onClick() },
+                                onClick = { selectDockedTab(tab) },
                                 icon = if (showIcons || tab.iconOnly) {
                                     tab.icon ?: tabImageVector?.invoke(index) ?: hyperIcon(tab.label)
                                 } else {
@@ -912,7 +916,11 @@ private fun HyperFloatingNavigationBar(
     val initialIndex = selectedIndex.intValue.coerceIn(0, tabCount - 1)
     val currentOnTabSelected by rememberUpdatedState(onTabSelected)
     val currentSelectedIndex by rememberUpdatedState(initialIndex)
-    val dragAnimation = remember(tabCount) {
+    val navigationEnabled = LocalMainNavigationEnabled.current
+    val quickTap = navigationEnabled != null
+    val view = LocalView.current
+    val isLtr = LocalLayoutDirection.current == LayoutDirection.Ltr
+    val dragAnimation = remember(tabCount, quickTap, view, isLtr) {
         DampedDragAnimation(
             animationScope = animationScope,
             initialValue = initialIndex.toFloat(),
@@ -921,6 +929,8 @@ private fun HyperFloatingNavigationBar(
             initialScale = 1f,
             // OS4 compresses the floating pill while it is held, then springs back on release.
             pressedScale = 0.9f,
+            quickTap = quickTap,
+            onDown = { _, _ -> if (quickTap) view.performLightNavigationTick() },
             onDragStopped = {
                 val target = targetValue.fastRoundToInt().fastCoerceIn(0, tabCount - 1)
                 animateToValue(target.toFloat())
@@ -929,7 +939,8 @@ private fun HyperFloatingNavigationBar(
             onDrag = { size, amount ->
                 val slotWidth = size.width.toFloat() / tabCount.coerceAtLeast(1)
                 if (slotWidth > 0f) {
-                    updateValue((targetValue + amount.x / slotWidth).fastCoerceIn(0f, (tabCount - 1).toFloat()))
+                    val delta = if (isLtr || !quickTap) amount.x else -amount.x
+                    updateValue((targetValue + delta / slotWidth).fastCoerceIn(0f, (tabCount - 1).toFloat()))
                 }
             },
             // OS4 restores the pressed scale as soon as the finger is released.
@@ -937,13 +948,15 @@ private fun HyperFloatingNavigationBar(
             followFingerImmediately = true,
             onDragStarted = { size, position ->
                 val slotWidth = size.width.toFloat() / tabCount
-                if (slotWidth > 0f) updateValue((position.x / slotWidth - .5f).fastCoerceIn(0f, (tabCount - 1).toFloat()))
+                val x = if (isLtr || !quickTap) position.x else size.width - position.x
+                if (slotWidth > 0f) updateValue((x / slotWidth - .5f).fastCoerceIn(0f, (tabCount - 1).toFloat()))
             },
             onTap = { size, position ->
                 val slotWidth = size.width.toFloat() / tabCount
                 if (slotWidth > 0f) {
-                    val target = (position.x / slotWidth).toInt().fastCoerceIn(0, tabCount - 1)
-                    animateToValue(target.toFloat())
+                    val x = if (isLtr || !quickTap) position.x else size.width - position.x
+                    val target = (x / slotWidth).toInt().fastCoerceIn(0, tabCount - 1)
+                    selectOnTap(target.toFloat())
                     currentOnTabSelected(target)
                 }
             },
@@ -1097,7 +1110,7 @@ private fun HyperFloatingNavigationBar(
                     .width(tabWidth)
                     .fillMaxHeight()
                     .graphicsLayer {
-                        translationX = dragAnimation.value * tabWidthPx
+                        translationX = dragAnimation.value * tabWidthPx * if (isLtr || !quickTap) 1f else -1f
                         scaleX = dragAnimation.scaleX
                         scaleY = dragAnimation.scaleY
                     }
@@ -1134,7 +1147,10 @@ private fun HyperFloatingNavigationBar(
                                 indication = null,
                                 role = Role.Tab,
                             ) {
-                                if (index != selectedIndex.intValue) onTabSelected(index)
+                                if (index != selectedIndex.intValue) {
+                                    if (quickTap) dragAnimation.selectOnTap(index.toFloat())
+                                    onTabSelected(index)
+                                }
                             },
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center,
@@ -1165,7 +1181,7 @@ private fun HyperFloatingNavigationBar(
                     }
                 }
             }
-            if (enableDrag) {
+            if (enableDrag && navigationEnabled != false) {
                 Box(
                     Modifier
                         .fillMaxSize()
@@ -1554,60 +1570,67 @@ private fun LiquidBottomTabs(
         val tabWidth = with(density) {
             (constraints.maxWidth.toFloat() - 8.dp.toPx()).coerceAtLeast(1f) / tabsCount
         }
-        val offsetAnimation = remember { Animatable(0f) }
-        val panelOffset by remember(density) {
-            derivedStateOf {
-                val fraction = (offsetAnimation.value / constraints.maxWidth.coerceAtLeast(1))
-                    .fastCoerceIn(-1f, 1f)
-                with(density) {
-                    4.dp.toPx() * fraction.sign * EaseOut.transform(abs(fraction))
-                }
-            }
-        }
         val isLtr = LocalLayoutDirection.current == LayoutDirection.Ltr
         val animationScope = rememberCoroutineScope()
-        var currentIndex by remember { mutableIntStateOf(selectedTabIndex()) }
-        val dragAnimation = remember(animationScope, tabsCount) {
+        val view = LocalView.current
+        val selected = selectedTabIndex()
+        val latestSelection by rememberUpdatedState(selected)
+        val latestOnTabSelected by rememberUpdatedState(onTabSelected)
+        val navigationEnabled = LocalMainNavigationEnabled.current
+        val quickTap = navigationEnabled != null
+        fun normalizedSlot(width: Int, position: Offset): Float {
+            val x = if (isLtr) position.x else width - position.x
+            return x / (width.toFloat() / tabsCount).coerceAtLeast(1f)
+        }
+        val dragAnimation = remember(animationScope, tabsCount, tabWidth, isLtr, view, quickTap) {
             DampedDragAnimation(
                 animationScope = animationScope,
                 initialValue = selectedTabIndex().toFloat(),
                 valueRange = 0f..(tabsCount - 1).toFloat(),
                 visibilityThreshold = 0.001f,
                 initialScale = 1f,
-                pressedScale = 78f / 56f,
+                pressedScale = 1.08f,
+                quickTap = quickTap,
+                awaitTargetBeforeRelease = false,
+                followFingerImmediately = true,
+                onDown = { _, _ ->
+                    if (quickTap) view.performLightNavigationTick()
+                    else view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                },
+                onDragStarted = { size, position ->
+                    if (quickTap) updateValue(normalizedSlot(size.width, position) - .5f)
+                },
+                onTap = { size, position ->
+                    if (quickTap) {
+                        val target = normalizedSlot(size.width, position).toInt().coerceIn(0, tabsCount - 1)
+                        selectOnTap(target.toFloat())
+                        if (target != latestSelection) latestOnTabSelected(target)
+                    } else {
+                        animateToValue(latestSelection.toFloat())
+                    }
+                },
+                onDragCancelled = { animateToValue(latestSelection.toFloat()) },
                 onDragStopped = {
                     val target = targetValue.fastRoundToInt().fastCoerceIn(0, tabsCount - 1)
-                    currentIndex = target
                     animateToValue(target.toFloat())
-                    animationScope.launch {
-                        offsetAnimation.animateTo(0f, spring(1f, 300f, 0.5f))
-                    }
+                    if (target != latestSelection) latestOnTabSelected(target)
                 },
                 onDrag = { _, amount ->
                     updateValue(
                         (targetValue + amount.x / tabWidth * if (isLtr) 1f else -1f)
                             .fastCoerceIn(0f, (tabsCount - 1).toFloat())
                     )
-                    animationScope.launch {
-                        offsetAnimation.snapTo(offsetAnimation.value + amount.x)
-                    }
                 }
             )
         }
-        LaunchedEffect(selectedTabIndex) {
-            snapshotFlow { selectedTabIndex() }.collectLatest { currentIndex = it }
-        }
-        LaunchedEffect(dragAnimation) {
-            snapshotFlow { currentIndex }.drop(1).collectLatest { index ->
-                dragAnimation.animateToValue(index.toFloat())
-                onTabSelected(index)
-            }
+        LaunchedEffect(dragAnimation, selected) {
+            dragAnimation.animateToValue(selected.toFloat())
         }
         val interactiveHighlight = remember(animationScope, isLtr, tabWidth) {
             InteractiveHighlight(animationScope) { size, _ ->
                 Offset(
-                    if (isLtr) (dragAnimation.value + 0.5f) * tabWidth + panelOffset
-                    else size.width - (dragAnimation.value + 0.5f) * tabWidth + panelOffset,
+                    if (isLtr) (dragAnimation.value + 0.5f) * tabWidth
+                    else size.width - (dragAnimation.value + 0.5f) * tabWidth,
                     size.height / 2f
                 )
             }
@@ -1617,7 +1640,6 @@ private fun LiquidBottomTabs(
         CompositionLocalProvider(LocalLiquidContentColor provides contentColor) {
             Row(
                 Modifier
-                    .graphicsLayer { translationX = panelOffset }
                     .then(
                         if (advancedMaterial) {
                             Modifier.drawBackdrop(
@@ -1666,7 +1688,6 @@ private fun LiquidBottomTabs(
                         .clearAndSetSemantics { }
                         .alpha(0f)
                         .layerBackdrop(tabsBackdrop)
-                        .graphicsLayer { translationX = panelOffset }
                         // Record only tinted labels. The selector reuses the visible
                         // glass below instead of blurring the page a second time.
                         .height(56.dp * heightScale)
@@ -1684,13 +1705,14 @@ private fun LiquidBottomTabs(
                 .padding(horizontal = 4.dp)
                 .graphicsLayer {
                     translationX = if (isLtr) {
-                        dragAnimation.value * tabWidth + panelOffset
+                        dragAnimation.value * tabWidth
+                    } else if (quickTap) {
+                        -dragAnimation.value * tabWidth
                     } else {
-                        size.width - (dragAnimation.value + 1f) * tabWidth + panelOffset
+                        size.width - (dragAnimation.value + 1f) * tabWidth
                     }
                 }
-                .then(interactiveHighlight.gestureModifier)
-                .then(dragAnimation.modifier)
+                .then(if (quickTap) Modifier else interactiveHighlight.gestureModifier.then(dragAnimation.modifier))
                 .then(
                     if (advancedMaterial) {
                         Modifier.drawBackdrop(
@@ -1740,6 +1762,9 @@ private fun LiquidBottomTabs(
                 .height(56.dp * heightScale)
                 .fillMaxWidth(1f / tabsCount)
         )
+        if (navigationEnabled == true) {
+            Box(Modifier.matchParentSize().then(interactiveHighlight.gestureModifier).then(dragAnimation.modifier))
+        }
     }
 }
 

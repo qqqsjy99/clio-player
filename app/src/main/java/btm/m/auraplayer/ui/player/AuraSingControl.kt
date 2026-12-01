@@ -115,7 +115,7 @@ internal fun AuraSingControl(
         val statusHint = when {
             !uiState.activeInPlayer -> null
             uiState.trackState is AuraSingTrackState.MissingModels ->
-                tr("aura_sing_player_missing_model", "请先在 设置-音频-Aura Sing 下载模型")
+                tr("aura_sing_player_missing_model", "请先在 设置-音频-Clio Voice 下载模型")
             uiState.trackState is AuraSingTrackState.Separating -> {
                 val pct = ((uiState.trackState as AuraSingTrackState.Separating).progress * 100f).roundToInt().coerceIn(0, 100)
                 tr("aura_sing_player_separating", "音轨分离中 %d%%").format(pct)
@@ -219,7 +219,7 @@ internal fun AuraSingControl(
                 .playerMenuMaterial(backdrop, tint, radius)
                 .clip(shape)
                 .then(pillInteractionModifier)
-                .semantics { contentDescription = tr("aura_sing_title", "Aura Sing") },
+                .semantics { contentDescription = tr("aura_sing_title", "Clio Voice") },
             contentAlignment = Alignment.BottomCenter,
         ) {
             if (p > 0.01f) {
@@ -285,7 +285,7 @@ internal fun AuraSingControl(
             ) {
                 Icon(
                     imageVector = MiuixIcons.Regular.Mic,
-                    contentDescription = tr("aura_sing_title", "Aura Sing"),
+                    contentDescription = tr("aura_sing_title", "Clio Voice"),
                     tint = iconColor,
                     modifier = Modifier.size(20.dp),
                 )

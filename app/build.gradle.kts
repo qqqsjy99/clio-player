@@ -27,6 +27,10 @@ val hasReleaseSigning = !releaseStoreFile.isNullOrBlank() &&
     !releaseKeyAlias.isNullOrBlank() &&
     !releaseKeyPassword.isNullOrEmpty()
 val buildDate = LocalDate.now().toString().replace('-', '.')
+val clioGithubRepository = providers.gradleProperty("clioGithubRepository").orElse("").get().trim()
+require(clioGithubRepository.isEmpty() || clioGithubRepository.matches(Regex("[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_-][A-Za-z0-9_.-]*"))) {
+    "clioGithubRepository must be in owner/repository format"
+}
 
 android {
     namespace = "btm.m.auraplayer"
@@ -40,10 +44,13 @@ android {
     }
     defaultConfig {
         applicationId = "btm.m.auraplayer"
+        manifestPlaceholders["appLabel"] = "Clio Player"
+        resValue("string", "default_cloud_search_source", "netease")
         minSdk = 33
         targetSdk = 37
-        versionCode = 1010040
-        versionName = "1.0.1 Fix"
+        versionCode = 1010054
+        versionName = "1.0.12 Clio"
+        buildConfigField("String", "CLIO_GITHUB_REPOSITORY", "\"$clioGithubRepository\"")
         buildConfigField("String", "BUILD_DATE", "\"$buildDate\"")
         ndk {
             abiFilters += listOf("arm64-v8a")
@@ -59,7 +66,7 @@ android {
             path = file("src/main/cpp/CMakeLists.txt")
         }
     }
-    buildFeatures { compose = true; buildConfig = true }
+    buildFeatures { compose = true; buildConfig = true; resValues = true }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -82,6 +89,14 @@ android {
                 signingConfig = signingConfigs.getByName("release")
             }
         }
+        create("craft") {
+            initWith(getByName("debug"))
+            applicationIdSuffix = ".craft"
+            versionNameSuffix = "-craft"
+            manifestPlaceholders["appLabel"] = "Clio Player"
+            resValue("string", "default_cloud_search_source", "all")
+            matchingFallbacks += listOf("debug")
+        }
     }
     packaging {
         jniLibs {
@@ -93,6 +108,12 @@ android {
     }
 }
 dependencies {
+    implementation("io.github.proify.lyricon:provider:0.1.70")
+    implementation(project(":provider-core"))
+    implementation(project(":provider-http"))
+    implementation(project(":folder-scan"))
+    implementation(project(":cast-dlna"))
+    implementation(project(":local-library"))
     implementation("com.github.Adonai:jaudiotagger:2.3.15")
     implementation("com.google.zxing:core:3.5.3")
     implementation("androidx.work:work-runtime-ktx:2.11.0")

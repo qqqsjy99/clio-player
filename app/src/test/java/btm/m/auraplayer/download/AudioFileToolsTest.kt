@@ -5,6 +5,8 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.*
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.util.Base64
 import javax.crypto.Cipher
 import javax.crypto.spec.SecretKeySpec
@@ -81,5 +83,20 @@ class AudioFileToolsTest {
     @Test fun rejectsTruncatedOrMalformedInput() {
         val file = temp.newFile().apply { writeBytes("CTENFDAM".toByteArray() + ByteArray(2) + byteArrayOf(-1, -1, -1, 127)) }
         try { AudioFileTools.decode(file, temp.newFile(), tags); fail("Expected validation") } catch (_: IllegalArgumentException) { }
+    }
+
+    @Test fun writesAndReadsCompleteWavTagsWithTimedLyrics() {
+        val samples = ByteArray(16_000)
+        val wav = ByteBuffer.allocate(44 + samples.size).order(ByteOrder.LITTLE_ENDIAN)
+        wav.put("RIFF".toByteArray()).putInt(36 + samples.size).put("WAVEfmt ".toByteArray())
+        wav.putInt(16).putShort(1).putShort(1).putInt(8_000).putInt(16_000).putShort(2).putShort(16)
+        wav.put("data".toByteArray()).putInt(samples.size).put(samples)
+        val input = temp.newFile("source.wav").apply { writeBytes(wav.array()) }
+        val output = temp.newFile("tagged.wav")
+        val completeTags = tags.copy(composer = "作曲者", albumArtist = "专辑艺术家", lyrics = "[00:00.100]原文\n[00:00.100]译文")
+        val cover = Base64.getDecoder().decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a1ioAAAAASUVORK5CYII=")
+        assertEquals(completeTags, AudioFileTools.prepareTagged(DecodedAudio(input, "wav", completeTags), output, cover))
+        assertEquals("wav", AudioFileTools.detectCodec(output))
+        assertEquals(1, org.jaudiotagger.audio.AudioFileIO.read(output).audioHeader.trackLength)
     }
 }

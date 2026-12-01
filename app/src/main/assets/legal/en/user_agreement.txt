@@ -1,9 +1,9 @@
-Aura Player User Agreement
+Clio Player User Agreement
 
 Effective date: November 10, 2026
 Last revised: November 17, 2026
 
-Welcome to Aura Player ("the software"), an open-source local and cloud (NetEase Cloud Music / QQ Music) player for Android 13 and above built with MIUIX and Media3, offering Hyper, Material, and One interface styles. Before using the software, please read this Agreement, the Disclaimer, and the Privacy Policy to understand feature boundaries, copyright obligations, and how data is handled.
+Welcome to Clio Player ("the software"), a local and cloud music player for Android 13 and above, offering Hyper, Material, and One interface styles. Before using the software, please read this Agreement, the Disclaimer, and the Privacy Policy to understand feature boundaries, copyright obligations, and how data is handled. See Open Source Notices for upstream and third-party attribution.
 
 ## 1. Acceptance and Usage
 
@@ -21,7 +21,7 @@ Welcome to Aura Player ("the software"), an open-source local and cloud (NetEase
 
 3.1 Only play, search, share, or download music content that you are legally authorized to access. NetEase Cloud Music, QQ Music, and other external music or lyric services are operated by their respective providers, and their account, regional, VIP, and purchase restrictions remain fully applicable.
 
-3.2 Music downloads use valid download URLs returned by NetEase Cloud Music together with the Android system downloader, saving tracks to public music storage (such as Music/Aura Player). This software does not bypass paywalls, unlock paid content, or circumvent DRM.
+3.2 Music downloads use valid download URLs returned by configured providers together with the Android system downloader, saving tracks to your selected scan folder (Music/Clio Player by default). This software does not bypass paywalls, unlock paid content, or circumvent DRM.
 
 ## 4. Open-Source License and Trademarks
 
@@ -39,4 +39,4 @@ Welcome to Aura Player ("the software"), an open-source local and cloud (NetEase
 
 6.1 This project is maintained by the author in spare time and is provided free of charge on an "as-is" basis. Continuous updates, per-device compatibility, and one-on-one support are not guaranteed; features may change or be removed if system APIs or third-party platforms change.
 
-6.2 If material updates are made to this Agreement or the Privacy Policy, the text and revision date will be updated accordingly. This Agreement is governed by the laws of the People's Republic of China; if any provision is found invalid, the remaining provisions remain effective. For questions or feedback, visit https://github.com/ColdP/AuraPlayer.
+6.2 If material updates are made to this Agreement or the Privacy Policy, the text and revision date will be updated accordingly. This Agreement is governed by the laws of the People's Republic of China; if any provision is found invalid, the remaining provisions remain effective. For questions or feedback, use the project feedback link on the Clio Player About page.

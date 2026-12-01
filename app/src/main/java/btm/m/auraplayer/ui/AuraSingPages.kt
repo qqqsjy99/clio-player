@@ -82,7 +82,7 @@ fun AuraSingPage(padding: PaddingValues, isActive: Boolean, open: (String) -> Un
         item {
             EffectsCard {
                 SwitchPreference(
-                    title = tr("aura_sing_title", "Aura Sing"),
+                    title = tr("aura_sing_title", "Clio Voice"),
                     summary = tr(
                         "aura_sing_switch_summary",
                         "开启后在正在播放界面显示伴唱按钮，基于本地 AI 分离并独立调节人声音量",
@@ -239,7 +239,7 @@ private fun DualStemSpectrumPreview(
             Text(
                 tr(
                     "aura_sing_spectrum_wait_player",
-                    "在正在播放界面点击麦克风按钮开启 Aura Sing 后，将在这里分开实时输出当前歌曲的 Vocal 和 Instrument 音轨频谱。",
+                    "在正在播放界面点击麦克风按钮开启 Clio Voice 后，将在这里分开实时输出当前歌曲的 Vocal 和 Instrument 音轨频谱。",
                 ),
                 style = MiuixTheme.textStyles.body2,
                 color = surfaceColor.copy(alpha = 0.8f),
@@ -408,7 +408,7 @@ fun AuraSingDownloadsPage(padding: PaddingValues) {
                 Text(
                     tr(
                         "aura_sing_downloads_intro",
-                        "Aura Sing 复用空间封面的 ONNX Runtime 原生推理引擎（无需重复下载）。推荐选择轻量高速的 KUIELab / MDX-Net 系列模型以获得极快分离速度。",
+                        "Clio Voice 复用空间封面的 ONNX Runtime 原生推理引擎（无需重复下载）。推荐选择轻量高速的 KUIELab / MDX-Net 系列模型以获得极快分离速度。",
                     ),
                     style = MiuixTheme.textStyles.body2,
                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
@@ -494,7 +494,7 @@ fun AuraSingDownloadsPage(padding: PaddingValues) {
         WindowDialog(
             show = true,
             title = tr("confirm_delete", "确认删除"),
-            summary = tr("aura_sing_delete_model_confirm", "确定删除 %s 吗？删除后需要重新下载才能继续使用 Aura Sing。")
+            summary = tr("aura_sing_delete_model_confirm", "确定删除 %s 吗？删除后需要重新下载才能继续使用 Clio Voice。")
                 .format(name),
             titleTextAlign = TextAlign.Start,
             summaryTextAlign = TextAlign.Start,
@@ -620,7 +620,7 @@ fun AuraSingCachePage(padding: PaddingValues) {
                     Text(
                         tr(
                             "aura_sing_cache_empty",
-                            "暂无伴奏与人声分离缓存。开启 Aura Sing 并在正在播放界面启用麦克风后，分离完成的人声与伴奏音轨会自动保存在本地。",
+                            "暂无伴奏与人声分离缓存。开启 Clio Voice 并在正在播放界面启用麦克风后，分离完成的人声与伴奏音轨会自动保存在本地。",
                         ),
                         style = MiuixTheme.textStyles.body2,
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,

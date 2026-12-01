@@ -3,31 +3,20 @@
 package btm.m.auraplayer.ui
 
 import android.os.Build
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.*
 import androidx.compose.ui.viewinterop.AndroidView
 import btm.m.auraplayer.AuraViewModel
 import btm.m.auraplayer.BuildConfig
-import btm.m.auraplayer.R
+import btm.m.auraplayer.update.ClioGitHub
 import top.yukonga.miuix.kmp.basic.*
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.ChevronForward
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import java.time.Year
 
@@ -72,36 +61,24 @@ fun AboutPage(
             item { AboutAdvancedMaterialHeader({}, { taps++; if (taps >= 5) { taps = 0; confetti++ } }) }
             item {
                 SeamlessCard(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp, colors = aboutCardColors()) {
-                    Row(Modifier.fillMaxWidth().clickable { openUrl(context, "https://coldp.github.io/OfficialSite") }.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Image(painterResource(R.drawable.btm_m_avatar), "btm_m", Modifier.size(52.dp).clip(CircleShape), contentScale = ContentScale.Crop)
-                        Column(Modifier.padding(start = 14.dp).weight(1f)) {
-                            Text("btm_m", style = MiuixTheme.textStyles.body1, fontWeight = FontWeight.Bold)
-                            Text("coldp.github.io/OfficialSite", style = MiuixTheme.textStyles.body2, color = MiuixTheme.colorScheme.onSurfaceVariantSummary, modifier = Modifier.padding(top = 3.dp))
-                        }
-                        Image(MiuixIcons.Regular.ChevronForward, null, Modifier.size(22.dp), colorFilter = ColorFilter.tint(MiuixTheme.colorScheme.onSurfaceVariantSummary))
-                    }
-                }
-            }
-            item {
-                SeamlessCard(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp, colors = aboutCardColors()) {
                     Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
                         DeviceInfoItem(marketName, tr("device_model", "设备型号"))
                         DeviceInfoItem("${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})", tr("android_version", "Android 版本"))
                         DeviceInfoItem(systemVersion, tr("hyperos_version", "HyperOS 版本"))
-                        DeviceInfoItem("Android 13+", tr("supported_version", "Aura Player 适配版本"))
+                        DeviceInfoItem("Android 13+", tr("supported_version", "Clio Player 适配版本"))
                     }
                 }
             }
             item {
                 SeamlessCard(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp, colors = aboutCardColors()) {
+                    ClioGitHub.repositoryUrl?.let { url ->
+                        Preference(tr("clio_project_github", "项目主页"), "GitHub") { openUrl(context, url) }
+                    }
+                    ClioGitHub.issuesUrl?.let { url ->
+                        Preference(tr("clio_project_feedback", "反馈问题"), "GitHub Issues") { openUrl(context, url) }
+                        Preference(tr("software_update", "软件更新")) { open("software_update") }
+                    }
                     Preference(tr("license", "LICENSE"), "AGPL-3.0-or-later") { open("license") }
-                    Preference(tr("github_repository", "GitHub Repository"), "github.com/ColdP/AuraPlayer") { openUrl(context, "https://github.com/ColdP/AuraPlayer") }
-                    Preference(tr("telegram_group", "Telegram 群组"), "t.me/AuraPlayer39") { openUrl(context, "https://t.me/AuraPlayer39") }
-                    Preference(tr("qq_group", "QQ 群"), "2157080278") { openUrl(context, "https://qm.qq.com/q/swThZQLJi8") }
-                }
-            }
-            item {
-                SeamlessCard(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp, colors = aboutCardColors()) {
                     Preference(tr("user_agreement", "用户协议")) { open("agreement") }
                     Preference(tr("disclaimer", "免责声明")) { open("disclaimer") }
                     Preference(tr("privacy", "隐私政策")) { open("privacy") }
@@ -109,7 +86,7 @@ fun AboutPage(
                     Preference(tr("enter_oobe", "进入 OOBE")) { onEnterOobe() }
                 }
             }
-            item { Text("© ${Year.now().value} btm_m", style = MiuixTheme.textStyles.body2, color = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = .56f), modifier = Modifier.padding(start = 12.dp)) }
+            item { Text("© ${Year.now().value} Clio Player", style = MiuixTheme.textStyles.body2, color = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = .56f), modifier = Modifier.padding(start = 12.dp)) }
         }
         if (confetti > 0) CompletionConfetti(confetti, Modifier.fillMaxSize(), pieceCount = 200, restingCountRange = 3..7, durationMillis = 7000)
     }
@@ -128,25 +105,8 @@ private fun AboutAdvancedMaterialHeader(onLogoClick: () -> Unit, onVersionClick:
         val headerHeight = (logoSize + textHeight + 90.dp).coerceAtLeast(250.dp)
         AndroidView(factory = { HyperCeilerBrandView(it) }, update = { view ->
             view.configure(with(density) { logoSize.roundToPx() }, with(density) { textWidth.roundToPx() },
-                "Aura Player | ${BuildConfig.VERSION_NAME}-${BuildConfig.BUILD_DATE}", versionColor, dark, onLogoClick, onVersionClick)
+                "v${BuildConfig.VERSION_NAME.substringBefore('-')} · ${BuildConfig.BUILD_DATE}", versionColor, dark, onLogoClick, onVersionClick)
         }, modifier = Modifier.fillMaxWidth().height(headerHeight))
-    }
-}
-
-@Composable
-fun DonatePage(padding: PaddingValues) {
-    val context = LocalContext.current
-    val isDark = MiuixTheme.colorScheme.surface.luminance() < .5f
-    LazyColumn(pageContentModifier(), contentPadding = padding, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        item { Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Image(painterResource(R.drawable.btm_m_avatar), "btm_m", Modifier.size(72.dp).clip(CircleShape), contentScale = ContentScale.Crop)
-            Text("btm_m", style = MiuixTheme.textStyles.title2, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 12.dp))
-        } }
-        item { Group(tr("afdian", "爱发电")) { Preference(tr("support_afdian", "通过爱发电支持我"), tr("afdian_author", "爱发电：btm_m")) { openUrl(context, "https://afdian.com/a/btm_m") } } }
-        item { Group(tr("wechat_reward", "微信赞赏码")) {
-            Image(painterResource(if (isDark) R.drawable.mm_reward_darkmode else R.drawable.mm_reward_lightmode), tr("wechat_reward", "微信赞赏码"),
-                Modifier.fillMaxWidth().aspectRatio(1f).padding(12.dp), contentScale = ContentScale.Fit)
-        } }
     }
 }
 

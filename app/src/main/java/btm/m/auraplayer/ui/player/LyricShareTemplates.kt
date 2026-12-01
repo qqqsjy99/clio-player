@@ -603,7 +603,7 @@ private fun MistCoverPosterLayout(props: PosterRenderProps) {
         LyricsColumn(props, align = TextAlign.Center)
         if (props.showBrand) {
             Spacer(Modifier.height(22.dp))
-            Text("AURA PLAYER", color = props.colors.secondaryInk.copy(alpha = .85f), fontSize = 10.sp, fontWeight = FontWeight.SemiBold, fontFamily = props.fontFamily, letterSpacing = 1.6.sp)
+            Text("CLIO PLAYER", color = props.colors.secondaryInk.copy(alpha = .85f), fontSize = 10.sp, fontWeight = FontWeight.SemiBold, fontFamily = props.fontFamily, letterSpacing = 1.6.sp)
         }
     }
 }
@@ -726,7 +726,7 @@ private fun SwissGridPosterLayout(props: PosterRenderProps) {
             if (props.showBrand) {
                 Box(Modifier.fillMaxWidth().height(1.dp).background(lineColor))
                 Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), verticalAlignment = Alignment.CenterVertically) {
-                    Text("AURA PLAYER", Modifier.weight(1f).padding(horizontal = 12.dp, vertical = 8.dp), color = props.colors.secondaryInk, fontSize = 9.5.sp, fontWeight = FontWeight.SemiBold, fontFamily = props.fontFamily, letterSpacing = 1.4.sp)
+                    Text("CLIO PLAYER", Modifier.weight(1f).padding(horizontal = 12.dp, vertical = 8.dp), color = props.colors.secondaryInk, fontSize = 9.5.sp, fontWeight = FontWeight.SemiBold, fontFamily = props.fontFamily, letterSpacing = 1.4.sp)
                     Box(Modifier.width(1.dp).fillMaxHeight().background(lineColor))
                     Text("${props.lines.size.toString().padStart(2, '0')} LINES", Modifier.padding(horizontal = 12.dp, vertical = 8.dp), color = props.colors.accent, fontSize = 9.5.sp, fontWeight = FontWeight.Bold, fontFamily = props.fontFamily, letterSpacing = 1.sp)
                 }
@@ -774,7 +774,7 @@ private fun PolaroidPosterLayout(props: PosterRenderProps) {
                         Spacer(Modifier.width(10.dp))
                     }
                     Column(Modifier.weight(1f)) {
-                        Text(props.title.ifBlank { "Aura Player" }, color = titleColor, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, fontFamily = props.fontFamily, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(props.title.ifBlank { "Clio Player" }, color = titleColor, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, fontFamily = props.fontFamily, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         if (props.artist.isNotBlank()) {
                             Text(props.artist, color = artistColor, fontSize = 11.5.sp, fontFamily = props.fontFamily, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
@@ -783,7 +783,7 @@ private fun PolaroidPosterLayout(props: PosterRenderProps) {
                     Spacer(Modifier.weight(1f))
                 }
                 if (props.showBrand) {
-                    Text("AURA PLAYER", color = brandColor, fontSize = 9.5.sp, fontWeight = FontWeight.Medium, fontFamily = props.fontFamily, letterSpacing = 1.1.sp)
+                    Text("CLIO PLAYER", color = brandColor, fontSize = 9.5.sp, fontWeight = FontWeight.Medium, fontFamily = props.fontFamily, letterSpacing = 1.1.sp)
                 }
             }
         }
@@ -825,7 +825,7 @@ private fun StageSpotlightPosterLayout(props: PosterRenderProps) {
             }
         }
         if (props.showBrand) {
-            Text("AURA PLAYER", color = props.colors.secondaryInk.copy(alpha = .75f), fontSize = 9.5.sp, fontWeight = FontWeight.SemiBold, fontFamily = props.fontFamily, letterSpacing = 1.5.sp)
+            Text("CLIO PLAYER", color = props.colors.secondaryInk.copy(alpha = .75f), fontSize = 9.5.sp, fontWeight = FontWeight.SemiBold, fontFamily = props.fontFamily, letterSpacing = 1.5.sp)
         }
     }
 }
@@ -836,7 +836,7 @@ private fun MidnightInkPosterLayout(props: PosterRenderProps) {
     Column(Modifier.fillMaxWidth().padding(24.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             if (props.showBrand) {
-                Text("AURA PLAYER", color = props.colors.secondaryInk.copy(alpha = .78f), fontSize = 9.5.sp, fontWeight = FontWeight.SemiBold, fontFamily = props.fontFamily, letterSpacing = 1.4.sp)
+                Text("CLIO PLAYER", color = props.colors.secondaryInk.copy(alpha = .78f), fontSize = 9.5.sp, fontWeight = FontWeight.SemiBold, fontFamily = props.fontFamily, letterSpacing = 1.4.sp)
             } else {
                 Spacer(Modifier.width(1.dp))
             }
@@ -895,7 +895,7 @@ private fun SunsetCinemaPosterLayout(props: PosterRenderProps) {
             verticalArrangement = Arrangement.spacedBy(20.dp),
         ) {
             if (props.showBrand) {
-                Text("2.39:1 // AURA PLAYER", color = props.colors.accent.copy(alpha = .85f), fontSize = 9.sp, fontWeight = FontWeight.Medium, fontFamily = props.fontFamily, letterSpacing = 1.6.sp)
+                Text("2.39:1 // CLIO PLAYER", color = props.colors.accent.copy(alpha = .85f), fontSize = 9.sp, fontWeight = FontWeight.Medium, fontFamily = props.fontFamily, letterSpacing = 1.6.sp)
             }
             LyricsColumn(props, align = TextAlign.Center)
             if (props.showSongInfo) {
@@ -1088,7 +1088,7 @@ private fun CoverThumb(
 private fun BrandRow(colors: PosterPalette, fontFamily: FontFamily) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
         Text(
-            "AURA PLAYER",
+            "CLIO PLAYER",
             color = colors.secondaryInk.copy(alpha = .85f),
             fontSize = 10.sp,
             fontWeight = FontWeight.SemiBold,

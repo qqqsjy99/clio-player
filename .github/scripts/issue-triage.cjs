@@ -43,7 +43,7 @@ function validateReport(body = '') {
     reasons.push(`正文有效内容不足 ${MIN_BUG_BODY_LENGTH} 个字符（不计算表单标题、附件链接及空白占位内容）。`);
   }
   if (!hasLogKeyword) {
-    reasons.push('正文缺少日志或异常关键词（如 logcat、日志、ログ、Exception、AndroidRuntime），请填写 Aura Player 版本与相关日志说明。');
+    reasons.push('正文缺少日志或异常关键词（如 logcat、日志、ログ、Exception、AndroidRuntime），请填写 Clio Player 版本与相关日志说明。');
   }
   if (!hasAttachment) {
     reasons.push('缺少 GitHub 上传的 `.log`、`.txt`、`.zip` 或截图附件；外部链接和代码块中的链接不计入。');
@@ -82,12 +82,12 @@ function buildComment(reasons, isFeature = false) {
     '',
     ...reasons.map((reason) => `- ${reason}`),
     '',
-    '请使用「Bug 报告」表单重新提交，填写设备型号、Android / 系统版本、Aura Player 版本与 Logcat 日志，并上传相关的 `.log`、`.txt`、`.zip` 或截图文件。',
+    '请使用「Bug 报告」表单重新提交，填写设备型号、Android / 系统版本、Clio Player 版本与 Logcat 日志，并上传相关的 `.log`、`.txt`、`.zip` 或截图文件。',
     `正文有效内容需至少 ${MIN_BUG_BODY_LENGTH} 个字符。上传前请移除网易云 Cookie、私有 API 地址与个人文件路径等敏感信息。`,
     '',
-    'This report is incomplete and will be labeled `invalid` and closed automatically (NO LOG, NO FIX). Please resubmit using the Bug Report form with your device model, Android/ROM version, Aura Player version, Logcat details, at least 60 characters of actual text, and an uploaded `.log`, `.txt`, `.zip`, or screenshot file.',
+    'This report is incomplete and will be labeled `invalid` and closed automatically (NO LOG, NO FIX). Please resubmit using the Bug Report form with your device model, Android/ROM version, Clio Player version, Logcat details, at least 60 characters of actual text, and an uploaded `.log`, `.txt`, `.zip`, or screenshot file.',
     '',
-    'この報告は情報が不足しているため、`invalid` ラベルを付けて自動的に終了します（NO LOG, NO FIX）。端末名、Android / システムバージョン、Aura Player バージョン、Logcat の詳細、60 文字以上の本文、アップロードした `.log`・`.txt`・`.zip` またはスクリーンショットを添えてバグ報告フォームから再投稿してください。',
+    'この報告は情報が不足しているため、`invalid` ラベルを付けて自動的に終了します（NO LOG, NO FIX）。端末名、Android / システムバージョン、Clio Player バージョン、Logcat の詳細、60 文字以上の本文、アップロードした `.log`・`.txt`・`.zip` またはスクリーンショットを添えてバグ報告フォームから再投稿してください。',
   ].join('\n');
 }
 

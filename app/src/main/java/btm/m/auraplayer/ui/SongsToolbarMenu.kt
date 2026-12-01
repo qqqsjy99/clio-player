@@ -55,6 +55,13 @@ internal fun songSortLabel(sort: SongSort): String = when (sort) {
     SongSort.COMPOSER -> tr("sort_composer", "作曲家")
     SongSort.ALBUM_ARTIST -> tr("sort_album_artist", "专辑艺术家")
     SongSort.DURATION -> tr("sort_duration", "时长")
+    SongSort.FILE_NAME -> tr("sort_file_name", "文件名")
+    SongSort.FOLDER -> tr("sort_folder", "文件夹")
+    SongSort.SIZE -> tr("sort_size", "文件大小")
+    SongSort.TIMES_PLAYED -> tr("sort_times_played", "播放次数")
+    SongSort.DATE_ADDED_ASC -> tr("sort_added_asc", "添加日期（旧→新）")
+    SongSort.DATE_MODIFIED_ASC -> tr("sort_modified_asc", "修改日期（旧→新）")
+    SongSort.DURATION_ASC -> tr("sort_duration_asc", "时长（短→长）")
 }
 
 @Composable
@@ -68,7 +75,6 @@ internal fun SongsToolbarMenu(
     var pendingAction by remember { mutableStateOf<(() -> Unit)?>(null) }
     val colors = glassDropdownColors()
     fun dismiss() {
-        sortExpanded = false
         menuOpen = false
     }
     fun select(action: () -> Unit) {
@@ -97,6 +103,7 @@ internal fun SongsToolbarMenu(
             onDismiss = ::dismiss,
             onBack = { if (sortExpanded) sortExpanded = false else dismiss() },
             onDismissFinished = {
+                sortExpanded = false
                 val action = pendingAction
                 pendingAction = null
                 action?.invoke()

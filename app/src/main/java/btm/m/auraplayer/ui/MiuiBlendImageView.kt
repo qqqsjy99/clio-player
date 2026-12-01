@@ -7,6 +7,7 @@ import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Typeface
 import android.util.AttributeSet
+import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.widget.FrameLayout
@@ -80,8 +81,19 @@ class MiuiBlendImageView @JvmOverloads constructor(
 }
 
 class HyperCeilerBrandView(context: Context) : FrameLayout(context) {
-    private val logo = MiuiBlendImageView(context)
-    private val wordmark = MiuiBlendImageView(context)
+    private val logo = ImageView(context).apply {
+        scaleType = ImageView.ScaleType.FIT_CENTER
+    }
+    private val wordmark = TextView(context).apply {
+        gravity = Gravity.CENTER
+        typeface = Typeface.create("serif", Typeface.BOLD)
+        letterSpacing = .14f
+        text = "CLIO PLAYER"
+        maxLines = 1
+        setTextColor(0xFF1C2238.toInt())
+        includeFontPadding = false
+        setAutoSizeTextTypeUniformWithConfiguration(12, 48, 2, TypedValue.COMPLEX_UNIT_SP)
+    }
     private val version = TextView(context).apply {
         gravity = Gravity.CENTER
         textSize = 14f
@@ -103,8 +115,7 @@ class HyperCeilerBrandView(context: Context) : FrameLayout(context) {
         content.clipChildren = false
         content.clipToPadding = false
         addView(content, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.CENTER))
-        logo.setBlendDrawable(R.drawable.ic_auraplayer_sp)
-        wordmark.setBlendDrawable(R.drawable.ic_auraplayer_text_sp)
+        logo.setImageResource(R.drawable.ic_clio_logo)
     }
 
     fun configure(
@@ -117,16 +128,14 @@ class HyperCeilerBrandView(context: Context) : FrameLayout(context) {
         onVersionClick: () -> Unit = {},
     ) {
         enableRootBlur()
-        logo.setThemeDark(dark)
-        wordmark.setThemeDark(dark)
-        logo.setBlendDrawable(R.drawable.ic_auraplayer_sp)
-        wordmark.setBlendDrawable(R.drawable.ic_auraplayer_text_sp)
+        logo.setImageResource(R.drawable.ic_clio_logo)
         logo.layoutParams = LinearLayout.LayoutParams(logoSize, logoSize)
         logo.setOnClickListener { onLogoClick() }
         val textHeight = (textWidth * 105f / 623f).toInt()
         wordmark.layoutParams = LinearLayout.LayoutParams(textWidth, textHeight).apply {
             topMargin = dp(24)
         }
+        wordmark.setTextColor(if (dark) 0xFFF4E8D2.toInt() else 0xFF1C2238.toInt())
         version.layoutParams = LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.WRAP_CONTENT,
             LinearLayout.LayoutParams.WRAP_CONTENT,

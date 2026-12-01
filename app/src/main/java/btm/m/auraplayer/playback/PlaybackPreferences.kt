@@ -76,7 +76,12 @@ class PlaybackPreferences(context: Context) {
 
 data class StreamInfo(val level: String, val codec: String, val bitrate: Int, val sampleRate: Int, val bits: Int = 0, val isTrial: Boolean = false)
 data class CloudQuality(val quality: StreamQuality, val audio: AudioDetails)
-data class DownloadSource(val url: String, val codec: String, val quality: StreamQuality)
+data class DownloadSource(
+    val url: String,
+    val codec: String,
+    val quality: StreamQuality,
+    val requestHeaders: Map<String, String> = emptyMap(),
+)
 object PlaybackStreams {
     val records = java.util.concurrent.ConcurrentHashMap<Long, StreamInfo>()
     val qqRecords = java.util.concurrent.ConcurrentHashMap<String, StreamInfo>()

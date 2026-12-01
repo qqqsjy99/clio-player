@@ -303,7 +303,7 @@ internal object WidgetUpdateCoordinator {
         val title = snapshot.current?.title?.takeIf { it.isNotBlank() }
             ?: widgetText(lang, "暂无播放歌曲", "Nothing Playing", "再生中の曲はありません")
         val artist = snapshot.current?.artist?.takeIf { it.isNotBlank() }
-            ?: widgetText(lang, "轻触打开 Aura Player", "Tap to open Aura Player", "タップして Aura Player を開く")
+            ?: widgetText(lang, "轻触打开 Clio Player", "Tap to open Clio Player", "タップして Clio Player を開く")
 
         views.setTextViewText(R.id.widget_title, title)
         views.setTextViewText(R.id.widget_artist, artist)
@@ -439,7 +439,7 @@ internal object WidgetUpdateCoordinator {
         val title = snapshot.current?.title?.takeIf { it.isNotBlank() }
             ?: widgetText(lang, "暂无播放歌曲", "Nothing Playing", "再生中の曲はありません")
         val artist = snapshot.current?.artist?.takeIf { it.isNotBlank() }
-            ?: widgetText(lang, "轻触打开 Aura Player", "Tap to open Aura Player", "タップして Aura Player を開く")
+            ?: widgetText(lang, "轻触打开 Clio Player", "Tap to open Clio Player", "タップして Clio Player を開く")
 
         views.setTextViewText(R.id.widget_title, title)
         views.setTextViewText(R.id.widget_artist, artist)

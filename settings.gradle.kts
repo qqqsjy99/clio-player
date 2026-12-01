@@ -16,5 +16,10 @@ dependencyResolutionManagement {
         maven("https://maven.aliyun.com/repository/public")
     }
 }
-rootProject.name = "Aura Player"
+rootProject.name = "Clio Player"
 include(":app")
+include(":provider-core")
+include(":provider-http")
+include(":folder-scan")
+include(":cast-dlna")
+include(":local-library")

@@ -1,18 +1,12 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp"
     android:height="24dp"
-    android:viewportWidth="1000"
-    android:viewportHeight="1000">
-    <group
-        android:pivotX="496"
-        android:pivotY="500"
-        android:scaleX="1.45"
-        android:scaleY="1.45">
-        <path
-            android:fillColor="#FFFFFF"
-            android:pathData="M316,302.546C290,287.535 257.5,306.299 257.5,336.321V663.679C257.5,693.701 290,712.465 316,697.454L599.5,533.775C625.5,518.764 625.5,481.236 599.5,466.225L316,302.546Z" />
-        <path
-            android:fillColor="#FFFFFF"
-            android:pathData="M690,354C665.147,354 645,374.147 645,399V601C645,625.853 665.147,646 690,646C714.853,646 735,625.853 735,601V399C735,374.147 714.853,354 690,354Z" />
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group android:scaleX="0.110" android:scaleY="0.110" android:translateX="-58.64" android:translateY="-8.92">
+        <path android:pathData="@string/clio_icon_ring_path" android:strokeColor="#FFFFFFFF"
+            android:strokeWidth="51" android:strokeLineCap="round" />
+        <path android:pathData="@string/clio_icon_play_path" android:strokeColor="#FFFFFFFF"
+            android:strokeWidth="51" android:strokeLineJoin="round" />
     </group>
 </vector>

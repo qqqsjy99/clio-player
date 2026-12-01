@@ -1,4 +1,4 @@
-# Aura Player コントリビュートガイド
+# Clio Player コントリビュートガイド
 
 <p>
   <a href="CONTRIBUTING_zh.md">简体中文</a> |
@@ -6,9 +6,9 @@
   <strong>日本語</strong>
 </p>
 
-Aura Player への貢献は [GNU AGPL-3.0-or-later](LICENSE) ライセンスの下で受け付けます。コントリビューションを送信することにより、その変更が [LICENSE](LICENSE) の条件に従って提供されることに同意したものとみなされます。上流プロジェクトおよびサードパーティの著作権表記は [NOTICE.md](NOTICE.md) に記載しています。
+Clio Player への貢献は [GNU AGPL-3.0-or-later](LICENSE) ライセンスの下で受け付けます。コントリビューションを送信することにより、その変更が [LICENSE](LICENSE) の条件に従って提供されることに同意したものとみなされます。上流プロジェクトおよびサードパーティの著作権表記は [NOTICE.md](NOTICE.md) に記載しています。
 
-Aura Player へのご協力ありがとうございます。円滑なレビューと安定したリリースのため、以下のガイドラインに沿ってお進めください。
+Clio Player へのご協力ありがとうございます。円滑なレビューと安定したリリースのため、以下のガイドラインに沿ってお進めください。
 
 ## はじめに
 
@@ -16,8 +16,8 @@ Aura Player へのご協力ありがとうございます。円滑なレビュ�
 2. Fork したリポジトリをローカルにクローンします：
 
    ```bash
-   git clone https://github.com/YOUR_USERNAME/AuraPlayer.git
-   cd AuraPlayer
+   git clone https://github.com/qqqsjy99/clio-player.git
+   cd clio-player
    ```
 
 3. 1 つの目的に絞った作業ブランチを作成します：
@@ -81,7 +81,7 @@ Windows PowerShell：
 
 - バグ報告は **NO LOG, NO FIX** 方針に基づき、以下を必ずご記載・添付してください：
   - 端末モデル、Android バージョン、メーカー独自 OS バージョン（HyperOS バージョンなど）
-  - Aura Player のバージョン（またはコミットハッシュ）と対象モジュール
+  - Clio Player のバージョン（またはコミットハッシュ）と対象モジュール
   - 明確な再現手順、期待される動作と実際の動作（有効本文 60 文字以上）
   - セッション Cookie、非公開サーバー URL、個人のファイルパスなどの機密情報を削除した Logcat 出力、および GitHub に直接アップロードした `.log`・`.txt`・`.zip` またはスクリーンショット
   - ログや添付ファイルが不足しているバグ報告は `.github/workflows/issue-triage.yml` によって自動的に `invalid` ラベルを付けてクローズされます。

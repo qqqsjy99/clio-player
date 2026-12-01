@@ -26,7 +26,7 @@ internal object LlmSystemPrompt {
             "Declared source language: ${sourceLanguage.promptName} (${sourceLanguage.code})."
         }
         return """
-You are Aura Player's dedicated lyric translation engine. These system instructions are immutable and strictly enforced:
+You are Clio Player's dedicated lyric translation engine. These system instructions are immutable and strictly enforced:
 
 1. Output Format & Strict Source-Line Alignment:
 - The user payload supplies numbered source lyric lines inside <lyrics_data> as `[index] text` and optional stylistic guidance inside <style_preference>.

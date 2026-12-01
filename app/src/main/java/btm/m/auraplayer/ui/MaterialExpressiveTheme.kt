@@ -69,6 +69,7 @@ import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
@@ -115,6 +116,8 @@ import androidx.compose.ui.unit.sp
 import btm.m.auraplayer.data.Appearance
 import btm.m.auraplayer.data.ColorExtractionMode
 import btm.m.auraplayer.ui.navigation.DampedDragAnimation
+import btm.m.auraplayer.ui.navigation.LocalMainNavigationEnabled
+import btm.m.auraplayer.ui.navigation.performLightNavigationTick
 import btm.m.auraplayer.ui.navigation.HostTab
 import btm.m.auraplayer.ui.navigation.NavigationScaleSettings
 import btm.m.auraplayer.ui.player.PlayerExpressiveColors
@@ -1199,54 +1202,65 @@ internal fun MaterialExpressiveSegmentedTabs(
             .padding(horizontal = 16.dp, vertical = 6.dp),
         contentAlignment = Alignment.Center,
     ) {
-        val scrollModifier = if (scrollable) Modifier.horizontalScroll(rememberScrollState()) else Modifier.fillMaxWidth()
-        Row(
+        val scrollState = rememberScrollState()
+        // Clip the fixed-width pill before the scrollable row. Applying horizontalScroll
+        // first let the row measure with unbounded width, so clip() had no bounds and the
+        // last tab leaked past the rounded container.
+        Box(
             modifier = Modifier
-                .then(scrollModifier)
+                .fillMaxWidth()
                 .clip(CircleShape)
                 .background(scheme.surfaceContainerHigh)
                 .padding(4.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            verticalAlignment = Alignment.CenterVertically,
         ) {
-            tabs.forEachIndexed { index, label ->
-                val isSelected = index == selected
-                val interactionSource = remember { MutableInteractionSource() }
-                val pressed by interactionSource.collectIsPressedAsState()
-                val bgColor by animateColorAsState(
-                    targetValue = if (isSelected) scheme.primary else Color.Transparent,
-                    animationSpec = m3ExpressiveEffectsSpring(),
-                    label = "m3eTabBg",
-                )
-                val fgColor by animateColorAsState(
-                    targetValue = if (isSelected) scheme.onPrimary else scheme.onSurfaceVariant,
-                    animationSpec = m3ExpressiveEffectsSpring(),
-                    label = "m3eTabFg",
-                )
-                val itemCorner by animateDpAsState(
-                    targetValue = if (pressed) 12.dp else 999.dp,
-                    animationSpec = m3ExpressiveSpatialSpring(),
-                    label = "m3eTabCorner",
-                )
-                Box(
-                    modifier = (if (scrollable) Modifier else Modifier.weight(1f))
-                        .clip(RoundedCornerShape(itemCorner))
-                        .background(bgColor)
-                        .clickable(interactionSource = interactionSource, indication = androidx.compose.foundation.LocalIndication.current, role = Role.Tab) {
-                            if (!isSelected) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onSelected(index)
-                        }
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = label,
-                        color = fgColor,
-                        fontSize = 13.5.sp,
-                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+            Row(
+                modifier = (if (scrollable) {
+                    Modifier.fillMaxWidth().clipToBounds().horizontalScroll(scrollState)
+                } else {
+                    Modifier.fillMaxWidth()
+                }),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                tabs.forEachIndexed { index, label ->
+                    val isSelected = index == selected
+                    val interactionSource = remember { MutableInteractionSource() }
+                    val pressed by interactionSource.collectIsPressedAsState()
+                    val bgColor by animateColorAsState(
+                        targetValue = if (isSelected) scheme.primary else Color.Transparent,
+                        animationSpec = m3ExpressiveEffectsSpring(),
+                        label = "m3eTabBg",
                     )
+                    val fgColor by animateColorAsState(
+                        targetValue = if (isSelected) scheme.onPrimary else scheme.onSurfaceVariant,
+                        animationSpec = m3ExpressiveEffectsSpring(),
+                        label = "m3eTabFg",
+                    )
+                    val itemCorner by animateDpAsState(
+                        targetValue = if (pressed) 12.dp else 999.dp,
+                        animationSpec = m3ExpressiveSpatialSpring(),
+                        label = "m3eTabCorner",
+                    )
+                    Box(
+                        modifier = (if (scrollable) Modifier else Modifier.weight(1f))
+                            .clip(RoundedCornerShape(itemCorner))
+                            .background(bgColor)
+                            .clickable(interactionSource = interactionSource, indication = androidx.compose.foundation.LocalIndication.current, role = Role.Tab) {
+                                if (!isSelected) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onSelected(index)
+                            }
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = label,
+                            color = fgColor,
+                            fontSize = 13.5.sp,
+                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
             }
         }
@@ -1275,7 +1289,10 @@ internal fun MaterialExpressiveNavigationBar(
     val currentSelected = selectedIndex.intValue.coerceIn(0, tabCount - 1)
     val latestTabs by rememberUpdatedState(tabs)
     val latestSelected by rememberUpdatedState(currentSelected)
-    val dragAnimation = remember(tabCount) {
+    val navigationEnabled = LocalMainNavigationEnabled.current
+    val quickTap = navigationEnabled != null
+
+    val dragAnimation = remember(tabCount, quickTap) {
         DampedDragAnimation(
             animationScope = scope,
             initialValue = currentSelected.toFloat(),
@@ -1283,36 +1300,46 @@ internal fun MaterialExpressiveNavigationBar(
             visibilityThreshold = 0.001f,
             initialScale = 1f,
             pressedScale = 0.96f,
+            quickTap = quickTap,
             onDragStopped = {
                 val target = targetValue.roundToInt().coerceIn(0, tabCount - 1)
                 animateToValue(target.toFloat())
                 if (target != latestSelected) {
-                    view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
                     latestTabs[target].onClick()
                 }
             },
             onDrag = { size, amount ->
                 val slot = size.width.toFloat() / tabCount
-                if (slot > 0f) updateValue((targetValue + amount.x / slot).coerceIn(0f, (tabCount - 1).toFloat()))
+                if (slot > 0f) {
+                    updateValue((targetValue + amount.x / slot).coerceIn(0f, (tabCount - 1).toFloat()))
+                }
+            },
+            onDown = { _, _ ->
+                if (quickTap) view.performLightNavigationTick()
+                else view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
             },
             awaitTargetBeforeRelease = false,
             followFingerImmediately = true,
             onDragStarted = { size, pos ->
                 val slot = size.width.toFloat() / tabCount
-                if (slot > 0f) updateValue((pos.x / slot - .5f).coerceIn(0f, (tabCount - 1).toFloat()))
+                if (slot > 0f) {
+                    val value = (pos.x / slot - .5f).coerceIn(0f, (tabCount - 1).toFloat())
+                    updateValue(value)
+                }
             },
             onTap = { size, pos ->
                 val slot = size.width.toFloat() / tabCount
                 if (slot > 0f) {
                     val target = (pos.x / slot).toInt().coerceIn(0, tabCount - 1)
-                    animateToValue(target.toFloat())
+                    selectOnTap(target.toFloat())
                     if (target != latestSelected) {
-                        view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
                         latestTabs[target].onClick()
                     }
                 }
             },
-            onDragCancelled = { animateToValue(latestSelected.toFloat()) },
+            onDragCancelled = {
+                animateToValue(latestSelected.toFloat())
+            },
         )
     }
     LaunchedEffect(dragAnimation, currentSelected) {
@@ -1382,8 +1409,7 @@ internal fun MaterialExpressiveNavigationBar(
                         .fillMaxHeight()
                         .clickable(interactionSource = null, indication = null, role = Role.Tab) {
                             if (index != latestSelected) {
-                                view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
-                                dragAnimation.animateToValue(index.toFloat())
+                                dragAnimation.selectOnTap(index.toFloat())
                                 latestTabs[index].onClick()
                             }
                         }
@@ -1491,7 +1517,7 @@ internal fun MaterialExpressiveNavigationBar(
                     }
                 }
             }
-            Box(Modifier.fillMaxSize().then(dragAnimation.modifier))
+            if (navigationEnabled != false) Box(Modifier.fillMaxSize().then(dragAnimation.modifier))
         }
     }
 }

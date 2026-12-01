@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -169,8 +170,12 @@ internal fun CloudHomePage(
                             }
                         }
                         LazyRow(contentPadding = rowContentPadding, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            items(spotlightCards, key = { it.key }) { card ->
-                                CloudSpotlightTile(card, bannerTheme = activeBannerTheme, isBlurBg = isBlurBg)
+                            itemsIndexed(spotlightCards, key = { _, card -> card.key }) { index, card ->
+                                if (index < 3) {
+                                    CloudDailySpotlightTile(card)
+                                } else {
+                                    CloudSpotlightTile(card, bannerTheme = activeBannerTheme, isBlurBg = isBlurBg)
+                                }
                             }
                         }
                     }
@@ -651,6 +656,65 @@ private fun rememberSpotlightCards(
                     onPlay = { model.playCloudHomeItem(card) },
                 )
             )
+        }
+    }
+}
+
+@Composable
+private fun CloudDailySpotlightTile(card: CloudSpotlightCard) {
+    val theme = rememberHomeBannerTheme(card.artwork)
+    val colors = top.yukonga.miuix.kmp.basic.CardDefaults.defaultColors(color = theme.cardContainer)
+    SeamlessCard(
+        modifier = Modifier.width(174.dp),
+        cornerRadius = 22.dp,
+        colors = colors,
+        insideMargin = PaddingValues(9.dp),
+        showIndication = true,
+        onClick = card.onOpen,
+    ) {
+        Artwork(
+            uri = card.artwork,
+            modifier = Modifier.fillMaxWidth().aspectRatio(1.16f),
+            cornerRadius = 15.dp,
+            adaptIrregular = false,
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(start = 5.dp, top = 7.dp, bottom = 1.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    card.title,
+                    color = MiuixTheme.colorScheme.onSurface,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    card.eyebrow,
+                    color = theme.mutedInk,
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Box(
+                Modifier.size(48.dp).clip(RoundedCornerShape(24.dp)).clickable(onClick = card.onPlay),
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(
+                    Modifier.size(35.dp).background(theme.accent, RoundedCornerShape(18.dp)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Image(
+                        painter = painterResource(R.drawable.ic_player_play),
+                        contentDescription = tr("play", "播放"),
+                        modifier = Modifier.size(14.dp),
+                        colorFilter = ColorFilter.tint(theme.onAccent),
+                    )
+                }
+            }
         }
     }
 }

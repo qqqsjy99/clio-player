@@ -1,13 +1,25 @@
 package btm.m.auraplayer.download
 
 import org.json.JSONObject
+import org.jaudiotagger.audio.AudioFileIO
+import org.jaudiotagger.tag.FieldKey
+import org.jaudiotagger.tag.images.AndroidArtwork
 import java.io.*
 import java.nio.charset.StandardCharsets.UTF_8
 import java.util.Base64
 import javax.crypto.Cipher
 import javax.crypto.spec.SecretKeySpec
 
-data class MusicTags(val title: String, val artist: String, val album: String, val track: Int = 0, val year: Int = 0)
+data class MusicTags(
+    val title: String,
+    val artist: String,
+    val album: String,
+    val track: Int = 0,
+    val year: Int = 0,
+    val composer: String = "",
+    val albumArtist: String = "",
+    val lyrics: String = "",
+)
 data class DecodedAudio(val file: File, val codec: String, val tags: MusicTags, val cover: ByteArray = byteArrayOf())
 
 /** Streaming port of the supplied ncm2flac.py container algorithm; audio is never re-encoded. */
@@ -27,7 +39,7 @@ object AudioFileTools {
             val signature = ByteArray(minOf(8L, source.length()).toInt()).also(source::readFully)
             if (!signature.contentEquals("CTENFDAM".toByteArray())) {
                 val codec = detectCodec(input)
-                require(codec in setOf("flac", "mp3")) { "UNSUPPORTED_AUDIO" }
+                require(codec.isNotBlank()) { "UNSUPPORTED_AUDIO" }
                 return DecodedAudio(input, codec, fallback)
             }
             source.skipBytes(2)
@@ -54,7 +66,8 @@ object AudioFileTools {
                 info.optJSONArray("artist")?.let { artists -> (0 until artists.length()).mapNotNull {
                     artists.optJSONArray(it)?.optString(0)
                 }.joinToString(" / ") }?.takeIf { it.isNotBlank() } ?: fallback.artist,
-                info.optString("album").ifBlank { fallback.album }, info.optInt("track", fallback.track), fallback.year)
+                info.optString("album").ifBlank { fallback.album }, info.optInt("track", fallback.track), fallback.year,
+                fallback.composer, fallback.albumArtist, fallback.lyrics)
             output.outputStream().buffered().use { sink ->
                 val bytes = ByteArray(64 * 1024)
                 var position = 0L
@@ -69,22 +82,87 @@ object AudioFileTools {
                 }
             }
             val codec = detectCodec(output)
-            require(codec in setOf("flac", "mp3")) { "INVALID_DECODED_AUDIO" }
+            require(codec.isNotBlank()) { "INVALID_DECODED_AUDIO" }
             return DecodedAudio(output, codec, tags, cover)
         }
     }
     fun detectCodec(file: File): String = file.inputStream().use { input ->
-        val b = ByteArray(4); input.read(b)
+        val b = ByteArray(12); val count = input.read(b).coerceAtLeast(0)
+        fun ascii(offset: Int, length: Int): String =
+            if (count >= offset + length) String(b, offset, length, Charsets.US_ASCII) else ""
         when {
-            b.contentEquals("fLaC".toByteArray()) -> "flac"
-            b.take(3).toByteArray().contentEquals("ID3".toByteArray()) || (b[0].toInt() and 255 == 255 && b[1].toInt() and 224 == 224) -> "mp3"
+            ascii(0, 4) == "fLaC" -> "flac"
+            ascii(0, 4) == "OggS" -> "ogg"
+            ascii(0, 4) == "RIFF" && ascii(8, 4) == "WAVE" -> "wav"
+            ascii(4, 4) == "ftyp" -> "m4a"
+            ascii(0, 3) == "ID3" ||
+                (count >= 2 && (b[0].toInt() and 255) == 255 && (b[1].toInt() and 224) == 224) -> "mp3"
             else -> ""
         }
     }
     fun writeTags(audio: DecodedAudio, destination: File, cover: ByteArray = audio.cover) {
-        if (audio.codec == "flac") writeFlac(audio.file, destination, audio.tags, cover)
-        else writeMp3(audio.file, destination, audio.tags, cover)
+        when (audio.codec) {
+            "flac" -> writeFlac(audio.file, destination, audio.tags, cover)
+            "mp3" -> writeMp3(audio.file, destination, audio.tags, cover)
+            else -> error("UNSUPPORTED_TAG_FORMAT")
+        }
     }
+
+    internal fun prepareTagged(audio: DecodedAudio, destination: File, cover: ByteArray): MusicTags {
+        audio.file.copyTo(destination, overwrite = true)
+        var tags = audio.tags
+        try {
+            val audioFile = AudioFileIO.read(destination)
+            val tag = audioFile.tagOrCreateAndSetDefault
+            fun existing(key: FieldKey): String = runCatching { tag.getFirst(key) }.getOrDefault("")
+            tags = tags.copy(
+                title = tags.title.ifBlank { existing(FieldKey.TITLE) },
+                artist = tags.artist.ifBlank { existing(FieldKey.ARTIST) },
+                album = tags.album.ifBlank { existing(FieldKey.ALBUM) },
+                track = tags.track.takeIf { it > 0 } ?: existing(FieldKey.TRACK).substringBefore('/').toIntOrNull() ?: 0,
+                year = tags.year.takeIf { it > 0 } ?: existing(FieldKey.YEAR).take(4).toIntOrNull() ?: 0,
+                composer = tags.composer.ifBlank { existing(FieldKey.COMPOSER) },
+                albumArtist = tags.albumArtist.ifBlank { existing(FieldKey.ALBUM_ARTIST) },
+                lyrics = tags.lyrics.ifBlank { existing(FieldKey.LYRICS) },
+            )
+            tags.fields().forEach { (key, value) -> tag.setField(key, value) }
+            if (cover.isNotEmpty()) {
+                tag.deleteArtworkField()
+                tag.setField(AndroidArtwork().apply {
+                    binaryData = cover
+                    mimeType = coverMime(cover)
+                    pictureType = 3
+                    description = ""
+                })
+            }
+            audioFile.commit()
+        } catch (error: Exception) {
+            when (audio.codec) {
+                "mp3" -> writeMp3(audio.file, destination, tags, cover)
+                "flac" -> writeFlac(audio.file, destination, tags, cover)
+                else -> throw IOException("DOWNLOAD_TAG_WRITE_FAILED:${audio.codec}", error)
+            }
+        }
+        val saved = AudioFileIO.read(destination).tagOrCreateAndSetDefault
+        tags.fields().forEach { (key, value) ->
+            check(saved.getFirst(key).replace("\r\n", "\n") == value.replace("\r\n", "\n")) { "DOWNLOAD_TAG_VERIFY_FAILED:$key" }
+        }
+        if (cover.isNotEmpty()) {
+            check(saved.artworkList.orEmpty().any { it.binaryData.contentEquals(cover) }) { "DOWNLOAD_COVER_VERIFY_FAILED" }
+        }
+        return tags
+    }
+
+    private fun MusicTags.fields(): List<Pair<FieldKey, String>> = listOf(
+        FieldKey.TITLE to title,
+        FieldKey.ARTIST to artist,
+        FieldKey.ALBUM to album,
+        FieldKey.TRACK to track.takeIf { it > 0 }?.toString().orEmpty(),
+        FieldKey.YEAR to year.takeIf { it > 0 }?.toString().orEmpty(),
+        FieldKey.COMPOSER to composer,
+        FieldKey.ALBUM_ARTIST to albumArtist,
+        FieldKey.LYRICS to lyrics,
+    ).filter { (_, value) -> value.isNotBlank() }
     private fun syncSafe(size: Int) = byteArrayOf(((size shr 21) and 127).toByte(), ((size shr 14) and 127).toByte(), ((size shr 7) and 127).toByte(), (size and 127).toByte())
     private fun writeMp3(input: File, output: File, tags: MusicTags, cover: ByteArray) {
         val frames = ByteArrayOutputStream()
@@ -92,8 +170,10 @@ object AudioFileTools {
             frames.write(id.toByteArray()); frames.write(syncSafe(bytes.size)); frames.write(byteArrayOf(0, 0)); frames.write(bytes)
         }
         listOf("TIT2" to tags.title, "TPE1" to tags.artist, "TALB" to tags.album,
+            "TCOM" to tags.composer, "TPE2" to tags.albumArtist,
             "TRCK" to tags.track.takeIf { it > 0 }?.toString().orEmpty(), "TDRC" to tags.year.takeIf { it > 0 }?.toString().orEmpty())
             .filter { it.second.isNotBlank() }.forEach { (id, text) -> frame(id, byteArrayOf(3) + text.toByteArray(UTF_8)) }
+        if (tags.lyrics.isNotBlank()) frame("USLT", byteArrayOf(3) + "und".toByteArray(UTF_8) + byteArrayOf(0) + tags.lyrics.toByteArray(UTF_8))
         if (cover.isNotEmpty()) frame("APIC", byteArrayOf(3) + coverMime(cover).toByteArray() + byteArrayOf(0, 3, 0) + cover)
         RandomAccessFile(input, "r").use { source ->
             val header = ByteArray(10)
@@ -128,9 +208,12 @@ object AudioFileTools {
             val comment = ByteArrayOutputStream()
             fun le(value: Int) { comment.write(byteArrayOf(value.toByte(), (value shr 8).toByte(), (value shr 16).toByte(), (value shr 24).toByte())) }
             fun text(value: String) { val bytes = value.toByteArray(UTF_8); le(bytes.size); comment.write(bytes) }
-            text("Aura Player")
-            val values = listOf("TITLE=${tags.title}", "ARTIST=${tags.artist}", "ALBUM=${tags.album}") +
-                listOfNotNull(tags.track.takeIf { it > 0 }?.let { "TRACKNUMBER=$it" }, tags.year.takeIf { it > 0 }?.let { "DATE=$it" })
+            text("Clio Player")
+            val values = listOf("TITLE" to tags.title, "ARTIST" to tags.artist, "ALBUM" to tags.album,
+                "COMPOSER" to tags.composer, "ALBUMARTIST" to tags.albumArtist, "LYRICS" to tags.lyrics,
+                "TRACKNUMBER" to tags.track.takeIf { it > 0 }?.toString().orEmpty(),
+                "DATE" to tags.year.takeIf { it > 0 }?.toString().orEmpty())
+                .filter { (_, value) -> value.isNotBlank() }.map { (key, value) -> "$key=$value" }
             le(values.size); values.forEach(::text); blocks += 4 to comment.toByteArray()
             if (cover.isNotEmpty()) {
                 val picture = ByteArrayOutputStream()

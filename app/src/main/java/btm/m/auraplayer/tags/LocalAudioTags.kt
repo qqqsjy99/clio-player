@@ -205,9 +205,11 @@ internal object LocalAudioTags {
     /** Called on the lyrics worker; read tags first so edits take effect before online lookup. */
     fun embeddedLyrics(context: Context, song: Song): String {
         if (song.cloud) return ""
-        val path = context.contentResolver.query(Uri.parse(song.uri), arrayOf(MediaStore.Audio.Media.DATA), null, null, null)?.use {
-            if (it.moveToFirst()) it.getString(0) else null
-        }
+        val path = runCatching {
+            context.contentResolver.query(Uri.parse(song.uri), arrayOf(MediaStore.Audio.Media.DATA), null, null, null)?.use {
+                if (it.moveToFirst()) it.getString(0) else null
+            }
+        }.getOrNull()
         val direct = path?.let(::File)?.takeIf { it.isFile && it.canRead() }
         if (direct != null) return AudioTagFiles.read(direct)[AudioTagField.LYRICS]
         val (file, _) = source(context, song)

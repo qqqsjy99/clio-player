@@ -11,6 +11,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -128,6 +129,7 @@ internal fun AppPage(
                 Column(
                     Modifier
                         .fillMaxWidth()
+                        .clipToBounds()
                         .background(barContainer)
                         .drawBehind {
                             if (collapsedFraction > 0.01f) {
@@ -216,7 +218,7 @@ internal fun AppPage(
                 legacyBlurRadius = if (isOne) ONE_LEGACY_PROGRESSIVE_TOP_BAR_BLUR else LEGACY_PROGRESSIVE_TOP_BAR_BLUR,
                 legacyBackdrop = if (useLegacyTopBarBackdrop) pageBackground?.let { backdrop } else null,
             ) {
-                Column(Modifier.fillMaxWidth()) {
+                Column(Modifier.fillMaxWidth().clipToBounds()) {
                     if (compactTopBar) {
                         SmallTopAppBar(
                             title = title,

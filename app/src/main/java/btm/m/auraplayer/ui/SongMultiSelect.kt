@@ -264,8 +264,12 @@ internal fun BatchDownloadQualitySheet(
     val expressive = if (LocalAppUiStyle.current == AppUiStyle.MATERIAL) {
         LocalAuraExpressiveScheme.current?.toPlayerExpressiveColors()
     } else null
-    val neteaseSongs = remember(songs) { songs.filter { it.netease } }
-    val singleSong = neteaseSongs.singleOrNull()
+    val downloadableSongs = remember(songs) { songs.filter { it.cloud }.distinctBy { it.key } }
+    // Only NetEase exposes the richer per-level quality catalogue through the official API.
+    // Other providers still download through their own stream or the configured LX source.
+    val singleSong = remember(downloadableSongs) {
+        downloadableSongs.singleOrNull()?.takeIf { it.netease }
+    }
     var singleLevels by remember(singleSong?.key) { mutableStateOf<List<CloudQuality>>(emptyList()) }
     var loading by remember(singleSong?.key) { mutableStateOf(singleSong != null) }
     var failed by remember(singleSong?.key) { mutableStateOf(false) }
@@ -316,10 +320,11 @@ internal fun BatchDownloadQualitySheet(
                 .navigationBarsPadding()
                 .padding(bottom = 12.dp),
         ) {
-            val subtitle = if (neteaseSongs.size <= 1 && singleSong != null) {
+            val withDownloadFolder = rememberDownloadFolderAccess(model)
+            val subtitle = if (downloadableSongs.size <= 1 && singleSong != null) {
                 singleSong.title
             } else {
-                tr("batch_download_count", "已选择 %d 首可下载歌曲").format(neteaseSongs.size)
+                tr("batch_download_count", "已选择 %d 首可下载歌曲").format(downloadableSongs.size)
             }
             Text(
                 text = subtitle,
@@ -330,7 +335,7 @@ internal fun BatchDownloadQualitySheet(
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
             )
             Spacer(Modifier.height(6.dp))
-            if (neteaseSongs.isEmpty()) {
+            if (downloadableSongs.isEmpty()) {
                 Text(
                     text = tr("batch_download_unavailable", "所选歌曲暂无支持下载的云端音源"),
                     color = foreground.copy(alpha = .68f),
@@ -378,9 +383,11 @@ internal fun BatchDownloadQualitySheet(
                                     foreground = foreground,
                                     position = position,
                                 ) {
-                                    model.downloadSongs(neteaseSongs, option.quality) { ok, fail ->
-                                        onComplete(ok, fail)
-                                        dismiss()
+                                    withDownloadFolder {
+                                        model.downloadSongs(downloadableSongs, option.quality) { ok, fail ->
+                                            onComplete(ok, fail)
+                                            dismiss()
+                                        }
                                     }
                                 }
                             }
@@ -406,9 +413,11 @@ internal fun BatchDownloadQualitySheet(
                             foreground = foreground,
                             position = position,
                         ) {
-                            model.downloadSongs(neteaseSongs, quality) { ok, fail ->
-                                onComplete(ok, fail)
-                                dismiss()
+                            withDownloadFolder {
+                                model.downloadSongs(downloadableSongs, quality) { ok, fail ->
+                                    onComplete(ok, fail)
+                                    dismiss()
+                                }
                             }
                         }
                     }

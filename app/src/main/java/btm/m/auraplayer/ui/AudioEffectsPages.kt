@@ -379,7 +379,7 @@ internal fun presetSummary(p: DspPreset): String = when (p.id) {
                     }
                     val uri = androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.preset-files", file)
                     intent.putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    intent.clipData = ClipData.newRawUri("Aura", uri)
+                    intent.clipData = ClipData.newRawUri("Clio", uri)
                 } else intent.putExtra(Intent.EXTRA_TEXT, text)
                 context.startActivity(Intent.createChooser(intent, tr("share_preset", "分享预设")))
             }
@@ -424,7 +424,7 @@ internal fun presetSummary(p: DspPreset): String = when (p.id) {
         }
     }
     WindowDialog(mode.isNotEmpty(), title = when (mode) { "import" -> tr("import_preset", "预设导入"); "share" -> tr("share_preset", "分享预设"); else -> tr("export_preset", "预设导出") },
-        summary = if (mode != "import") presetName(preset ?: store.state.value.current) else tr("preset_transfer_hint", "支持 Aura JSON 文件、二维码图片或 JSON 文本"), titleTextAlign = TextAlign.Start, summaryTextAlign = TextAlign.Start, onDismissRequest = close) {
+        summary = if (mode != "import") presetName(preset ?: store.state.value.current) else tr("preset_transfer_hint", "支持 Clio JSON 文件、二维码图片或 JSON 文本"), titleTextAlign = TextAlign.Start, summaryTextAlign = TextAlign.Start, onDismissRequest = close) {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         GlassDialogButton(onClick = {
             if (mode == "import") jsonPicker.launch(arrayOf("application/json", "text/plain", "application/octet-stream"))
@@ -752,7 +752,7 @@ private fun decimal(v: Double) = String.format(Locale.ROOT, "%.1f", v)
         item {
             Group(tr("experimental_features", "实验性功能")) {
                 Preference(
-                    title = tr("aura_sing_title", "Aura Sing"),
+                    title = tr("aura_sing_title", "Clio Voice"),
                     summary = if (auraSingState.enabled) {
                         tr("aura_sing_entry_enabled_summary", "已开启 · %s").format(
                             tr(auraSingState.model.labelKey, auraSingState.model.fallbackLabel),

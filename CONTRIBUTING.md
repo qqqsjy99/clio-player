@@ -1,4 +1,4 @@
-# Contributing to Aura Player
+# Contributing to Clio Player
 
 <p>
   <a href="CONTRIBUTING_zh.md">简体中文</a> |
@@ -6,9 +6,9 @@
   <a href="CONTRIBUTING_ja.md">日本語</a>
 </p>
 
-Contributions to Aura Player are accepted under the [GNU AGPL-3.0-or-later](LICENSE) license. By submitting a contribution, you agree that it is licensed under the terms in [LICENSE](LICENSE); upstream sources and third-party attributions are documented in [NOTICE.md](NOTICE.md).
+Contributions to Clio Player are accepted under the [GNU AGPL-3.0-or-later](LICENSE) license. By submitting a contribution, you agree that it is licensed under the terms in [LICENSE](LICENSE); upstream sources and third-party attributions are documented in [NOTICE.md](NOTICE.md).
 
-Thank you for contributing to Aura Player. These guidelines keep changes reviewable and releases dependable.
+Thank you for contributing to Clio Player. These guidelines keep changes reviewable and releases dependable.
 
 ## Getting Started
 
@@ -16,8 +16,8 @@ Thank you for contributing to Aura Player. These guidelines keep changes reviewa
 2. Clone your fork locally:
 
    ```bash
-   git clone https://github.com/YOUR_USERNAME/AuraPlayer.git
-   cd AuraPlayer
+   git clone https://github.com/qqqsjy99/clio-player.git
+   cd clio-player
    ```
 
 3. Create a branch for one focused change:
@@ -81,8 +81,8 @@ Blank issues are disabled. Please choose either the **Bug 报告** (Bug Report) 
 
 - For bug reports (**NO LOG, NO FIX**), include:
   - Device model, Android version, and OEM OS version (such as HyperOS version)
-  - Aura Player version (or commit hash) and affected module
-  - Clear reproduction steps (specify local playback, official NetEase login, custom API, Aura Sing, Spatial Cover, etc.)
+  - Clio Player version (or commit hash) and affected module
+  - Clear reproduction steps (specify local folder scan, provider search, source switching, DLNA, status-bar lyrics, etc.)
   - Expected and actual behavior, at least 60 characters of effective description, relevant Logcat output, and an uploaded `.log`, `.txt`, `.zip`, or screenshot attachment on GitHub with sensitive data (session cookies, private server URLs, personal file paths) removed.
   - Incomplete bug reports without logs/attachments are automatically labeled `invalid` and closed by `.github/workflows/issue-triage.yml`.
 

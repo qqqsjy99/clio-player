@@ -11,11 +11,15 @@ import java.io.IOException
 import java.util.concurrent.TimeUnit
 
 /** Provider ids stored on [Song.provider] / [CloudPlaylist.provider]. */
+const val PROVIDER_NETEASE = "netease"
 const val PROVIDER_QQ = "qq"
+const val PROVIDER_KUGOU = "kugou"
+const val PROVIDER_KUWO = "kuwo"
 
 /** True for NetEase-backed cloud songs (the original, default cloud provider). */
-val Song.netease: Boolean get() = cloud && provider != PROVIDER_QQ
+val Song.netease: Boolean get() = cloud && (provider.isBlank() || provider == PROVIDER_NETEASE)
 val Song.isQq: Boolean get() = cloud && provider == PROVIDER_QQ
+val Song.isAdditionalProvider: Boolean get() = cloud && provider in setOf(PROVIDER_KUGOU, PROVIDER_KUWO)
 fun Song.qqMid(): String = uri.substringAfter("aura://qqmusic/", "").substringBefore('?').trim('/')
 
 /**

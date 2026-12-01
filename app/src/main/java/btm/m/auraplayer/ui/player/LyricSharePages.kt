@@ -317,7 +317,7 @@ internal fun LyricShareRoute(model: AuraViewModel, onBack: () -> Unit, isActive:
                     }
                     LyricExportAction.SAVE_TO_GALLERY -> {
                         val ok = saveLyricBitmapToGallery(context, bitmap, song?.title.orEmpty())
-                        val message = if (ok) tr("lyric_share_saved", "已保存到相册 Pictures/Aura Player")
+                        val message = if (ok) tr("lyric_share_saved", "已保存到相册 Pictures/Clio Player")
                         else tr("lyric_share_save_failed", "保存失败，请重试")
                         Toast.makeText(context, message, Toast.LENGTH_LONG).show()
                         if (ok) exportDialogOpen = false
@@ -561,7 +561,7 @@ internal fun LyricShareRoute(model: AuraViewModel, onBack: () -> Unit, isActive:
                 val previewFamily = draftFontFamily
                 if (previewFamily != null) {
                     Text(
-                        text = song?.title?.ifBlank { "Aura Player" } ?: "Aura Player",
+                        text = song?.title?.ifBlank { "Clio Player" } ?: "Clio Player",
                         color = MiuixTheme.colorScheme.onSurface,
                         fontSize = 20.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -589,7 +589,7 @@ internal fun LyricShareRoute(model: AuraViewModel, onBack: () -> Unit, isActive:
             Text(
                 text = tr(
                     "share_custom_font_folder_hint",
-                    "支持自动读取 Download/Aura Player/Fonts 目录下的字体并添加到字体菜单，使用过的自定义字体也会自动复制到该目录",
+                    "支持自动读取 Download/Clio Player/Fonts 目录下的字体并添加到字体菜单，使用过的自定义字体也会自动复制到该目录",
                 ),
                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = .85f),
                 fontSize = 12.sp,
@@ -1396,7 +1396,7 @@ private fun SharePosterStep(
                 SwitchPreference(tr("show_translation", "显示翻译"), checked = showTranslation, onCheckedChange = onTranslationChange)
                 SwitchPreference(tr("show_pronunciation", "显示发音"), checked = showPronunciation, onCheckedChange = onPronunciationChange)
                 SwitchPreference(tr("share_show_song_info", "显示封面与曲目信息"), checked = showSongInfo, onCheckedChange = onSongInfoChange)
-                SwitchPreference(tr("share_show_brand", "显示 AURA PLAYER 行"), checked = showBrand, onCheckedChange = onBrandChange)
+                SwitchPreference(tr("share_show_brand", "显示 CLIO PLAYER 行"), checked = showBrand, onCheckedChange = onBrandChange)
                 SwitchPreference(tr("share_export_rounded", "导出圆角图片"), checked = showRoundedCorners, onCheckedChange = onRoundedCornersChange)
                 GlassDropdownPreference(
                     title = tr("lyrics_size", "歌词大小"),
@@ -1516,7 +1516,7 @@ private suspend fun saveLyricBitmapToGallery(context: Context, bitmap: Bitmap, s
         val values = ContentValues().apply {
             put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
             put(MediaStore.Images.Media.MIME_TYPE, "image/png")
-            put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/Aura Player")
+            put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/Clio Player")
             put(MediaStore.Images.Media.IS_PENDING, 1)
         }
         val resolver = context.contentResolver
@@ -1571,7 +1571,7 @@ internal fun isSupportedFontHeader(header: ByteArray): Boolean {
     return isTtf || tag == "OTTO" || tag == "ttcf" || tag == "true"
 }
 
-private const val FONT_DOWNLOAD_SUBDIR = "Aura Player/Fonts"
+private const val FONT_DOWNLOAD_SUBDIR = "Clio Player/Fonts"
 
 private data class SavedShareFont(
     val fileName: String,

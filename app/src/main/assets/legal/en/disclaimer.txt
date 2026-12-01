@@ -1,13 +1,13 @@
-Aura Player Disclaimer
+Clio Player Disclaimer
 
 Effective date: November 10, 2026
 Last revised: November 17, 2026
 
-Please read this Disclaimer carefully before editing audio tags, connecting to online services, or tuning custom audio effects in Aura Player. Back up important music files before writing tags or covers, and note that third-party APIs and returned resources are controlled by external providers.
+Please read this Disclaimer carefully before editing audio tags, connecting to online services, or tuning custom audio effects in Clio Player. Back up important music files before writing tags or covers, and note that third-party APIs and returned resources are controlled by external providers.
 
 ## 1. Independent Open-Source Project
 
-1.1 Aura Player is an independent third-party open-source project with no official authorization, partnership, or affiliation with NetEase Cloud Music, QQ Music, Kugou, Kuwo, Xiaomi, or any other service or platform. It is not an official client and does not provide official customer support.
+1.1 Clio Player is an independently maintained open-source player, with no official authorization, partnership, or affiliation with NetEase Cloud Music, QQ Music, Kugou, Kuwo, Xiaomi, or any other service or platform. It is not an official client and does not provide official customer support. See Open Source Notices for upstream attribution.
 
 1.2 This software is primarily developed and tested on Android 13 and above. Error-free operation is not guaranteed across all OEM ROMs, emulators, or unverified environments.
 
@@ -31,6 +31,6 @@ Please read this Disclaimer carefully before editing audio tags, connecting to o
 
 ## 5. Issue Reporting and Redaction
 
-5.1 When submitting bug reports at https://github.com/ColdP/AuraPlayer, please include your device model, Android version, app version, and clear reproduction steps. Due to limited spare-time resources, fixed repair timelines are not promised.
+5.1 Use the project feedback link on the Clio Player About page to report bugs. Include your device model, Android version, app version, and clear reproduction steps. Fixed repair timelines are not promised.
 
 5.2 Before posting screenshots, presets, or diagnostic details publicly, always check and redact sensitive data such as session cookies, account identifiers, private server URLs/tokens, or personal file paths.
