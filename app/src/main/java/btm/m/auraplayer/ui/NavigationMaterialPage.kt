@@ -154,8 +154,8 @@ private fun NavigationMaterialPreview(model: AuraViewModel, style: NavigationSty
                         .padding(bottom = bottom).padding(horizontal = PlayerNavigationGeometry.outerInset))
             }
             AuraBottomBar(selected, model, backdrop, Modifier.align(Alignment.BottomCenter),
-                searchMounted = false, searchProgress = 0f, secondaryProgress = 0f,
-                onSearch = { searchPressed = !searchPressed }, onPositioned = {}, navigationStyle = style.preferenceValue)
+                searchProgress = 0f, secondaryProgress = 0f,
+                onSearch = { searchPressed = !searchPressed }, navigationStyle = style.preferenceValue)
         }
     }
 }

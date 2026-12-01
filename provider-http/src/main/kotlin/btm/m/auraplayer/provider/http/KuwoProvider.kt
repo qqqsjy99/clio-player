@@ -7,6 +7,8 @@ import btm.m.auraplayer.provider.core.ProviderSearchRequest
 import btm.m.auraplayer.provider.core.ProviderStream
 import btm.m.auraplayer.provider.core.ProviderTrack
 import okhttp3.OkHttpClient
+import org.json.JSONArray
+import org.json.JSONObject
 import java.net.URLDecoder
 
 /**
@@ -25,7 +27,7 @@ class KuwoProvider(
 
     override suspend fun search(request: ProviderSearchRequest): List<ProviderTrack> {
         if (request.query.isBlank()) return emptyList()
-        val body = client.getText(
+        val response = client.getJson(
             searchUrl,
             mapOf(
                 "all" to request.query,
@@ -39,7 +41,7 @@ class KuwoProvider(
             ),
             mapOf("User-Agent" to USER_AGENT, "Referer" to "https://www.kuwo.cn/"),
         )
-        return parseSearch(body)
+        return parseSearch(response.optJSONArray("abslist") ?: JSONArray())
     }
 
     override suspend fun stream(track: ProviderTrack, quality: ProviderQuality): ProviderStream? {
@@ -64,42 +66,40 @@ class KuwoProvider(
         )
     }
 
-    internal fun parseSearch(body: String): List<ProviderTrack> {
-        val objects = Regex("\\{[^{}]*'MUSICRID':'[^{}]*?}").findAll(body)
-        return objects.mapNotNull { match ->
-            val objectBody = match.value
-            val rid = field(objectBody, "MUSICRID") ?: return@mapNotNull null
-            val title = field(objectBody, "NAME") ?: field(objectBody, "SONGNAME") ?: return@mapNotNull null
-            val artist = field(objectBody, "ARTIST").orEmpty()
-            val album = field(objectBody, "ALBUM").orEmpty()
-            val durationSeconds = field(objectBody, "DURATION")?.toLongOrNull() ?: 0L
-            val artwork = field(objectBody, "web_albumpic_short")
-                ?: field(objectBody, "PICPATH").orEmpty()
+    private fun parseSearch(items: JSONArray): List<ProviderTrack> = buildList {
+        for (index in 0 until items.length()) {
+            val item = items.optJSONObject(index) ?: continue
+            val rid = item.optString("MUSICRID").trim()
+            val title = item.decodedField("NAME").ifBlank { item.decodedField("SONGNAME") }
+            if (rid.isBlank() || title.isBlank()) continue
+            val artist = item.decodedField("ARTIST").replace(escapedArtistSeparator, "&")
+            val artwork = item.decodedField("web_albumpic_short").ifBlank { item.decodedField("PICPATH") }
             val numericId = rid.substringAfterLast('_').takeIf(String::isNotBlank) ?: rid
-            ProviderTrack(
-                providerId = id,
-                trackId = numericId,
-                title = htmlDecode(title),
-                artists = artist.split('/', '&', '、')
-                    .map(::htmlDecode)
-                    .filter(String::isNotBlank),
-                album = htmlDecode(album),
-                durationMs = durationSeconds.coerceAtLeast(0L) * 1000L,
-                artworkUrl = artwork.https(),
-                metadata = mapOf("rid" to rid),
+            add(
+                ProviderTrack(
+                    providerId = id,
+                    trackId = numericId,
+                    title = htmlDecode(title),
+                    artists = artist.split('/', '&', '、')
+                        .map(::htmlDecode)
+                        .filter(String::isNotBlank),
+                    album = htmlDecode(item.decodedField("ALBUM")),
+                    durationMs = item.optLong("DURATION").coerceAtLeast(0L) * 1000L,
+                    artworkUrl = artwork.https(),
+                    metadata = mapOf("rid" to rid),
+                ),
             )
-        }.distinctBy { it.trackId }.toList()
-    }
+        }
+    }.distinctBy { it.trackId }
 
-    private fun field(body: String, key: String): String? {
-        val pattern = Regex("'" + Regex.escape(key) + "':'((?:\\\\.|[^'])*)'")
-        val raw = pattern.find(body)?.groupValues?.getOrNull(1) ?: return null
-        return runCatching { URLDecoder.decode(raw.replace("\\'", "'"), "UTF-8") }
-            .getOrDefault(raw.replace("\\'", "'"))
+    private fun JSONObject.decodedField(key: String): String {
+        val raw = optString(key)
+        return runCatching { URLDecoder.decode(raw.replace("+", "%2B"), "UTF-8") }.getOrDefault(raw)
     }
 
     companion object {
         const val ID = "kuwo"
+        private val escapedArtistSeparator = Regex("""\\+u0026""")
         private const val USER_AGENT =
             "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/131.0 Mobile Safari/537.36"
     }

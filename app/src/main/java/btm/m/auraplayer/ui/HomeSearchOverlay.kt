@@ -26,15 +26,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur as contentBlur
 import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -46,7 +45,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.text.font.FontWeight
 import btm.m.auraplayer.ui.navigation.InteractiveHighlight
 import btm.m.auraplayer.ui.navigation.DampedDragAnimation
 import btm.m.auraplayer.ui.navigation.NavigationMaterial
@@ -93,21 +91,16 @@ internal data class HomeSearchResult(
 
 private data class SearchResultsState(val query: String, val searching: Boolean, val results: List<HomeSearchResult>)
 
-/** Only the result layer is recorded. The header and exit control consume that sibling. */
+/** Only the result layer is recorded for the search header. */
 @Composable
 internal fun HomeSearchOverlay(
     expanded: Boolean,
-    primaryButton: Boolean = false,
     navigationStyle: String,
     interactionEnabled: Boolean = true,
-    anchorInWindow: Rect,
+    bottomChromeInset: Dp,
     query: String,
     onQueryChange: (String) -> Unit,
     results: List<HomeSearchResult>,
-    nowPlaying: btm.m.auraplayer.data.Song? = null,
-    playing: Boolean = false,
-    onTogglePlay: () -> Unit = {},
-    onOpenNowPlaying: () -> Unit = {},
     searching: Boolean,
     filterContent: (@Composable () -> Unit)? = null,
     enabled: Boolean,
@@ -129,7 +122,6 @@ internal fun HomeSearchOverlay(
     val resultsBackdrop = rememberLayerBackdrop()
     val foregroundBackdrop = rememberCombinedBackdrop(base, resultsBackdrop)
     val density = LocalDensity.current
-    var origin by remember { mutableStateOf(Offset.Zero) }
     val searchTitle = tr("category_search_title", "搜索")
     val progress = motion.value
     SideEffect { onProgress(progress) }
@@ -138,13 +130,10 @@ internal fun HomeSearchOverlay(
     val dark = MiuixTheme.colorScheme.surface.luminance() < .5f
     val colorStyle = LocalAppInterfaceStyle.current == AppInterfaceStyle.COLOR
     val surface = MiuixTheme.colorScheme.surfaceContainer
-    val deviceCorner = rememberBottomScreenCornerRadius(0.dp, android.view.RoundedCorner.POSITION_BOTTOM_RIGHT)
     BoxWithConstraints(
-        Modifier.fillMaxSize().onGloballyPositioned { origin = it.positionInWindow() }
-            .semantics { paneTitle = searchTitle },
+        Modifier.fillMaxSize().semantics { paneTitle = searchTitle },
     ) {
         val topInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-        val navInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
         val fieldTop = topInset + 64.dp
         // Filter rows differ by page (scope / category / source). Measure them instead of
         // assuming one row height, otherwise the first result sits under the last row.
@@ -152,21 +141,16 @@ internal fun HomeSearchOverlay(
         val filtersHeight = with(density) { filtersHeightPx.toDp() }
         val fieldWidth = minOf(maxWidth - 32.dp, 560.dp)
         val fieldLeft = (maxWidth - fieldWidth) / 2
-        val source = anchorInWindow.translate(-origin)
-        val buttonSize = with(density) { source.minDimension.toDp() }
-        // Same concentric-radius rule as the contributor card, applied to a circle.
-        // Preserve a safe inset when the window has square corners or no corner metadata.
-        val cornerInset = maxOf(18.dp, navInset, deviceCorner - buttonSize / 2)
-        val targetLeft = maxWidth - cornerInset - buttonSize
-        val targetTop = maxHeight - cornerInset - buttonSize
-        val sourceLeft = with(density) { source.center.x.toDp() } - buttonSize / 2
-        val sourceTop = with(density) { source.center.y.toDp() } - buttonSize / 2
+        val bottomInset = WindowInsets(bottom = (bottomChromeInset + 8.dp).coerceAtLeast(0.dp))
+            .union(WindowInsets.ime).only(WindowInsetsSides.Bottom)
         Box(Modifier.fillMaxSize().background(MiuixTheme.colorScheme.surface.copy(alpha = .26f * progress))
             .clickable(interactionSource = null, indication = null, onClick = onDismiss)
             .clearAndSetSemantics {})
         // The scroll viewport starts at the screen top. Padding sets the initial position;
         // scrolling cards continue behind the header instead of hitting a hard viewport edge.
         Box(Modifier.fillMaxSize()
+            .windowInsetsPadding(bottomInset)
+            .clipToBounds()
             .graphicsLayer {
                 alpha = contentAlpha
                 translationY = (1f - contentAlpha) * 18.dp.toPx()
@@ -174,6 +158,7 @@ internal fun HomeSearchOverlay(
             }
             .contentBlur(((1f - contentAlpha) * 6f).dp)
             .drawWithContent {
+                if (size.height <= 0f) return@drawWithContent
                 drawContent()
                 val start = with(density) { (fieldTop - 24.dp).toPx() } / size.height
                 val end = with(density) { (fieldTop + 72.dp + filtersHeight).toPx() } / size.height
@@ -183,6 +168,14 @@ internal fun HomeSearchOverlay(
                     end.coerceIn(0f, 1f) to Color.White,
                     1f to Color.White,
                 ), blendMode = BlendMode.DstIn)
+                drawRect(
+                    Brush.verticalGradient(
+                        colors = listOf(Color.White, Color.Transparent),
+                        startY = (size.height - 12.dp.toPx()).coerceAtLeast(0f),
+                        endY = size.height,
+                    ),
+                    blendMode = BlendMode.DstIn,
+                )
             }
             // Capture before the outer fade mask. Glass sees the cards as they
             // travel behind the header while the visible list fades out softly.
@@ -203,8 +196,6 @@ internal fun HomeSearchOverlay(
                 }
                 LazyColumn(
                     Modifier.fillMaxSize()
-                        .padding(bottom = navInset + if (nowPlaying != null) 92.dp else 16.dp)
-                        .imePadding()
                         .contentBlur(resultBlur.dp),
                     state = listState,
                     userScrollEnabled = expanded && contentAlpha > .98f,
@@ -236,8 +227,18 @@ internal fun HomeSearchOverlay(
                             SearchResultPreference(
                                 result = result,
                                 enabled = interactionEnabled && (enabled || !result.requiresService) && expanded && contentAlpha > .98f && snapshot.query == query,
-                                onClick = result.onClick,
-                                onMore = result.onMore,
+                                onClick = {
+                                    focus.clearFocus()
+                                    keyboard?.hide()
+                                    result.onClick()
+                                },
+                                onMore = result.onMore?.let { openActions ->
+                                    {
+                                        focus.clearFocus()
+                                        keyboard?.hide()
+                                        openActions()
+                                    }
+                                },
                             )
                         }
                     }
@@ -298,91 +299,6 @@ internal fun HomeSearchOverlay(
             ) {
                 CompositionLocalProvider(LocalToolbarBackdrop provides foregroundBackdrop) { filterContent() }
             }
-        }
-        // One fixed circle moves between the two anchors; it never stretches or fuses.
-        // Render it last so both its background and icon stay above every card.
-        val buttonMotion = searchPhase(progress, 0f, 1f)
-        val transitionBlur = sin(PI.toFloat() * progress).coerceAtLeast(0f)
-        SearchRoundButton(
-            backdrop = foregroundBackdrop, size = buttonSize, primary = primaryButton, navigationStyle = navigationStyle,
-            closeProgress = searchPhase(progress, .15f, .85f),
-            motionAlpha = 1f - .25f * transitionBlur,
-            motionBlur = (transitionBlur * 4f).dp,
-            modifier = Modifier.offset(
-                sourceLeft + (targetLeft - sourceLeft) * buttonMotion,
-                sourceTop + (targetTop - sourceTop) * buttonMotion,
-            ),
-            enabled = interactionEnabled && expanded, onClick = onDismiss,
-        )
-        nowPlaying?.let { song ->
-            SearchNowPlayingStrip(
-                song = song,
-                playing = playing,
-                onTogglePlay = onTogglePlay,
-                onOpen = onOpenNowPlaying,
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .padding(start = 16.dp, end = buttonSize + 24.dp, bottom = navInset + 12.dp)
-                    .graphicsLayer { alpha = contentAlpha },
-            )
-        }
-    }
-}
-
-@Composable
-private fun SearchNowPlayingStrip(
-    song: btm.m.auraplayer.data.Song,
-    playing: Boolean,
-    onTogglePlay: () -> Unit,
-    onOpen: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val colors = MiuixTheme.colorScheme
-    val shape = RoundedCornerShape(20.dp)
-    Row(
-        modifier = modifier
-            .height(58.dp)
-            .clip(shape)
-            .background(colors.surfaceContainerHigh.copy(alpha = .96f))
-            .border(1.dp, colors.onSurface.copy(alpha = .06f), shape)
-            .clickable(onClick = onOpen)
-            .padding(start = 8.dp, end = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Artwork(
-            song.artwork,
-            Modifier.size(42.dp),
-            cornerRadius = 12.dp,
-            adaptIrregular = false,
-            lookupPlaceholder = false,
-        )
-        Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
-            Text(
-                song.title,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = colors.onSurface,
-            )
-            Text(
-                song.artist,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                fontSize = 11.5.sp,
-                color = colors.onSurfaceVariantSummary,
-            )
-        }
-        Box(
-            modifier = Modifier.size(40.dp).clip(CircleShape).clickable(onClick = onTogglePlay),
-            contentAlignment = Alignment.Center,
-        ) {
-            androidx.compose.foundation.Image(
-                painter = painterResource(if (playing) btm.m.auraplayer.R.drawable.ic_player_pause else btm.m.auraplayer.R.drawable.ic_player_play),
-                contentDescription = if (playing) tr("pause", "暂停") else tr("play", "播放"),
-                modifier = Modifier.size(18.dp),
-                colorFilter = ColorFilter.tint(colors.onSurface),
-            )
         }
     }
 }

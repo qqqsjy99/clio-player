@@ -531,6 +531,8 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
                         searchHits = page.items; searchHasMore = page.hasMore; cloudSearchOffset = page.nextOffset
                         searchResults = page.items.filter { it.kind == SearchCategory.SONG || it.kind == SearchCategory.LYRICS }.mapNotNull { it.song }
                         knownSongs.putAll(searchResults.associateBy { it.key })
+                        if (request.cloud && lastCloudError != null && loginMessage == lastCloudError) loginMessage = ""
+                        if (request.cloud) lastCloudError = null
                     }
                 } catch (e: CancellationException) { throw e }
                 catch (_: Exception) { error = tr("cloud_search_failed", "云端搜索失败，请重试") }
@@ -2520,27 +2522,56 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         loginMessage = tr("api_saved", "服务地址已保存")
     }.onFailure { loginMessage = tr("invalid_api", "请输入 HTTPS 地址；自建局域网服务可使用 HTTP") }.isSuccess
 
-    private fun cloudAction(block: suspend () -> Unit) {
+    private var lastCloudError: String? = null
+    private var cloudRestorePending = false
+    private suspend fun <T> retryCloudTransient(block: suspend () -> T): T {
+        var attempt = 0
+        while (true) {
+            try {
+                return block()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: CloudApiException) {
+                throw e
+            } catch (e: Exception) {
+                if (++attempt >= 3) throw e
+                delay(600L * attempt)
+            }
+        }
+    }
+    private fun cloudAction(silent: Boolean = false, block: suspend () -> Unit) {
         cloudJob?.cancel()
         cloudJob = viewModelScope.launch {
             cloudBusy = true
-            try { block() }
+            try {
+                block()
+                if (lastCloudError != null && loginMessage == lastCloudError) loginMessage = ""
+                lastCloudError = null
+            }
             catch (e: CancellationException) { throw e }
-            catch (e: Exception) { cloudFailure(e) }
+            catch (e: Exception) { cloudFailure(e, silent) }
             finally { cloudBusy = false }
         }
     }
-    private fun cloudFailure(e: Exception) {
+    private fun cloudFailure(e: Exception, silent: Boolean = false) {
         if (e is CloudApiException && e.status == 301) {
             cloudGeneration++
             resetCloudPaging()
             app.clearCookie(); syncSavedAccounts(); account = null; cloudPlaylists = emptyList()
+            cloudRestorePending = false
         }
+        btm.m.auraplayer.provider.ProviderDiagnostics.log(
+            app,
+            "CLOUD",
+            "${e::class.java.simpleName}: ${e.message.orEmpty()} ${e.stackTrace.firstOrNull()?.let { "at $it" }.orEmpty()}",
+        )
         val message = when {
             e is CloudApiException && e.status == 301 -> tr("session_expired", "登录已过期，请重新登录")
             e is CloudApiException -> tr("cloud_request_failed", "网易云请求失败") + " (${e.status})"
             else -> tr("cloud_network_error", "连接失败，请检查网络后重试")
         }
+        lastCloudError = message
+        if (silent && e !is CloudApiException) return
         loginMessage = message; error = message
     }
     private fun resetCloudPaging() {
@@ -2586,19 +2617,38 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         syncSavedQqAccounts()
         if (!cloudEnabled) return
         app.activeStoredAccount()?.let { account = it.toAccount() }
-        if (app.cookie.isNotBlank()) cloudAction {
+        if (app.cookie.isNotBlank()) {
+            cloudRestorePending = true
+            cloudAction(silent = true) {
+                val generation = cloudGeneration
+                val user = retryCloudTransient { app.api.account() }
+                currentCoroutineContext().ensureActive()
+                if (generation != cloudGeneration) return@cloudAction
+                app.saveAccountSession(user, app.cookie)
+                syncSavedAccounts()
+                account = user
+                cloudRestorePending = false
+                loadCloudPlaylists(reset = true)
+            }
+        }
+        qqAccount = app.savedQqAccount()
+        if (app.qqCookie.isNotBlank() || (app.qqEndpoint.isNotBlank() && app.qqUin.isNotBlank())) {
+            validateQqAccount()
+        }
+    }
+    /** A cold start while the screen is locked can fail DNS resolution; retry once the app is visible. */
+    fun retryCloudRestoreIfPending() {
+        if (!cloudRestorePending || cloudBusy || !cloudEnabled || app.cookie.isBlank()) return
+        cloudAction(silent = true) {
             val generation = cloudGeneration
-            val user = app.api.account()
+            val user = retryCloudTransient { app.api.account() }
             currentCoroutineContext().ensureActive()
             if (generation != cloudGeneration) return@cloudAction
             app.saveAccountSession(user, app.cookie)
             syncSavedAccounts()
             account = user
+            cloudRestorePending = false
             loadCloudPlaylists(reset = true)
-        }
-        qqAccount = app.savedQqAccount()
-        if (app.qqCookie.isNotBlank() || (app.qqEndpoint.isNotBlank() && app.qqUin.isNotBlank())) {
-            validateQqAccount()
         }
     }
     fun refreshCloud() {

@@ -19,7 +19,6 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.*
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.BlurEffect
@@ -29,8 +28,6 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.layout.boundsInWindow
-import androidx.compose.ui.layout.onGloballyPositioned
 import android.content.res.Configuration
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -267,11 +264,15 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
     }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         if (hideStatusBar) applySystemBars()
+        model.retryCloudRestoreIfPending()
     }
     var searchOpen by remember { mutableStateOf(false) }
     var searchVisible by remember { mutableStateOf(false) }
     var searchProgress by remember { mutableFloatStateOf(0f) }
-    var searchAnchor by remember { mutableStateOf(Rect.Zero) }
+    val currentSong = model.current
+    var retainedSong by remember { mutableStateOf(currentSong) }
+    if (currentSong != null) retainedSong = currentSong
+    val playerSong = currentSong ?: retainedSong
     var bannerOverviewRequest by remember { mutableStateOf<BannerOverviewRequest?>(null) }
     var bannerOverviewProgress by remember { mutableFloatStateOf(0f) }
     var localSelectionMode by remember { mutableStateOf(false) }
@@ -397,8 +398,9 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
     }, animationSpec = if (!revealingBase && (rootBackGesture || (topEntry != null && pages.size == 1))) snap() else tween(220, easing = AuraNavigationEase))
     val rootLabels = listOf(tr("home", "首页"), tr("cloud", "云端"), tr("local", "本地"))
     val saveableTabs = rememberSaveableStateHolder()
-    val mainTabInputEnabled = !searchVisible && searchProgress < .01f && pages.isEmpty() &&
+    val rootTabsAvailable = pages.isEmpty() &&
         secondaryProgress < .01f && !playerOpen && playerExpansion < .01f && bannerOverviewRequest == null
+    val mainTabInputEnabled = !searchVisible && rootTabsAvailable
     CompositionLocalProvider(LocalSeamlessNavigation provides seamless, LocalDialogBackdrop provides backdrop,
         LocalLyricShareTransition provides lyricShareTransition,
         LocalTagEditorExitGuard provides tagEditorExitGuard,
@@ -637,34 +639,6 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                 }
                 }
                 }
-                AuraBottomBar(selected, model, backdrop, Modifier.align(Alignment.BottomCenter).graphicsLayer {
-                    val playerHide = ((playerExpansion - 0.08f) / 0.42f).coerceIn(0f, 1f)
-                    val covered = playerHide >= 1f && searchProgress <= .001f && bannerOverviewProgress <= .001f
-                    alpha = if (covered) 0f else (1f - playerHide) * (1f - bannerOverviewProgress * 0.45f)
-                    val radius = (searchProgress * 14f + bannerOverviewProgress * 18f).dp.toPx()
-                    renderEffect = if (!covered && radius > .01f) BlurEffect(radius, radius, TileMode.Clamp) else null
-                }.drawWithContent {
-                    if (playerExpansion < 0.50f || searchProgress > .001f || bannerOverviewProgress > .001f) drawContent()
-                },
-                    searchVisible, searchProgress, secondaryProgress,
-                    { if (searchAnchor.width > 0f) { searchVisible = true; searchOpen = true } },
-                    { if (!searchVisible && materialChromeExit < .01f) searchAnchor = it },
-                    searchExitProgress = materialChromeExit,
-                    tabsEnabled = mainTabInputEnabled)
-                Box(
-                    Modifier.fillMaxSize().graphicsLayer {
-                        val radius = (bannerOverviewProgress * 18f).dp.toPx()
-                        renderEffect = if (radius > .01f) BlurEffect(radius, radius, TileMode.Clamp) else null
-                        alpha = 1f - bannerOverviewProgress * 0.35f
-                    },
-                ) {
-                    btm.m.auraplayer.ui.player.PlayerHost(model, backdrop, miniVisible = !searchVisible,
-                        secondaryProgress = secondaryProgress,
-                        chromeExitProgress = materialChromeExit,
-                        restoreLyricsRequest = restoreLyricsRequest,
-                        onExpansionProgress = { playerExpansion = it },
-                        open = playerOpen, onOpenChange = { playerOpen = it }, openPage = openFromPlayer)
-                }
                 if (searchVisible) {
                     CompositionLocalProvider(LocalToolbarBackdrop provides backdrop) {
                         val results = model.searchHits.map { hit -> HomeSearchResult(hit.key, hit.title,
@@ -684,15 +658,51 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                                 }
                             }) }.toMutableList()
                         if (model.searchHasMore) results += HomeSearchResult("more", tr("load_more", "加载更多"), "", "", requiresService = false, onClick = model::loadMoreSearch)
-                        HomeSearchOverlay(searchOpen, navigationStyle = settings.navigation, anchorInWindow = searchAnchor,
+                        val navInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+                        val chromeInset = navInset + settings.navigationOffsetDp.dp +
+                            PlayerNavigationGeometry.topInset(secondaryProgress, playerSong != null)
+                        HomeSearchOverlay(searchOpen, navigationStyle = settings.navigation, bottomChromeInset = chromeInset,
                             query = model.searchQuery, onQueryChange = model::search, results = results, searching = model.searching,
-                            nowPlaying = model.current,
-                            playing = model.playing,
-                            onTogglePlay = model::togglePlayback,
-                            onOpenNowPlaying = { searchOpen = false; playerOpen = true },
                             filterContent = { SearchFilters(model) },
                             enabled = true, onDismiss = { searchOpen = false }, onClosed = { searchVisible = false; searchProgress = 0f }, onProgress = { searchProgress = it })
                     }
+                }
+                AuraBottomBar(selected, model, backdrop, Modifier.align(Alignment.BottomCenter).graphicsLayer {
+                    val playerHide = ((playerExpansion - 0.08f) / 0.42f).coerceIn(0f, 1f)
+                    alpha = (1f - playerHide) * (1f - bannerOverviewProgress * 0.45f)
+                    val radius = (bannerOverviewProgress * 18f).dp.toPx()
+                    renderEffect = if (playerHide < 1f && radius > .01f) BlurEffect(radius, radius, TileMode.Clamp) else null
+                }.drawWithContent {
+                    if (playerExpansion < 0.50f || bannerOverviewProgress > .001f) drawContent()
+                },
+                    searchProgress = searchProgress,
+                    secondaryProgress = secondaryProgress,
+                    onSearch = {
+                        if (searchVisible) searchOpen = false
+                        else { searchVisible = true; searchOpen = true }
+                    },
+                    searchExitProgress = materialChromeExit,
+                    tabsEnabled = rootTabsAvailable,
+                    onTabSelected = { tab ->
+                        searchOpen = false
+                        selected.intValue = tab
+                    })
+                Box(
+                    Modifier.fillMaxSize().graphicsLayer {
+                        val radius = (bannerOverviewProgress * 18f).dp.toPx()
+                        renderEffect = if (radius > .01f) BlurEffect(radius, radius, TileMode.Clamp) else null
+                        alpha = 1f - bannerOverviewProgress * 0.35f
+                    },
+                ) {
+                    btm.m.auraplayer.ui.player.PlayerHost(model, backdrop, song = playerSong,
+                        secondaryProgress = secondaryProgress,
+                        chromeExitProgress = materialChromeExit,
+                        restoreLyricsRequest = restoreLyricsRequest,
+                        onExpansionProgress = { playerExpansion = it },
+                        open = playerOpen, onOpenChange = { opened ->
+                            if (opened) searchOpen = false
+                            playerOpen = opened
+                        }, openPage = openFromPlayer)
                 }
                 bannerOverviewRequest?.let { request ->
                     BannerOverviewOverlay(
@@ -1395,19 +1405,20 @@ internal fun shouldHideBottomChrome(pages: List<String>, closingIndex: Int): Boo
     return topHidesChrome || revealingHiddenUnderlay
 }
 
-/** Original HyperChanger BottomBar geometry and search-exit animation. */
+/** Original HyperChanger BottomBar geometry. */
 @Composable
 internal fun AuraBottomBar(selected: MutableIntState, model: AuraViewModel, backdrop: com.kyant.backdrop.Backdrop,
-    modifier: Modifier, searchMounted: Boolean, searchProgress: Float, secondaryProgress: Float,
-    onSearch: () -> Unit, onPositioned: (Rect) -> Unit,
+    modifier: Modifier, searchProgress: Float, secondaryProgress: Float,
+    onSearch: () -> Unit,
     navigationStyle: String = model.settings.value.navigation, searchExitProgress: Float = 0f,
-    tabsEnabled: Boolean = !searchMounted && secondaryProgress < .01f) {
+    tabsEnabled: Boolean = secondaryProgress < .01f,
+    onTabSelected: (Int) -> Unit = { selected.intValue = it }) {
     val settings = model.settings.value
     val liquid = navigationStyle == "liquid_glass"
     val view = LocalView.current
     val navInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val barHeight = btm.m.auraplayer.ui.player.PlayerNavigationGeometry.barHeight
-    val navExit = maxOf(searchPhase(searchProgress, 0f, .65f), secondaryProgress)
+    val navExit = secondaryProgress
     // Tab ids stay 0 = home, 1 = cloud, 2 = local; pure local mode simply omits the cloud tab.
     val tabIds = if (model.cloudEnabled) listOf(0, 1, 2) else listOf(0, 2)
     val allLabels = listOf(tr("home", "首页"), tr("cloud", "云端"), tr("local", "本地"))
@@ -1438,7 +1449,7 @@ internal fun AuraBottomBar(selected: MutableIntState, model: AuraViewModel, back
         }) {
             CompositionLocalProvider(btm.m.auraplayer.ui.navigation.LocalMainNavigationEnabled provides tabsEnabled) {
                 CustomNavigation(view, tabs = labels.mapIndexed { index, label -> HostTab(label, "aura.${tabIds[index]}") {
-                    if (tabsEnabled) selected.intValue = tabIds[index]
+                    if (tabsEnabled) onTabSelected(tabIds[index])
                 } }, selectedIndex = navSelected, blurRadius = if (liquid) 3 else 18, labelMode = settings.labels,
                     navigationStyle = navigationStyle, advancedMaterial = LocalAdvancedMaterialEnabled.current, colorMode = settings.theme,
                     accentColorOverride = accent, material = rememberModuleNavigationMaterial(navigationStyle),
@@ -1446,7 +1457,7 @@ internal fun AuraBottomBar(selected: MutableIntState, model: AuraViewModel, back
                     tabIconContent = { index, color -> AuraTabIcon(tabIds.getOrElse(index) { index }, color) })
             }
         }
-        if (!searchMounted) SearchRoundButton(backdrop, buttonSize, false, 0f, navigationStyle,
+        SearchRoundButton(backdrop, buttonSize, false, searchPhase(searchProgress, .15f, .85f), navigationStyle,
             icon = appleMusicTabIcon(4),
             // The button's padded motion layer leaves room for glass deformation and
             // shadows. A blur on this fixed-size anchor clips them even at radius zero.
@@ -1454,7 +1465,7 @@ internal fun AuraBottomBar(selected: MutableIntState, model: AuraViewModel, back
             motionBlur = (searchExitProgress * 10f).dp,
             modifier = Modifier.offset(right + gap, centerY - buttonSize / 2).graphicsLayer {
                 translationY = searchExitProgress * (barHeight + navInset + 24.dp).toPx()
-            }.onGloballyPositioned { onPositioned(it.boundsInWindow()) },
+            },
             enabled = searchExitProgress < .01f, onClick = onSearch)
     }
 }

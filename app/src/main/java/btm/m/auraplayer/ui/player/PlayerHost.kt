@@ -44,6 +44,7 @@ import btm.m.auraplayer.AuraViewModel
 import btm.m.auraplayer.R
 import btm.m.auraplayer.audio.usb.UsbExclusiveStatus
 import btm.m.auraplayer.data.AppleMusicMotionCoverManager
+import btm.m.auraplayer.data.Song
 import btm.m.auraplayer.data.isQq
 import btm.m.auraplayer.lyrics.PlayerLyricView
 import btm.m.auraplayer.lyrics.rememberSpatialGyroTilt
@@ -124,19 +125,18 @@ internal object PlayerNavigationGeometry {
     val miniHeight = 60.dp
     val searchGap = 8.dp
     fun bodyWidth(width: Dp) = width - outerInset * 2 - barHeight - searchGap
+    fun topInset(dock: Float, hasMiniPlayer: Boolean): Dp =
+        bottomSpacing + barHeight + if (hasMiniPlayer) (miniGap + miniHeight) * (1f - dock.coerceIn(0f, 1f)) else 0.dp
 }
 
 @Composable
-internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, miniVisible: Boolean,
+internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, song: Song?,
                         secondaryProgress: Float = 0f,
                         chromeExitProgress: Float = 0f,
                         restoreLyricsRequest: Int = 0,
                         onExpansionProgress: (Float) -> Unit,
                         open: Boolean, onOpenChange: (Boolean) -> Unit, openPage: (String) -> Unit) {
-    val liveSong = model.current
-    var retainedSong by remember { mutableStateOf(liveSong) }
-    if (liveSong != null) retainedSong = liveSong
-    val song = liveSong ?: retainedSong ?: return
+    if (song == null) return
     val appearance by model.app.nowPlaying.state.collectAsState()
     val context = LocalContext.current
     val mixVisual by model.app.auraMix.visual.collectAsState()
@@ -355,7 +355,7 @@ internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, miniVisible: B
         spatialCoverState is SpatialCoverResolveState.Ready && open && foreground && !compactOpen && !shareActive
     val spatialActive = spatialLyricsActive || spatialCoverActive || stageGyroParallaxActive
     val spatialTilt = rememberSpatialGyroTilt(enabled = spatialActive)
-    val canPrepareBackground = foreground && miniVisible && !open
+    val canPrepareBackground = foreground && !open
     var prepareBackground by remember { mutableStateOf(false) }
     LaunchedEffect(canPrepareBackground) {
         if (canPrepareBackground && !prepareBackground) {
@@ -363,19 +363,18 @@ internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, miniVisible: B
             prepareBackground = true
         }
     }
-    val hostAlpha by animateFloatAsState(if (miniVisible || open) 1f else 0f, tween(280, easing = FastOutSlowInEasing), label = "playerHostVisibility")
     val chromeExitDistance = PlayerNavigationGeometry.barHeight +
         WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 24.dp
     BoxWithConstraints(Modifier.fillMaxSize().graphicsLayer {
         val exit = chromeExitProgress * (1f - expansion.value)
-        alpha = hostAlpha * (1f - exit)
-        translationY = (1f - hostAlpha) * 18.dp.toPx() + exit * chromeExitDistance.toPx()
+        alpha = 1f - exit
+        translationY = exit * chromeExitDistance.toPx()
         val radius = (exit * 10f).dp.toPx()
         renderEffect = if (radius > .01f) BlurEffect(radius, radius, TileMode.Clamp) else null
     }) {
         val screenWidth = maxWidth; val screenHeight = maxHeight
         val nav = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val metrics = PlayerNavigationGeometry
+        val metrics = PlayerNavigationGeometry
         val screenCorner = rememberBottomScreenCornerRadius(0.dp)
         val density = LocalDensity.current
         val densityScale = density.density
@@ -384,9 +383,7 @@ internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, miniVisible: B
         val dock = secondaryProgress.coerceIn(0f, 1f)
         val miniHeight = lerp(metrics.miniHeight, metrics.barHeight, dock)
         val miniWidth = lerp(screenWidth - metrics.outerInset * 2, metrics.bodyWidth(screenWidth), dock)
-        val rootMiniY = screenHeight - nav - metrics.bottomSpacing - metrics.barHeight - metrics.miniGap - metrics.miniHeight
-        val dockMiniY = screenHeight - nav - metrics.bottomSpacing - metrics.barHeight
-        val miniY = lerp(rootMiniY, dockMiniY, dock) - model.settings.value.navigationOffsetDp.dp
+        val miniY = screenHeight - nav - metrics.topInset(dock, hasMiniPlayer = true) - model.settings.value.navigationOffsetDp.dp
         val swipeRange = with(LocalDensity.current) { miniY.toPx().coerceAtLeast(1f) }
         val morphProgress = remember(swipeRange) {
             derivedStateOf {
@@ -494,7 +491,7 @@ internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, miniVisible: B
                         oneUi = activeOneUi,
                         modifier = backgroundModifier,
                         visible = backgroundVisible,
-                        prepare = prepareBackground && foreground && miniVisible,
+                        prepare = prepareBackground && foreground,
                         isDark = effectivePlayerDark,
                         useOklab = colorStyle.isOklab,
                         oklabPaletteIndex = colorStyle.palette,
@@ -524,7 +521,7 @@ internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, miniVisible: B
                         onToggleSpatialCover = { spatialCoverRequested = !spatialCoverRequested },
                         motionVideoPath = amMotionPath,
                         motionVideoAllowed = foreground && !shareActive,
-                        prepareStage = prepareBackground && foreground && miniVisible,
+                        prepareStage = prepareBackground && foreground,
                         onQueue = onQueueToggle,
                         openSharePage = { index, rowBounds, viewportBounds ->
                             if (!shareOpening) {
