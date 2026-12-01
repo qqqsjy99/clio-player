@@ -686,6 +686,10 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                         if (model.searchHasMore) results += HomeSearchResult("more", tr("load_more", "加载更多"), "", "", requiresService = false, onClick = model::loadMoreSearch)
                         HomeSearchOverlay(searchOpen, navigationStyle = settings.navigation, anchorInWindow = searchAnchor,
                             query = model.searchQuery, onQueryChange = model::search, results = results, searching = model.searching,
+                            nowPlaying = model.current,
+                            playing = model.playing,
+                            onTogglePlay = model::togglePlayback,
+                            onOpenNowPlaying = { searchOpen = false; playerOpen = true },
                             filterContent = { SearchFilters(model) },
                             enabled = true, onDismiss = { searchOpen = false }, onClosed = { searchVisible = false; searchProgress = 0f }, onProgress = { searchProgress = it })
                     }

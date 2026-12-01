@@ -45,6 +45,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.font.FontWeight
 import btm.m.auraplayer.ui.navigation.InteractiveHighlight
 import btm.m.auraplayer.ui.navigation.DampedDragAnimation
 import btm.m.auraplayer.ui.navigation.NavigationMaterial
@@ -102,6 +104,10 @@ internal fun HomeSearchOverlay(
     query: String,
     onQueryChange: (String) -> Unit,
     results: List<HomeSearchResult>,
+    nowPlaying: btm.m.auraplayer.data.Song? = null,
+    playing: Boolean = false,
+    onTogglePlay: () -> Unit = {},
+    onOpenNowPlaying: () -> Unit = {},
     searching: Boolean,
     filterContent: (@Composable () -> Unit)? = null,
     enabled: Boolean,
@@ -196,11 +202,14 @@ internal fun HomeSearchOverlay(
                     if (it == EnterExitState.Visible) 0f else 6f
                 }
                 LazyColumn(
-                    Modifier.fillMaxSize().imePadding().contentBlur(resultBlur.dp),
+                    Modifier.fillMaxSize()
+                        .padding(bottom = navInset + if (nowPlaying != null) 92.dp else 16.dp)
+                        .imePadding()
+                        .contentBlur(resultBlur.dp),
                     state = listState,
                     userScrollEnabled = expanded && contentAlpha > .98f,
                     contentPadding = PaddingValues(start = fieldLeft, end = fieldLeft,
-                        top = fieldTop + 80.dp + filtersHeight, bottom = 144.dp),
+                        top = fieldTop + 80.dp + filtersHeight, bottom = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     if (snapshot.searching && snapshot.query.isNotBlank()) {
@@ -305,6 +314,76 @@ internal fun HomeSearchOverlay(
             ),
             enabled = interactionEnabled && expanded, onClick = onDismiss,
         )
+        nowPlaying?.let { song ->
+            SearchNowPlayingStrip(
+                song = song,
+                playing = playing,
+                onTogglePlay = onTogglePlay,
+                onOpen = onOpenNowPlaying,
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(start = 16.dp, end = buttonSize + 24.dp, bottom = navInset + 12.dp)
+                    .graphicsLayer { alpha = contentAlpha },
+            )
+        }
+    }
+}
+
+@Composable
+private fun SearchNowPlayingStrip(
+    song: btm.m.auraplayer.data.Song,
+    playing: Boolean,
+    onTogglePlay: () -> Unit,
+    onOpen: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = MiuixTheme.colorScheme
+    val shape = RoundedCornerShape(20.dp)
+    Row(
+        modifier = modifier
+            .height(58.dp)
+            .clip(shape)
+            .background(colors.surfaceContainerHigh.copy(alpha = .96f))
+            .border(1.dp, colors.onSurface.copy(alpha = .06f), shape)
+            .clickable(onClick = onOpen)
+            .padding(start = 8.dp, end = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Artwork(
+            song.artwork,
+            Modifier.size(42.dp),
+            cornerRadius = 12.dp,
+            adaptIrregular = false,
+            lookupPlaceholder = false,
+        )
+        Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
+            Text(
+                song.title,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = colors.onSurface,
+            )
+            Text(
+                song.artist,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                fontSize = 11.5.sp,
+                color = colors.onSurfaceVariantSummary,
+            )
+        }
+        Box(
+            modifier = Modifier.size(40.dp).clip(CircleShape).clickable(onClick = onTogglePlay),
+            contentAlignment = Alignment.Center,
+        ) {
+            androidx.compose.foundation.Image(
+                painter = painterResource(if (playing) btm.m.auraplayer.R.drawable.ic_player_pause else btm.m.auraplayer.R.drawable.ic_player_play),
+                contentDescription = if (playing) tr("pause", "暂停") else tr("play", "播放"),
+                modifier = Modifier.size(18.dp),
+                colorFilter = ColorFilter.tint(colors.onSurface),
+            )
+        }
     }
 }
 
@@ -318,91 +397,99 @@ private fun SearchResultPreference(
     val colors = MiuixTheme.colorScheme
     val interactionSource = remember { MutableInteractionSource() }
     val moreInteraction = remember { MutableInteractionSource() }
-    Column(
+    val alpha = if (enabled) 1f else .38f
+    Row(
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(min = 58.dp)
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
                 enabled = enabled,
                 onClick = onClick,
             )
-            .padding(start = 20.dp, top = 16.dp, end = 20.dp, bottom = 14.dp),
+            .padding(start = 10.dp, top = 8.dp, end = 4.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
-            if (result.artwork.isNotBlank()) Artwork(result.artwork, Modifier.padding(end = 12.dp).size(44.dp), cornerRadius = ListArtworkCornerRadius)
-            Column(Modifier.weight(1f).padding(end = 12.dp)) {
-                Text(
-                    result.title,
-                    style = MiuixTheme.textStyles.body1,
-                    color = colors.onSurface.copy(alpha = if (enabled) 1f else .38f),
-                )
-                if (result.description.isNotBlank() || result.showVipBadge) {
-                    Row(
-                        modifier = Modifier.padding(top = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    ) {
-                        if (result.showVipBadge) {
-                            SongVipBadge(colors.primary.copy(alpha = if (enabled) 1f else .38f))
-                        }
-                        if (result.description.isNotBlank()) {
-                            Text(
-                                result.description,
-                                style = MiuixTheme.textStyles.body2,
-                                color = colors.onSurfaceVariantSummary.copy(alpha = if (enabled) 1f else .38f),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
+        if (result.artwork.isNotBlank()) {
+            Artwork(
+                result.artwork,
+                Modifier.size(46.dp),
+                cornerRadius = 12.dp,
+                adaptIrregular = false,
+                lookupPlaceholder = false,
+            )
+        }
+        Column(Modifier.weight(1f).padding(start = 12.dp, end = 8.dp)) {
+            Text(
+                result.title,
+                style = MiuixTheme.textStyles.body1,
+                color = colors.onSurface.copy(alpha = alpha),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (result.description.isNotBlank() || result.showVipBadge) {
+                Row(
+                    modifier = Modifier.padding(top = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    if (result.showVipBadge) {
+                        SongVipBadge(colors.primary.copy(alpha = alpha))
+                    }
+                    if (result.description.isNotBlank()) {
+                        Text(
+                            result.description,
+                            style = MiuixTheme.textStyles.footnote2,
+                            color = colors.onSurfaceVariantSummary.copy(alpha = alpha),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
                 }
             }
-            result.iconRes?.let { resource ->
-                androidx.compose.foundation.Image(
-                    painter = painterResource(resource),
-                    contentDescription = null,
-                    modifier = Modifier.size(28.dp),
-                    colorFilter = ColorFilter.tint(colors.primary.copy(alpha = if (enabled) 1f else .38f)),
-                )
-            }
         }
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
+        if (result.scopes.isNotBlank()) {
             Text(
                 result.scopes,
-                modifier = Modifier.weight(1f),
-                style = MiuixTheme.textStyles.footnote1,
-                color = colors.onSurfaceVariantSummary.copy(alpha = if (enabled) 1f else .38f),
+                modifier = Modifier.widthIn(max = 60.dp).padding(end = 4.dp),
+                style = MiuixTheme.textStyles.footnote2,
+                color = colors.onSurfaceVariantSummary.copy(alpha = alpha),
+                maxLines = 1,
             )
-            Box(
-                modifier = Modifier
-                    .padding(start = 6.dp)
-                    .size(44.dp)
-                    .clip(CircleShape)
-                    .then(
-                        if (onMore != null) {
-                            Modifier.clickable(
-                                interactionSource = moreInteraction,
-                                indication = null,
-                                enabled = enabled,
-                                onClick = onMore,
-                            )
-                        } else {
-                            Modifier
-                        },
-                    ),
-                contentAlignment = Alignment.Center,
-            ) {
-                androidx.compose.foundation.Image(
-                    imageVector = MiuixIcons.Regular.ChevronForward,
-                    contentDescription = if (onMore != null) tr("song_actions", "歌曲操作") else null,
-                    modifier = Modifier.size(18.dp),
-                    colorFilter = ColorFilter.tint(colors.onSurfaceVariantSummary.copy(alpha = if (enabled) 1f else .38f)),
-                )
-            }
+        }
+        result.iconRes?.let { resource ->
+            androidx.compose.foundation.Image(
+                painter = painterResource(resource),
+                contentDescription = null,
+                modifier = Modifier.padding(horizontal = 4.dp).size(16.dp),
+                colorFilter = ColorFilter.tint(colors.primary.copy(alpha = alpha)),
+            )
+        }
+        Box(
+            modifier = Modifier
+                .size(36.dp)
+                .clip(CircleShape)
+                .then(
+                    if (onMore != null) {
+                        Modifier.clickable(
+                            interactionSource = moreInteraction,
+                            indication = null,
+                            enabled = enabled,
+                            onClick = onMore,
+                        )
+                    } else {
+                        Modifier
+                    },
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            androidx.compose.foundation.Image(
+                imageVector = MiuixIcons.Regular.ChevronForward,
+                contentDescription = if (onMore != null) tr("song_actions", "歌曲操作") else null,
+                modifier = Modifier.size(16.dp),
+                colorFilter = ColorFilter.tint(colors.onSurfaceVariantSummary.copy(alpha = alpha)),
+            )
         }
     }
 }
