@@ -103,8 +103,11 @@ import btm.m.auraplayer.ui.player.SongActionRequest
 import java.util.Calendar
 import java.util.UUID
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -538,14 +541,25 @@ fun SongsPage(
             bottom = padding.calculateBottomPadding(),
         )
     }
-    val alphabetSections = remember(songs, nameSorted) {
-        if (nameSorted) songs.map { alphabetSection(it.title) } else emptyList()
+    // Pinyin transliteration for thousands of titles is too slow for the frame
+    // that first shows the list, so build the section list off the main thread.
+    val alphabetSections by produceState(emptyList<String>(), songs, nameSorted) {
+        value = if (!nameSorted) emptyList() else withContext(Dispatchers.Default) {
+            songs.map { alphabetSection(it.title) }
+        }
     }
     val alphabetTargets = remember(alphabetSections, columns) { AlphabetIndex.rowTargets(alphabetSections, columns) }
-    val alphabetCurrent by remember(alphabetSections, columns, listState) {
+    val alphabetCurrent = remember(alphabetSections, columns, listState) {
         derivedStateOf {
             alphabetSections.getOrNull((listState.firstVisibleItemIndex - 1).coerceAtLeast(0) * columns)
         }
+    }
+    // Pointer moves outpace the frame clock. Keep only the newest jump and apply
+    // it one frame at a time, otherwise every crossed letter forces a full list
+    // remeasure and the rail lags behind the finger.
+    val scrollRequests = remember { Channel<Int>(Channel.CONFLATED) }
+    LaunchedEffect(listState) {
+        for (item in scrollRequests) listState.scrollToItem(item)
     }
     val currentLocalIndex = remember(songs, model.current) {
         localIndexForNowPlaying(songs, model.current)
@@ -692,21 +706,21 @@ fun SongsPage(
         if (alphabetTargets.isNotEmpty()) {
             AlphabetSectionBar(
                 targets = alphabetTargets,
-                current = alphabetCurrent,
+                current = { alphabetCurrent.value },
                 showLocate = model.current != null,
                 firstSongRow = 1,
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
                     .offset(y = 26.dp)
                     .padding(end = 6.dp),
-                onSelect = { item ->
-                    listState.requestScrollToItem(item)
+                onDragStart = {
                     pageScroll?.state?.let { state ->
                         if (state.heightOffsetLimit < 0f && state.heightOffset != state.heightOffsetLimit) {
                             state.heightOffset = state.heightOffsetLimit
                         }
                     }
                 },
+                onSelect = { item -> scrollRequests.trySend(item) },
                 onLocate = {
                     if (currentLocalIndex < 0) {
                         Toast.makeText(
@@ -788,49 +802,46 @@ private fun alphabetSection(title: String): String {
 @Composable
 private fun AlphabetSectionBar(
     targets: Map<String, Int>,
-    current: String?,
+    current: () -> String?,
     showLocate: Boolean,
     firstSongRow: Int,
     modifier: Modifier = Modifier,
+    onDragStart: () -> Unit = {},
     onSelect: (Int) -> Unit,
     onLocate: () -> Unit,
 ) {
     val view = LocalView.current
     val selectTarget by rememberUpdatedState(onSelect)
-    val resolvedSections = remember(targets) { AlphabetIndex.letters.map { AlphabetIndex.nearestAvailable(it, targets.keys) } }
-    var pressed by remember { mutableStateOf(false) }
-    var active by remember { mutableStateOf<String?>(null) }
-    var bubbleLetter by remember { mutableStateOf("A") }
-    var bubbleY by remember { mutableFloatStateOf(0f) }
-    val bubbleAlpha by animateFloatAsState(
-        targetValue = if (pressed && active != null) 1f else 0f,
-        animationSpec = tween(90, easing = FastOutLinearInEasing),
-        label = "alphabetBubbleAlpha",
-    )
-    val bubbleScale by animateFloatAsState(
-        targetValue = if (pressed && active != null) 1f else .82f,
-        animationSpec = spring(dampingRatio = .84f, stiffness = 520f),
-        label = "alphabetBubbleScale",
-    )
+    val startDrag by rememberUpdatedState(onDragStart)
+    val active = remember { mutableStateOf<String?>(null) }
+    val pressed = remember { mutableStateOf(false) }
+    val bubbleY = remember { mutableFloatStateOf(0f) }
     val lastScrollTarget = remember { intArrayOf(-1) }
     val configuration = LocalConfiguration.current
-    val density = LocalDensity.current
     val railHeight = (configuration.screenHeightDp * 0.48f).coerceIn(300f, 380f).dp
+    // One equal-height band per letter: the rail draws 27 weighted slots, so the
+    // finger position and the glyph under it always map to the same entry.
+    val slots = remember(targets, firstSongRow) {
+        AlphabetIndex.letters.map { letter ->
+            val resolved = AlphabetIndex.nearestAvailable(letter, targets.keys) ?: return@map null
+            val row = targets[resolved] ?: return@map null
+            resolved to row + firstSongRow
+        }
+    }
 
     fun selectAt(y: Float, height: Int) {
         if (height <= 0) return
         val fraction = (y / height).coerceIn(0f, 0.9999f)
-        val target = resolvedSections[(fraction * resolvedSections.size).toInt()] ?: return
-        if (target != active) {
-            active = target
-            bubbleLetter = target
+        val slot = (fraction * slots.size).toInt()
+        val (letter, item) = slots.getOrNull(slot) ?: return
+        if (letter != active.value) {
+            active.value = letter
             // A clock tick is crisper than a context click and fires on the first
             // pointer frame, rather than waiting for the finger to lift.
             view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
         }
-        pressed = true
-        bubbleY = y
-        val item = firstSongRow + (targets[target] ?: 0)
+        pressed.value = true
+        bubbleY.floatValue = y
         if (item != lastScrollTarget[0]) {
             lastScrollTarget[0] = item
             selectTarget(item)
@@ -870,26 +881,27 @@ private fun AlphabetSectionBar(
                 .align(Alignment.TopEnd)
                 .width(24.dp)
                 .fillMaxHeight()
-                .pointerInput(targets) {
+                .pointerInput(slots) {
                     awaitEachGesture {
                         val down = awaitFirstDown(
                             requireUnconsumed = false,
                             pass = PointerEventPass.Initial,
                         )
                         down.consume()
-                        val railHeight = size.height
+                        val height = size.height
+                        startDrag()
                         try {
-                            selectAt(down.position.y, railHeight)
+                            selectAt(down.position.y, height)
                             while (true) {
                                 val event = awaitPointerEvent(PointerEventPass.Initial)
                                 val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                                if (change.position != change.previousPosition) selectAt(change.position.y, railHeight)
+                                if (change.position != change.previousPosition) selectAt(change.position.y, height)
                                 change.consume()
                                 if (!change.pressed) break
                             }
                         } finally {
-                            pressed = false
-                            active = null
+                            pressed.value = false
+                            active.value = null
                             lastScrollTarget[0] = -1
                         }
                     }
@@ -898,56 +910,102 @@ private fun AlphabetSectionBar(
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             AlphabetIndex.letters.forEach { letter ->
-                val available = letter in targets
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .width(24.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = letter,
-                        fontSize = 9.sp,
-                        fontWeight = if (letter == active) FontWeight.Bold else FontWeight.Medium,
-                        color = when {
-                            letter == active -> MiuixTheme.colorScheme.onSurface
-                            letter == current -> MiuixTheme.colorScheme.onSurface
-                            available -> MiuixTheme.colorScheme.onSurfaceVariantSummary
-                            else -> MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = .28f)
-                        },
-                    )
-                }
+                // Each chip observes the shared states itself, so crossing a
+                // letter only recomposes the two chips whose colour changed.
+                AlphabetLetter(
+                    letter = letter,
+                    available = letter in targets,
+                    active = active,
+                    current = current,
+                    modifier = Modifier.weight(1f).width(24.dp),
+                )
             }
         }
-        val railHeightPx = with(density) { railHeight.toPx() }
-        val bubbleSizePx = with(density) { 48.dp.toPx() }
-        Box(
+        AlphabetBubble(
+            active = active,
+            pressed = pressed,
+            bubbleY = bubbleY,
+            railHeight = railHeight,
             modifier = Modifier
                 .align(Alignment.TopStart)
-                .offset(x = (-4).dp)
-                .requiredSize(48.dp)
-                .graphicsLayer {
-                    translationY = (bubbleY - bubbleSizePx / 2f).coerceIn(0f, railHeightPx - bubbleSizePx)
-                    alpha = bubbleAlpha
-                    scaleX = bubbleScale
-                    scaleY = bubbleScale
-                }
-                .clip(CircleShape)
-                .background(MiuixTheme.colorScheme.surfaceContainerHigh.copy(alpha = .94f))
-                .border(
-                    1.dp,
-                    MiuixTheme.colorScheme.onSurface.copy(alpha = .06f),
-                    CircleShape,
-                ),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                text = bubbleLetter,
-                color = MiuixTheme.colorScheme.onSurface,
-                fontSize = 21.sp,
-                fontWeight = FontWeight.SemiBold,
-            )
-        }
+                .offset(x = (-4).dp),
+        )
+    }
+}
+
+@Composable
+private fun AlphabetLetter(
+    letter: String,
+    available: Boolean,
+    active: State<String?>,
+    current: () -> String?,
+    modifier: Modifier = Modifier,
+) {
+    val strong = MiuixTheme.colorScheme.onSurface
+    val muted = MiuixTheme.colorScheme.onSurfaceVariantSummary
+    val currentProvider by rememberUpdatedState(current)
+    val isActive by remember(letter) { derivedStateOf { active.value == letter } }
+    val isCurrent by remember(letter) { derivedStateOf { currentProvider() == letter } }
+    Box(modifier = modifier, contentAlignment = Alignment.Center) {
+        Text(
+            text = letter,
+            fontSize = 9.sp,
+            fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
+            color = when {
+                isActive || isCurrent -> strong
+                available -> muted
+                else -> muted.copy(alpha = .28f)
+            },
+        )
+    }
+}
+
+@Composable
+private fun AlphabetBubble(
+    active: State<String?>,
+    pressed: State<Boolean>,
+    bubbleY: State<Float>,
+    railHeight: Dp,
+    modifier: Modifier = Modifier,
+) {
+    val visible = pressed.value && active.value != null
+    val alpha by animateFloatAsState(
+        targetValue = if (visible) 1f else 0f,
+        animationSpec = tween(90, easing = FastOutLinearInEasing),
+        label = "alphabetBubbleAlpha",
+    )
+    val scale by animateFloatAsState(
+        targetValue = if (visible) 1f else .82f,
+        animationSpec = spring(dampingRatio = .84f, stiffness = 520f),
+        label = "alphabetBubbleScale",
+    )
+    val density = LocalDensity.current
+    val railHeightPx = with(density) { railHeight.toPx() }
+    val bubbleSizePx = with(density) { 48.dp.toPx() }
+    Box(
+        modifier = modifier
+            .requiredSize(48.dp)
+            .graphicsLayer {
+                translationY = (bubbleY.value - bubbleSizePx / 2f).coerceIn(0f, railHeightPx - bubbleSizePx)
+                this.alpha = alpha
+                scaleX = scale
+                scaleY = scale
+            }
+            .clip(CircleShape)
+            .background(MiuixTheme.colorScheme.surfaceContainerHigh.copy(alpha = .94f))
+            .border(
+                1.dp,
+                MiuixTheme.colorScheme.onSurface.copy(alpha = .06f),
+                CircleShape,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = active.value.orEmpty(),
+            color = MiuixTheme.colorScheme.onSurface,
+            fontSize = 21.sp,
+            fontWeight = FontWeight.SemiBold,
+        )
     }
 }
 

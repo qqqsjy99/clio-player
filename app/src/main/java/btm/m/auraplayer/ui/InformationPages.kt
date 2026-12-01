@@ -1,22 +1,35 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// HyperChanger About / Donate layouts and assets retained as requested.
+// About layout; upstream About / Donate promotion has been removed.
 package btm.m.auraplayer.ui
 
 import android.os.Build
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.*
 import androidx.compose.ui.viewinterop.AndroidView
 import btm.m.auraplayer.AuraViewModel
 import btm.m.auraplayer.BuildConfig
+import btm.m.auraplayer.R
 import btm.m.auraplayer.update.ClioGitHub
 import top.yukonga.miuix.kmp.basic.*
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.extended.ChevronForward
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import java.time.Year
 
@@ -40,6 +53,56 @@ private fun DeviceInfoItem(title: String, summary: String) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
         Text(title, style = MiuixTheme.textStyles.body1)
         Text(summary, style = MiuixTheme.textStyles.body2, color = MiuixTheme.colorScheme.onSurfaceVariantSummary, modifier = Modifier.padding(top = 3.dp))
+    }
+}
+
+@Composable
+private fun GitHubRepositoryRow(url: String) {
+    val context = LocalContext.current
+    val scheme = MiuixTheme.colorScheme
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .clickable { openUrl(context, url) }
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(34.dp)
+                .clip(CircleShape)
+                .background(scheme.onSurface.copy(alpha = .08f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Image(
+                painter = painterResource(R.drawable.ic_github),
+                contentDescription = null,
+                modifier = Modifier.size(19.dp),
+                colorFilter = ColorFilter.tint(scheme.onSurface),
+            )
+        }
+        Column(Modifier.weight(1f).padding(start = 12.dp)) {
+            Text(
+                text = tr("clio_github_entry", "GitHub 项目与更新"),
+                style = MiuixTheme.textStyles.body1,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Text(
+                text = BuildConfig.CLIO_GITHUB_REPOSITORY.ifBlank { "GitHub" },
+                style = MiuixTheme.textStyles.body2,
+                color = scheme.onSurfaceVariantSummary,
+                maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                modifier = Modifier.padding(top = 2.dp),
+            )
+        }
+        Icon(
+            imageVector = MiuixIcons.Regular.ChevronForward,
+            contentDescription = null,
+            modifier = Modifier.size(18.dp),
+            tint = scheme.onSurfaceVariantSummary,
+        )
     }
 }
 
@@ -72,7 +135,7 @@ fun AboutPage(
             item {
                 SeamlessCard(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp, colors = aboutCardColors()) {
                     ClioGitHub.repositoryUrl?.let { url ->
-                        Preference(tr("clio_project_github", "项目主页"), "GitHub") { openUrl(context, url) }
+                        GitHubRepositoryRow(url)
                     }
                     ClioGitHub.issuesUrl?.let { url ->
                         Preference(tr("clio_project_feedback", "反馈问题"), "GitHub Issues") { openUrl(context, url) }
