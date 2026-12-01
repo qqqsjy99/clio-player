@@ -48,8 +48,8 @@ android {
         resValue("string", "default_cloud_search_source", "netease")
         minSdk = 33
         targetSdk = 37
-        versionCode = 1010055
-        versionName = "1.0.13 Clio"
+        versionCode = 1010056
+        versionName = "1.0.14 Clio"
         buildConfigField("String", "CLIO_GITHUB_REPOSITORY", "\"$clioGithubRepository\"")
         buildConfigField("String", "BUILD_DATE", "\"$buildDate\"")
         ndk {

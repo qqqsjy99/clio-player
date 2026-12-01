@@ -132,6 +132,7 @@ fun Artwork(
     cornerRadius: Dp = 16.dp,
     adaptIrregular: Boolean = !circular,
     shape: Shape? = null,
+    lookupPlaceholder: Boolean = true,
 ) {
     val context = LocalContext.current
     val adapt = adaptIrregular && !circular && LocalAdaptIrregularCovers.current && uri.isNotBlank()
@@ -141,7 +142,11 @@ fun Artwork(
     val request = remember(uri, context) {
         if (uri.isBlank()) null
         else {
-            val placeholderKey = findCachedArtworkMemoryEntry(SingletonImageLoader.get(context), uri)?.key
+            // Scanning the whole Coil memory cache per row is far too expensive
+            // for list thumbnails; callers opt out and rely on Coil's own cache.
+            val placeholderKey = if (lookupPlaceholder) {
+                findCachedArtworkMemoryEntry(SingletonImageLoader.get(context), uri)?.key
+            } else null
             ImageRequest.Builder(context)
                 .data(uri)
                 .apply { if (placeholderKey != null) placeholderMemoryCacheKey(placeholderKey) }
@@ -227,15 +232,9 @@ fun SongRow(
 
     @Composable
     fun SelectionLeading() {
-        AnimatedVisibility(
-            visible = selectionMode,
-            enter = expandHorizontally(tween(240, easing = FastOutSlowInEasing), expandFrom = Alignment.Start) +
-                fadeIn(tween(200)) +
-                scaleIn(tween(240), initialScale = 0.78f),
-            exit = shrinkHorizontally(tween(220, easing = FastOutSlowInEasing), shrinkTowards = Alignment.Start) +
-                fadeOut(tween(160)) +
-                scaleOut(tween(220), targetScale = 0.78f),
-        ) {
+        // Plain visibility keeps list rows allocation-free while scrolling; the
+        // row-level enter animations were recreated for every newly bound row.
+        if (selectionMode) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 AuraCheckbox(
                     checked = selected,
@@ -249,43 +248,25 @@ fun SongRow(
 
     @Composable
     fun TrailingActions(buttonSize: Dp, iconSize: Dp, moreTint: Color, dragTint: Color) {
-        AnimatedVisibility(
-            visible = !selectionMode,
-            enter = expandHorizontally(tween(240, easing = FastOutSlowInEasing), expandFrom = Alignment.End) +
-                fadeIn(tween(200)) +
-                scaleIn(tween(240), initialScale = 0.8f),
-            exit = shrinkHorizontally(tween(200, easing = FastOutSlowInEasing), shrinkTowards = Alignment.End) +
-                fadeOut(tween(160)) +
-                scaleOut(tween(200), targetScale = 0.8f),
-        ) {
+        if (!selectionMode) {
             IconButton(onClick = { openActions(SongActionRequest(song, backdrop, onLongAction)) }, modifier = Modifier.size(buttonSize)) {
                 Image(AuraMoreHorizontalIcon, tr("more", "更多"), Modifier.size(iconSize), colorFilter = ColorFilter.tint(moreTint))
             }
         }
-        if (showDragHandle) {
-            AnimatedVisibility(
-                visible = selectionMode,
-                enter = expandHorizontally(tween(240, easing = FastOutSlowInEasing), expandFrom = Alignment.End) +
-                    fadeIn(tween(200)) +
-                    scaleIn(tween(240), initialScale = 0.8f),
-                exit = shrinkHorizontally(tween(200, easing = FastOutSlowInEasing), shrinkTowards = Alignment.End) +
-                    fadeOut(tween(160)) +
-                    scaleOut(tween(200), targetScale = 0.8f),
+        if (showDragHandle && selectionMode) {
+            Box(
+                modifier = Modifier
+                    .size(buttonSize)
+                    .clip(CircleShape)
+                    .then(dragHandleModifier),
+                contentAlignment = Alignment.Center,
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(buttonSize)
-                        .clip(CircleShape)
-                        .then(dragHandleModifier),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Image(
-                        imageVector = AuraDragHandleIcon,
-                        contentDescription = tr("drag_to_reorder", "拖动排序"),
-                        modifier = Modifier.size(20.dp),
-                        colorFilter = ColorFilter.tint(dragTint),
-                    )
-                }
+                Image(
+                    imageVector = AuraDragHandleIcon,
+                    contentDescription = tr("drag_to_reorder", "拖动排序"),
+                    modifier = Modifier.size(20.dp),
+                    colorFilter = ColorFilter.tint(dragTint),
+                )
             }
         }
     }
@@ -298,7 +279,7 @@ fun SongRow(
                 isCurrent -> Color(palette.chip).copy(alpha = 0.72f)
                 else -> Color.Transparent
             }
-            val rowBg by animateColorAsState(targetBg, tween(180), label = "oneRowBg")
+            val rowBg = targetBg
             val titleColor = if (isCurrent) Color(palette.accentDeep) else Color(palette.text)
             val subColor = Color(palette.subText)
             Row(
@@ -312,7 +293,13 @@ fun SongRow(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 SelectionLeading()
-                Artwork(song.artwork, Modifier.size(artworkSize), cornerRadius = ListArtworkCornerRadius)
+                Artwork(
+                    song.artwork,
+                    Modifier.size(artworkSize),
+                    cornerRadius = ListArtworkCornerRadius,
+                    adaptIrregular = false,
+                    lookupPlaceholder = false,
+                )
                 Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                     Text(
                         song.title.ifBlank { tr("unknown_title", "未命名歌曲") },
@@ -356,7 +343,7 @@ fun SongRow(
                 isCurrent -> scheme.secondaryContainer
                 else -> Color.Transparent
             }
-            val rowBg by animateColorAsState(targetBg, tween(180), label = "materialRowBg")
+            val rowBg = targetBg
             val titleColor = if (isCurrent) scheme.onSecondaryContainer else scheme.onSurface
             val subColor = if (isCurrent) scheme.onSecondaryContainer.copy(alpha = 0.78f) else scheme.onSurfaceVariant
             val vipTint = if (isCurrent) scheme.onSecondaryContainer else scheme.primary
@@ -371,7 +358,13 @@ fun SongRow(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 SelectionLeading()
-                Artwork(song.artwork, Modifier.size(artworkSize), cornerRadius = ListArtworkCornerRadius)
+                Artwork(
+                    song.artwork,
+                    Modifier.size(artworkSize),
+                    cornerRadius = ListArtworkCornerRadius,
+                    adaptIrregular = false,
+                    lookupPlaceholder = false,
+                )
                 Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                     Text(
                         song.title.ifBlank { tr("unknown_title", "未命名歌曲") },
@@ -415,7 +408,7 @@ fun SongRow(
     } else {
         Color.Transparent
     }
-    val hyperRowBg by animateColorAsState(hyperTargetBg, tween(180), label = "hyperRowBg")
+    val hyperRowBg = hyperTargetBg
     Row(
         Modifier
             .fillMaxWidth()
@@ -427,7 +420,13 @@ fun SongRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         SelectionLeading()
-        Artwork(song.artwork, Modifier.size(artworkSize), cornerRadius = ListArtworkCornerRadius)
+        Artwork(
+            song.artwork,
+            Modifier.size(artworkSize),
+            cornerRadius = ListArtworkCornerRadius,
+            adaptIrregular = false,
+            lookupPlaceholder = false,
+        )
         Column(Modifier.weight(1f).padding(horizontal = 11.dp)) {
             Text(song.title.ifBlank { tr("unknown_title", "未命名歌曲") }, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 15.sp,
                 fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
@@ -559,7 +558,18 @@ fun SongsPage(
     // remeasure and the rail lags behind the finger.
     val scrollRequests = remember { Channel<Int>(Channel.CONFLATED) }
     LaunchedEffect(listState) {
-        for (item in scrollRequests) listState.scrollToItem(item)
+        var lastJump = 0L
+        for (first in scrollRequests) {
+            // A jump composes and measures a whole new viewport. Cap them at
+            // ~24/s so each one gets a full frame budget, while the bubble and
+            // letter highlight still follow the finger every frame.
+            val elapsedMs = (System.nanoTime() - lastJump) / 1_000_000
+            if (elapsedMs < 42L) delay(42L - elapsedMs)
+            var target = first
+            while (true) target = scrollRequests.tryReceive().getOrNull() ?: break
+            listState.scrollToItem(target)
+            lastJump = System.nanoTime()
+        }
     }
     val currentLocalIndex = remember(songs, model.current) {
         localIndexForNowPlaying(songs, model.current)
