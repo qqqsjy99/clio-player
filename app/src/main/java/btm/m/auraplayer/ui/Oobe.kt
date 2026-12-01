@@ -60,6 +60,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -522,6 +523,9 @@ private fun OobePreparationPage(
     var audioDeniedOnce by rememberSaveable { mutableStateOf(false) }
     var notifGranted by remember { mutableStateOf(hasPermission(context, Manifest.permission.POST_NOTIFICATIONS)) }
     var notifDeniedOnce by rememberSaveable { mutableStateOf(false) }
+    val musicFolderPicker = rememberMusicFolderPicker(model)
+    val selectedFolders = model.selectedFolders
+    var folderPromptShown by rememberSaveable { mutableStateOf(false) }
 
     val audioLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         audioGranted = granted
@@ -550,6 +554,16 @@ private fun OobePreparationPage(
         if (nextAudio && !audioGranted) model.refreshLibrary()
         audioGranted = nextAudio
         notifGranted = hasPermission(context, Manifest.permission.POST_NOTIFICATIONS)
+    }
+
+    // Walk straight from the audio permission into folder selection; the card
+    // below stays available if this prompt is dismissed.
+    LaunchedEffect(audioGranted, selectedFolders.isEmpty()) {
+        if (audioGranted && selectedFolders.isEmpty() && !folderPromptShown) {
+            folderPromptShown = true
+            kotlinx.coroutines.delay(280)
+            musicFolderPicker()
+        }
     }
 
     val openAppSettings: () -> Unit = {
@@ -620,6 +634,18 @@ private fun OobePreparationPage(
                     } else {
                         null
                     },
+                )
+            }
+            item {
+                OobeStatusCard(
+                    title = tr("oobe_scan_folder_title", "音乐扫描文件夹"),
+                    summary = if (selectedFolders.isEmpty()) {
+                        tr("oobe_scan_folder_summary", "点击选择要扫描的音乐文件夹；本地音乐只显示这些目录中的歌曲")
+                    } else {
+                        tr("oobe_scan_folder_selected", "已选择 %d 个文件夹 · 点击可继续添加").format(selectedFolders.size)
+                    },
+                    status = if (selectedFolders.isEmpty()) OobeStatusState.ACTION else OobeStatusState.OK,
+                    onClick = musicFolderPicker,
                 )
             }
             item {
