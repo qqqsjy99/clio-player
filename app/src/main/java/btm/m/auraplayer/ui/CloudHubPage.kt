@@ -272,23 +272,27 @@ internal fun searchCategoryLabel(category: SearchCategory): String = when (categ
 }
 
 @Composable
-internal fun SearchFilters(model: AuraViewModel) {
+internal fun SearchFilters(model: AuraViewModel, selection: SearchFilterSelection) {
     val types = when {
-        !model.searchCloud -> SearchCategory.entries.take(4)
-        model.settings.value.cloudSearchSource in setOf("qq", "kuwo", "kugou", "all") ->
+        !selection.cloud -> SearchCategory.entries.take(4)
+        SearchCloudSources[selection.sourceIndex] != "netease" ->
             listOf(SearchCategory.ALL, SearchCategory.SONG)
         else -> SearchCategory.entries
     }
     val navigationStyle = model.settings.value.navigation
     val material = rememberModuleNavigationMaterial(navigationStyle)
     Column {
-        if (model.cloudEnabled) SoftGlassHeaderTabs(listOf(tr("local", "本地"), tr("cloud", "云端")), if (model.searchCloud) 1 else 0,
-            navigationStyle = navigationStyle, material = material, surfaceAlpha = .94f) { model.changeSearchScope(it == 1) }
-        SoftGlassHeaderTabs(types.map { searchCategoryLabel(it) }, types.indexOf(model.searchCategory).coerceAtLeast(0),
-            widthScale = 1f, scrollable = true, navigationStyle = navigationStyle, material = material,
-            surfaceAlpha = .94f) { model.changeSearchCategory(types[it]) }
-        if (model.searchCloud) {
-            val sources = listOf("netease", PROVIDER_QQ, PROVIDER_KUWO, PROVIDER_KUGOU, "all")
+        if (model.cloudEnabled) SoftGlassHeaderTabs(listOf(tr("local", "本地"), tr("cloud", "云端")), if (selection.cloud) 1 else 0,
+            navigationStyle = navigationStyle, material = material, surfaceAlpha = .94f) { index ->
+            val cloud = index == 1
+            if (cloud != model.searchCloud) model.changeSearchScope(cloud)
+        }
+        SoftGlassHeaderTabs(types.map { searchCategoryLabel(it) }, types.indexOf(selection.category).coerceAtLeast(0),
+            navigationStyle = navigationStyle, material = material, surfaceAlpha = .94f, compactLabels = types.size > 4) { index ->
+            val category = types[index]
+            if (category != model.searchCategory) model.changeSearchCategory(category)
+        }
+        if (selection.cloud) {
             val labels = listOf(
                 tr("netease", "网易云"),
                 tr("qq_music", "QQ音乐"),
@@ -298,15 +302,16 @@ internal fun SearchFilters(model: AuraViewModel) {
             )
             SoftGlassHeaderTabs(
                 labels,
-                sources.indexOf(model.settings.value.cloudSearchSource).coerceAtLeast(0),
-                widthScale = 1f,
-                scrollable = true,
+                selection.sourceIndex,
                 navigationStyle = navigationStyle,
                 material = material,
                 surfaceAlpha = .94f,
+                compactLabels = true,
             ) { index ->
-                model.updateSettings { it.copy(cloudSearchSource = sources[index]) }
+                model.updateSettings { it.copy(cloudSearchSource = SearchCloudSources[index]) }
             }
         }
     }
 }
+
+internal val SearchCloudSources = listOf("netease", PROVIDER_QQ, PROVIDER_KUWO, PROVIDER_KUGOU, "all")

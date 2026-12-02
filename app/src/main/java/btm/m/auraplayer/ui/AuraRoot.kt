@@ -788,9 +788,14 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                         val navInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
                         val chromeInset = navInset + settings.navigationOffsetDp.dp +
                             PlayerNavigationGeometry.topInset(secondaryProgress, playerSong != null)
+                        val searchFilters = SearchFilterSelection(
+                            cloud = model.searchCloud,
+                            category = model.searchCategory,
+                            sourceIndex = if (model.searchCloud) SearchCloudSources.indexOf(settings.cloudSearchSource).coerceAtLeast(0) else 0,
+                        )
                         HomeSearchOverlay(searchOpen, navigationStyle = settings.navigation, bottomChromeInset = chromeInset,
                             query = model.searchQuery, onQueryChange = model::search, results = results, searching = model.searching,
-                            filterContent = { SearchFilters(model) },
+                            filters = searchFilters, filterContent = { SearchFilters(model, searchFilters) },
                             enabled = true, onDismiss = { searchOpen = false }, onClosed = { searchVisible = false; searchProgress = 0f }, onProgress = { searchProgress = it })
                     }
                 }

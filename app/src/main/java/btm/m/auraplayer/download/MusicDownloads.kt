@@ -5,6 +5,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
+import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
 import android.media.MediaMetadataRetriever
@@ -63,8 +64,64 @@ object MusicDownloads {
         }.getOrNull()
     }.distinctBy { it.key }
 
+    @Synchronized
     internal fun markDownloaded(context: Context, source: Song, quality: String, result: JSONObject) {
         check(completedPreferences(context).edit().putString("${source.key}:$quality", result.toString()).commit())
+    }
+
+    internal fun deleteDownloadedAudio(context: Context, songUri: String): Boolean {
+        if (songUri.isBlank()) return false
+        val completed = completedPreferences(context)
+        fun matchingKeys() = completed.all.filterValues { value ->
+            value is String && runCatching { JSONObject(value).optString("uri") == songUri }.getOrDefault(false)
+        }.keys
+        if (matchingKeys().isEmpty()) return false
+
+        val resolver = context.contentResolver
+        val uri = Uri.parse(songUri)
+        val segments = uri.pathSegments
+        val deleted = when {
+            uri.scheme != "content" -> false
+            DocumentsContract.isDocumentUri(context, uri) ->
+                resolver.getType(uri) != DocumentsContract.Document.MIME_TYPE_DIR &&
+                    DocumentsContract.deleteDocument(resolver, uri)
+            uri.authority == MediaStore.AUTHORITY && segments.size == 4 &&
+                segments[1] == "audio" && segments[2] == "media" && segments[3].toLongOrNull() != null ->
+                resolver.delete(uri, null, null) > 0
+            else -> false
+        }
+        if (!deleted) return false
+
+        runCatching { deleteSiblingLyrics(context, uri) }
+            .onFailure { Log.w("AuraDownload", "Could not delete the lyrics sidecar", it) }
+        synchronized(this) {
+            val editor = completed.edit()
+            matchingKeys().forEach { editor.remove(it) }
+            if (!editor.commit()) Log.w("AuraDownload", "Could not persist deletion of completed download record")
+        }
+        return true
+    }
+
+    private fun deleteSiblingLyrics(context: Context, audioUri: Uri) {
+        if (audioUri.scheme != ContentResolver.SCHEME_CONTENT ||
+            !DocumentsContract.isDocumentUri(context, audioUri)
+        ) return
+        val segments = audioUri.pathSegments
+        if (segments.size < 4 || segments[0] != "tree" || segments[2] != "document") return
+        val documentId = DocumentsContract.getDocumentId(audioUri)
+        val fileName = documentId.substringAfterLast('/').substringAfterLast(':')
+        if (fileName.isBlank()) return
+        val stem = fileName.substringBeforeLast('.', fileName)
+        if (stem == fileName) return
+        val parent = documentId.dropLast(fileName.length)
+        val treeUri = DocumentsContract.buildTreeDocumentUri(audioUri.authority ?: return, segments[1])
+        val lyricsUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, "$parent$stem.lrc")
+        val resolver = context.contentResolver
+        val exists = runCatching {
+            resolver.query(lyricsUri, arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID), null, null, null)
+                ?.use { it.moveToFirst() }
+        }.getOrNull() == true
+        if (exists) DocumentsContract.deleteDocument(resolver, lyricsUri)
     }
 
     fun enqueue(context: Context, song: Song, quality: StreamQuality): Long {

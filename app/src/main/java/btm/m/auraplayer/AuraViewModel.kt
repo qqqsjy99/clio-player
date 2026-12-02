@@ -162,6 +162,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
     var playbackSpeed by mutableFloatStateOf(playbackPreferences.speed); private set
     var sleepRemaining by mutableLongStateOf(0L); private set
     var downloadBusy by mutableStateOf(false); private set
+    var deletingDownload by mutableStateOf(false); private set
     var downloadedSongs by mutableStateOf<List<Song>>(emptyList()); private set
     private val downloadsPreferences = MusicDownloads.completedPreferences(application)
     private var seenDownloadUris = emptySet<String>()
@@ -1336,7 +1337,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
             val appearance = settings.value
             val filenameMatcher = appearance.filenameBlockRules.compile()
             val accepted = files.filter {
-                it.treeUri() in selected && it.uri !in blocked && !filenameMatcher.blocks(it.fileName) &&
+                it.uri in seenDownloadUris && it.treeUri() in selected && it.uri !in blocked && !filenameMatcher.blocks(it.fileName) &&
                     acceptsFolderSong(it.relativePath, it.duration, it.volume, appearance)
             }.filterNot { downloaded -> songs.any { sameLibraryFile(it, downloaded) && it.uri in blocked } }
             if (accepted.isEmpty()) return@launch
@@ -1349,6 +1350,42 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
     }
+    fun deleteDownloadedSong(song: Song, complete: (Boolean) -> Unit) {
+        if (song.cloud || deletingDownload || downloadedSongs.none { it.uri == song.uri }) {
+            complete(false)
+            return
+        }
+        deletingDownload = true
+        viewModelScope.launch {
+            val deleted = try {
+                withContext(Dispatchers.IO) { MusicDownloads.deleteDownloadedAudio(app, song.uri) }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                android.util.Log.w("AuraDownload", "Unable to delete downloaded audio", error)
+                false
+            } finally {
+                deletingDownload = false
+            }
+            if (deleted) {
+                refreshDownloadedSongs()
+                songs = songs.filterNot { it.uri == song.uri }
+                updateSortedSongs()
+                searchResults = searchResults.filterNot { it.uri == song.uri }
+                searchHits = searchHits.filterNot { it.song?.uri == song.uri }
+                knownSongs.remove(song.key)
+                controller?.let { player ->
+                    if (player.currentMediaItem?.mediaId == song.key) player.pause()
+                    for (index in player.mediaItemCount - 1 downTo 0) {
+                        if (player.getMediaItemAt(index).mediaId == song.key) player.removeMediaItem(index)
+                    }
+                }
+                refreshLibrary()
+            }
+            complete(deleted)
+        }
+    }
+
     fun changePlaybackSpeed(value: Float) {
         if (value !in listOf(.5f, .75f, 1f, 1.5f, 2f, 3f)) return
         controller?.setPlaybackSpeed(value)

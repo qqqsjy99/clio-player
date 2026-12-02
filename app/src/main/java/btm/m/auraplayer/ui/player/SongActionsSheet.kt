@@ -26,6 +26,7 @@ import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.*
 import top.yukonga.miuix.kmp.overlay.OverlayBottomSheet
 import top.yukonga.miuix.kmp.preference.ArrowPreference
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 import java.util.UUID
 
 internal data class SongActionRequest(val song: Song, val backdrop: Backdrop?, val remove: (() -> Unit)? = null)
@@ -48,10 +49,13 @@ internal fun SongActionsSheet(model: AuraViewModel, request: SongActionRequest, 
     var playlistMounted by remember(song.key) { mutableStateOf(false) }
     var audioInfoOpen by remember(song.key) { mutableStateOf(false) }
     var blockConfirmOpen by remember(song.key) { mutableStateOf(false) }
+    var deleteConfirmOpen by remember(song.key) { mutableStateOf(false) }
+    val canDeleteDownload = !song.cloud && model.downloadedSongs.any { it.uri == song.uri }
     LaunchedEffect(show) {
         if (!show) {
             audioInfoOpen = false
             blockConfirmOpen = false
+            deleteConfirmOpen = false
         }
     }
     LaunchedEffect(song.key) { artists = model.resolveSongArtists(song) }
@@ -182,10 +186,21 @@ internal fun SongActionsSheet(model: AuraViewModel, request: SongActionRequest, 
                         icon = MiuixIcons.Regular.Hide,
                         title = tr("block_song", "屏蔽该歌曲"),
                         expressive = expressive,
-                        position = SheetItemPosition.SINGLE,
+                        position = if (canDeleteDownload) SheetItemPosition.TOP else SheetItemPosition.SINGLE,
                         destructive = true,
                         onClick = { blockConfirmOpen = true },
                     )
+                    if (canDeleteDownload) {
+                        SheetActionRow(
+                            icon = MiuixIcons.Regular.Delete,
+                            title = tr("delete_downloaded_song", "删除该歌曲"),
+                            expressive = expressive,
+                            position = SheetItemPosition.BOTTOM,
+                            destructive = true,
+                            enabled = !model.deletingDownload,
+                            onClick = { deleteConfirmOpen = true },
+                        )
+                    }
                 }
             }
         }
@@ -232,6 +247,39 @@ internal fun SongActionsSheet(model: AuraViewModel, request: SongActionRequest, 
                     Text(tr("block_song_confirm_action", "屏蔽"))
                 }
             }
+        }
+    }
+    WindowDialog(
+        show = deleteConfirmOpen,
+        title = tr("delete_downloaded_song_confirm", "删除该歌曲？"),
+        summary = tr(
+            "delete_downloaded_song_summary",
+            "将从设备上永久删除「%s」的音频文件。此操作无法撤销。",
+        ).format(song.title.ifBlank { tr("unknown_title", "未命名歌曲") }),
+        titleTextAlign = TextAlign.Start,
+        summaryTextAlign = TextAlign.Start,
+        onDismissRequest = { if (!model.deletingDownload) deleteConfirmOpen = false },
+    ) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            GlassDialogButton(
+                onClick = { deleteConfirmOpen = false },
+                modifier = Modifier.weight(1f),
+                enabled = !model.deletingDownload,
+            ) { Text(tr("cancel", "取消")) }
+            GlassDialogButton(
+                onClick = {
+                    model.deleteDownloadedSong(song) { deleted ->
+                        if (deleted) {
+                            deleteConfirmOpen = false
+                            dismiss()
+                        } else {
+                            Toast.makeText(context, tr("delete_downloaded_song_failed", "无法删除音频文件，请检查文件和文件夹权限后重试。"), Toast.LENGTH_LONG).show()
+                        }
+                    }
+                },
+                modifier = Modifier.weight(1f),
+                enabled = !model.deletingDownload,
+            ) { Text(tr("delete", "删除"), color = MiuixTheme.colorScheme.error) }
         }
     }
 }

@@ -6,6 +6,7 @@ import androidx.compose.animation.*
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -43,11 +44,14 @@ import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import btm.m.auraplayer.data.SearchCategory
 import btm.m.auraplayer.ui.navigation.InteractiveHighlight
 import btm.m.auraplayer.ui.navigation.DampedDragAnimation
 import btm.m.auraplayer.ui.navigation.NavigationMaterial
+import btm.m.auraplayer.ui.navigation.TabPagerSpring
 import com.kyant.backdrop.Backdrop
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
@@ -89,7 +93,22 @@ internal data class HomeSearchResult(
     val onMore: (() -> Unit)? = null,
 )
 
+internal data class SearchFilterSelection(val cloud: Boolean, val category: SearchCategory, val sourceIndex: Int) {
+    fun isAfter(previous: SearchFilterSelection): Boolean = when {
+        cloud != previous.cloud -> cloud
+        sourceIndex != previous.sourceIndex -> sourceIndex > previous.sourceIndex
+        else -> category.ordinal > previous.category.ordinal
+    }
+}
+
+private val SearchFilterSpring = spring(
+    dampingRatio = TabPagerSpring.dampingRatio,
+    stiffness = TabPagerSpring.stiffness,
+    visibilityThreshold = IntOffset(1, 1),
+)
+
 private data class SearchResultsState(val query: String, val searching: Boolean, val results: List<HomeSearchResult>)
+private data class SearchPanelState(val filters: SearchFilterSelection, val results: SearchResultsState)
 
 /** Only the result layer is recorded for the search header. */
 @Composable
@@ -102,6 +121,7 @@ internal fun HomeSearchOverlay(
     onQueryChange: (String) -> Unit,
     results: List<HomeSearchResult>,
     searching: Boolean,
+    filters: SearchFilterSelection,
     filterContent: (@Composable () -> Unit)? = null,
     enabled: Boolean,
     onDismiss: () -> Unit,
@@ -181,65 +201,83 @@ internal fun HomeSearchOverlay(
             // travel behind the header while the visible list fades out softly.
             .layerBackdrop(resultsBackdrop)) {
             AnimatedContent(
-                targetState = SearchResultsState(query, searching, results),
-                contentKey = { Triple(it.query, it.searching, it.results.map { result -> result.key }) },
+                targetState = SearchPanelState(filters, SearchResultsState(query, searching, results)),
+                contentKey = { it.filters },
                 modifier = Modifier.fillMaxSize(),
                 transitionSpec = {
-                    (fadeIn(tween(260)) + slideInVertically(tween(320, easing = FastOutSlowInEasing)) { with(density) { 18.dp.roundToPx() } })
-                        .togetherWith(fadeOut(tween(180)) + slideOutVertically(tween(240, easing = FastOutSlowInEasing)) { with(density) { -8.dp.roundToPx() } })
-                        .using(SizeTransform(clip = false))
-                }, label = "searchResults",
-            ) { snapshot ->
-                val listState = rememberLazyListState()
-                val resultBlur by transition.animateFloat(transitionSpec = { tween(260) }, label = "searchResultBlur") {
-                    if (it == EnterExitState.Visible) 0f else 6f
-                }
-                LazyColumn(
-                    Modifier.fillMaxSize()
-                        .contentBlur(resultBlur.dp),
-                    state = listState,
-                    userScrollEnabled = expanded && contentAlpha > .98f,
-                    contentPadding = PaddingValues(start = fieldLeft, end = fieldLeft,
-                        top = fieldTop + 80.dp + filtersHeight, bottom = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    if (snapshot.searching && snapshot.query.isNotBlank()) {
-                        item("searching") {
-                            SearchGlassCard(base, navigationStyle, material, dark, colorStyle) {
-                                Text(tr("searching", "正在搜索…"), modifier = Modifier.padding(20.dp), style = MiuixTheme.textStyles.body2)
+                    val direction = if (targetState.filters.isAfter(initialState.filters)) {
+                        AnimatedContentTransitionScope.SlideDirection.Start
+                    } else {
+                        AnimatedContentTransitionScope.SlideDirection.End
+                    }
+                    (slideIntoContainer(direction, SearchFilterSpring) togetherWith
+                        slideOutOfContainer(direction, SearchFilterSpring)).using(null)
+                },
+                label = "searchFilterPanel",
+            ) { panel ->
+                val activePanel = panel.filters == filters
+                AnimatedContent(
+                    targetState = panel.results,
+                    contentKey = { Triple(it.query, it.searching, it.results.map { result -> result.key }) },
+                    modifier = Modifier.fillMaxSize(),
+                    transitionSpec = {
+                        (fadeIn(tween(260)) + slideInVertically(tween(320, easing = FastOutSlowInEasing)) { with(density) { 18.dp.roundToPx() } })
+                            .togetherWith(fadeOut(tween(180)) + slideOutVertically(tween(240, easing = FastOutSlowInEasing)) { with(density) { -8.dp.roundToPx() } })
+                            .using(SizeTransform(clip = false))
+                    },
+                    label = "searchResults",
+                ) { snapshot ->
+                    val listState = rememberLazyListState()
+                    val resultBlur by transition.animateFloat(transitionSpec = { tween(260) }, label = "searchResultBlur") {
+                        if (it == EnterExitState.Visible) 0f else 6f
+                    }
+                    LazyColumn(
+                        Modifier.fillMaxSize().contentBlur(resultBlur.dp),
+                        state = listState,
+                        userScrollEnabled = activePanel && expanded && contentAlpha > .98f,
+                        contentPadding = PaddingValues(start = fieldLeft, end = fieldLeft,
+                            top = fieldTop + 80.dp + filtersHeight, bottom = 16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        if (snapshot.searching && snapshot.query.isNotBlank()) {
+                            item("searching") {
+                                SearchGlassCard(base, navigationStyle, material, dark, colorStyle) {
+                                    Text(tr("searching", "正在搜索…"), modifier = Modifier.padding(20.dp), style = MiuixTheme.textStyles.body2)
+                                }
                             }
-                        }
-                    } else if (snapshot.query.isBlank() || (!snapshot.searching && snapshot.results.isEmpty())) {
-                        item("message") {
-                            SearchGlassCard(base, navigationStyle, material, dark, colorStyle) {
-                                Text(
-                                    when {
-                                        snapshot.query.isBlank() -> tr("category_search_start", "搜索本地与网易云歌曲、歌手或专辑")
-                                        else -> tr("category_search_no_results", "没有找到匹配的音乐")
-                                    }, modifier = Modifier.padding(20.dp),
-                                    style = MiuixTheme.textStyles.body2,
-                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                )
+                        } else if (snapshot.query.isBlank() || (!snapshot.searching && snapshot.results.isEmpty())) {
+                            item("message") {
+                                SearchGlassCard(base, navigationStyle, material, dark, colorStyle) {
+                                    Text(
+                                        when {
+                                            snapshot.query.isBlank() -> tr("category_search_start", "搜索本地与网易云歌曲、歌手或专辑")
+                                            else -> tr("category_search_no_results", "没有找到匹配的音乐")
+                                        }, modifier = Modifier.padding(20.dp),
+                                        style = MiuixTheme.textStyles.body2,
+                                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                    )
+                                }
                             }
-                        }
-                    } else if (!snapshot.searching) items(snapshot.results, key = { it.key }) { result ->
-                        SearchGlassCard(base, navigationStyle, material, dark, colorStyle) {
-                            SearchResultPreference(
-                                result = result,
-                                enabled = interactionEnabled && (enabled || !result.requiresService) && expanded && contentAlpha > .98f && snapshot.query == query,
-                                onClick = {
-                                    focus.clearFocus()
-                                    keyboard?.hide()
-                                    result.onClick()
-                                },
-                                onMore = result.onMore?.let { openActions ->
-                                    {
+                        } else if (!snapshot.searching) items(snapshot.results, key = { it.key }) { result ->
+                            SearchGlassCard(base, navigationStyle, material, dark, colorStyle) {
+                                SearchResultPreference(
+                                    result = result,
+                                    enabled = activePanel && interactionEnabled && (enabled || !result.requiresService) &&
+                                        expanded && contentAlpha > .98f && snapshot.query == query,
+                                    onClick = {
                                         focus.clearFocus()
                                         keyboard?.hide()
-                                        openActions()
-                                    }
-                                },
-                            )
+                                        result.onClick()
+                                    },
+                                    onMore = result.onMore?.let { openActions ->
+                                        {
+                                            focus.clearFocus()
+                                            keyboard?.hide()
+                                            openActions()
+                                        }
+                                    },
+                                )
+                            }
                         }
                     }
                 }

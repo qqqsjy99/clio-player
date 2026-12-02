@@ -42,6 +42,7 @@ class AuraApplication : Application(), SingletonImageLoader.Factory {
     @Volatile var endpoint: String = ""; private set
     override fun onCreate() {
         super.onCreate()
+        btm.m.auraplayer.data.PresetInstaller.installIfNeeded(this)
         settings = AuraSettings(this)
         navigationMaterial = btm.m.auraplayer.ui.navigation.NavigationMaterialStore(this)
         nowPlaying = btm.m.auraplayer.playback.NowPlayingSettings(this)

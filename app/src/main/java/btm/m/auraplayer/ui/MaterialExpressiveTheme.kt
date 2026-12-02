@@ -1207,6 +1207,7 @@ internal fun MaterialExpressiveSegmentedTabs(
     scrollable: Boolean = false,
     motion: HeaderTabMotion,
     dragModifier: Modifier,
+    compactLabels: Boolean = false,
     onSelected: (Int) -> Unit,
 ) {
     if (tabs.isEmpty()) return
@@ -1338,7 +1339,6 @@ internal fun MaterialExpressiveSegmentedTabs(
                                 val commit = target != startIndex
                                 motion.settle(target)
                                 if (released && commit) {
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     onSelected(target)
                                 }
                             } else if (released) {
@@ -1374,6 +1374,7 @@ internal fun MaterialExpressiveSegmentedTabs(
                                 haptics = haptics,
                                 onSelected = onSelected,
                                 clickable = false,
+                                compactLabels = compactLabels,
                                 modifier = Modifier.weight(1f).fillMaxHeight(),
                             )
                         }
@@ -1394,6 +1395,7 @@ private fun MaterialSegmentedTabItem(
     haptics: HapticFeedback,
     onSelected: (Int) -> Unit,
     clickable: Boolean = true,
+    compactLabels: Boolean = false,
     modifier: Modifier,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
@@ -1433,11 +1435,13 @@ private fun MaterialSegmentedTabItem(
         Text(
             text = label,
             color = fgColor,
-            fontSize = 13.5.sp,
+            fontSize = if (compactLabels) 13.sp else 13.5.sp,
             fontWeight = if (index == motion.previewIndex) FontWeight.SemiBold else FontWeight.Medium,
-            maxLines = 1,
+            maxLines = if (compactLabels) 2 else 1,
+            textAlign = TextAlign.Center,
+            lineHeight = if (compactLabels) 14.sp else androidx.compose.ui.unit.TextUnit.Unspecified,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(horizontal = 10.dp),
+            modifier = Modifier.padding(horizontal = if (compactLabels) 2.dp else 10.dp),
         )
     }
 }

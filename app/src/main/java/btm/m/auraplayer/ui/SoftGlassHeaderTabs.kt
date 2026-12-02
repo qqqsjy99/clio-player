@@ -21,6 +21,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import btm.m.auraplayer.ui.navigation.NavigationMaterial
@@ -71,6 +72,7 @@ internal fun SoftGlassHeaderTabs(
     material: NavigationMaterial? = null,
     surfaceAlpha: Float? = null,
     pager: PagerState? = null,
+    compactLabels: Boolean = false,
     onSelected: (Int) -> Unit,
 ) = SoftGlassHeaderTabs(
     tabs, selected, 1f,
@@ -78,6 +80,7 @@ internal fun SoftGlassHeaderTabs(
     material = material,
     surfaceAlpha = surfaceAlpha,
     pager = pager,
+    compactLabels = compactLabels,
     onSelected = onSelected,
 )
 
@@ -92,6 +95,7 @@ internal fun SoftGlassHeaderTabs(
     material: NavigationMaterial? = null,
     surfaceAlpha: Float? = null,
     pager: PagerState? = null,
+    compactLabels: Boolean = false,
     onSelected: (Int) -> Unit,
 ) {
     if (tabs.isEmpty()) return
@@ -109,6 +113,7 @@ internal fun SoftGlassHeaderTabs(
                 scrollable = scrollable,
                 motion = motion,
                 dragModifier = dragModifier,
+                compactLabels = compactLabels,
                 onSelected = select,
             )
             return
@@ -120,6 +125,7 @@ internal fun SoftGlassHeaderTabs(
                 scrollable = scrollable,
                 motion = motion,
                 dragModifier = dragModifier,
+                compactLabels = compactLabels,
                 onSelected = select,
             )
             return
@@ -216,10 +222,12 @@ internal fun SoftGlassHeaderTabs(
                         label,
                         color = tabTextColor,
                         fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                        fontSize = 14.sp,
-                        maxLines = 1,
+                        fontSize = if (compactLabels) 13.sp else 14.sp,
+                        maxLines = if (compactLabels) 2 else 1,
+                        textAlign = TextAlign.Center,
+                        lineHeight = if (compactLabels) 14.sp else TextUnit.Unspecified,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(horizontal = 6.dp),
+                        modifier = Modifier.padding(horizontal = if (compactLabels) 2.dp else 6.dp),
                     )
                 }
             }

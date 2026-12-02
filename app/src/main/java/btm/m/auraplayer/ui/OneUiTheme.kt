@@ -748,6 +748,7 @@ internal fun OneUiSegmentedTabs(
     scrollable: Boolean = false,
     motion: HeaderTabMotion,
     dragModifier: Modifier,
+    compactLabels: Boolean = false,
     onSelected: (Int) -> Unit,
 ) {
     if (tabs.isEmpty()) return
@@ -842,9 +843,11 @@ internal fun OneUiSegmentedTabs(
                             Text(
                                 text = title,
                                 color = Color(if (isSelected) palette.text else palette.subText),
-                                fontSize = 13.5.sp,
+                                fontSize = if (compactLabels) 13.sp else 13.5.sp,
                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                maxLines = 1,
+                                maxLines = if (compactLabels) 2 else 1,
+                                textAlign = TextAlign.Center,
+                                lineHeight = if (compactLabels) 14.sp else androidx.compose.ui.unit.TextUnit.Unspecified,
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
