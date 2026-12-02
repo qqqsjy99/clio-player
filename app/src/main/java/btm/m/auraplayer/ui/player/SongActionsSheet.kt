@@ -241,10 +241,13 @@ private fun SongPlaylistPicker(model: AuraViewModel, song: Song, show: Boolean, 
                                dismiss: () -> Unit, onDismissFinished: () -> Unit) {
     val foreground = sheetForeground()
     val revision = model.history.revision
+    val libraryRevision = model.cloudLibrary.revision
+    val unifiedPlaylists = remember(revision, libraryRevision) { model.cloudLibrary.playlists() }
     var busy by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
     var name by remember { mutableStateOf("") }
     var createOpen by remember { mutableStateOf(false) }
+    var createUnified by remember { mutableStateOf(false) }
     val cloud = model.cloudPlaylists.filter { it.creatorId == model.account?.userId && it.specialType != 5 }
     OverlayBottomSheet(show, title = tr("add_to_playlist", "收藏到歌单"), onDismissRequest = { if (!busy) dismiss() },
         onDismissFinished = onDismissFinished, modifier = Modifier.neutralSheetMaterial(backdrop),
@@ -252,7 +255,20 @@ private fun SongPlaylistPicker(model: AuraViewModel, song: Song, show: Boolean, 
         dragHandleColor = foreground.copy(alpha = .45f)) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(bottom = 12.dp)) {
             if (song.cloud) {
-                if (model.account == null) Text(tr("login_required", "请先登录网易云音乐"), Modifier.padding(20.dp), color = foreground)
+                unifiedPlaylists.forEach { playlist ->
+                    BasicComponent(
+                        title = playlist.name,
+                        summary = tr("cloud_library_playlist", "在线歌单"),
+                        startAction = { Artwork(playlist.songs.firstOrNull()?.artwork.orEmpty(), Modifier.padding(end = 12.dp).size(44.dp), cornerRadius = ListArtworkCornerRadius) },
+                        onClick = {
+                            model.addSongToCloudLibraryPlaylist(playlist.id, song)
+                            dismiss()
+                        },
+                    )
+                }
+                BasicComponent(title = tr("new_cloud_playlist", "新建在线歌单"), onClick = { createUnified = true; createOpen = true })
+            }
+            if (song.netease && model.account != null) {
                 cloud.forEach { playlist ->
                     BasicComponent(title = playlist.name, summary = tr("cloud_playlist", "云端歌单"), enabled = !busy,
                         startAction = { Artwork(playlist.artwork, Modifier.padding(end = 12.dp).size(44.dp), cornerRadius = ListArtworkCornerRadius) },
@@ -264,7 +280,7 @@ private fun SongPlaylistPicker(model: AuraViewModel, song: Song, show: Boolean, 
                     CloudPagingFooter(model.cloudPlaylistsLoading, model.cloudPlaylistsFailed, model::loadMoreCloudPlaylists)
                 if (model.account != null && cloud.isEmpty() && !model.cloudPlaylistsLoading)
                     Text(tr("no_playlists", "暂无可用歌单"), Modifier.padding(20.dp), color = foreground.copy(alpha = .68f))
-            } else {
+            } else if (!song.cloud) {
                 model.history.playlists().forEach { playlist ->
                     BasicComponent(title = playlist.name, summary = tr("local_playlist", "本地歌单"), onClick = {
                         model.history.savePlaylists(model.history.playlists().map {
@@ -272,7 +288,7 @@ private fun SongPlaylistPicker(model: AuraViewModel, song: Song, show: Boolean, 
                         }); dismiss()
                     })
                 }
-                BasicComponent(title = tr("new_playlist", "新建歌单"), onClick = { createOpen = true })
+                BasicComponent(title = tr("new_playlist", "新建歌单"), onClick = { createUnified = false; createOpen = true })
             }
             if (busy) Text(tr("saving", "正在保存…"), Modifier.padding(20.dp), color = foreground)
             if (failed) Text(tr("playlist_add_failed", "添加失败，请点击歌单重试"), Modifier.padding(20.dp), color = foreground)
@@ -281,7 +297,12 @@ private fun SongPlaylistPicker(model: AuraViewModel, song: Song, show: Boolean, 
     WindowDialog(createOpen, title = tr("new_playlist", "新建歌单"), titleTextAlign = androidx.compose.ui.text.style.TextAlign.Start,
         onDismissRequest = { createOpen = false }) {
         AuraTextField(name, { name = it }, singleLine = true, label = tr("playlist_name", "歌单名称"), modifier = Modifier.fillMaxWidth())
-        GlassDialogButton({ model.history.savePlaylists(model.history.playlists() + LocalPlaylist(UUID.randomUUID().toString(), name.trim(), listOf(song.key)))
+        GlassDialogButton({
+            if (createUnified) {
+                model.createCloudLibraryPlaylist(name, listOf(song))
+            } else {
+                model.history.savePlaylists(model.history.playlists() + LocalPlaylist(UUID.randomUUID().toString(), name.trim(), listOf(song.key)))
+            }
             createOpen = false; dismiss()
         }, Modifier.fillMaxWidth().padding(top = 12.dp), enabled = name.isNotBlank()) { Text(tr("create", "创建")) }
     }

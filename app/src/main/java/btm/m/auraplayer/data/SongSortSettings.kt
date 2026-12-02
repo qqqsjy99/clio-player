@@ -5,7 +5,14 @@ import androidx.compose.runtime.*
 
 class SongSortSettings(context: Context) {
     private val prefs = context.getSharedPreferences("aura.song.sort", Context.MODE_PRIVATE)
-    var order by mutableStateOf(SongSort.fromKey(prefs.getString("order", "default").orEmpty())); private set
+    private val savedOrder = SongSort.fromKey(prefs.getString("order", SongSort.DEFAULT.key).orEmpty())
+    var order by mutableStateOf(if (savedOrder == SongSort.TITLE_DESC) SongSort.TITLE_ASC else savedOrder)
+        private set
+
+    init {
+        if (savedOrder != order) update(order)
+    }
+
     fun update(value: SongSort) { prefs.edit().putString("order", value.key).apply(); order = value }
 }
 

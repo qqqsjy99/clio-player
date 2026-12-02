@@ -3645,11 +3645,18 @@ private fun Modifier.playerSurfaceClick(onClick: () -> Unit, shape: Shape = Rect
 
 @Composable
 internal fun PlayerButton(icon: Int, label: String, color: Color, iconSize: Dp, touchSize: Dp, onClick: () -> Unit) {
-    Box(Modifier.size(touchSize).clip(RoundedCornerShape(50)).clickable(role = Role.Button, onClick = onClick)
+    Box(Modifier.size(touchSize).clip(RoundedCornerShape(50)).playerIconClick(icon, onClick)
         .semantics { contentDescription = label }, contentAlignment = Alignment.Center) {
         Image(painterResource(icon), null, Modifier.size(iconSize * PlayerIconScale), colorFilter = ColorFilter.tint(color))
     }
 }
+
+internal fun Modifier.playerIconClick(icon: Int, onClick: () -> Unit): Modifier =
+    if (icon == R.drawable.ic_player_pause || icon == R.drawable.ic_player_play) {
+        clickable(interactionSource = null, indication = null, role = Role.Button, onClick = onClick)
+    } else {
+        clickable(role = Role.Button, onClick = onClick)
+    }
 
 @Composable
 private fun PillSlider(value: Float, label: String, modifier: Modifier, onChange: (Float) -> Unit,

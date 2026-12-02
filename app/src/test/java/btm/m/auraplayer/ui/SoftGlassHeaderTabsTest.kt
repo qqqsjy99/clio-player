@@ -13,6 +13,11 @@ import org.junit.Test
 
 class SoftGlassHeaderTabsTest {
     @Test
+    fun headerTabRowKeepsACompactFixedHeight() {
+        assertEquals(44f, SoftGlassHeaderTabRowHeight.value, 0f)
+    }
+
+    @Test
     fun headerTabsUseMonetPrimaryAndContainerTokensInLightAndDarkThemes() {
         val light = resolveSoftGlassHeaderTabsColors(
             surface = Color(0xFFF8FAF4),

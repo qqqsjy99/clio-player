@@ -11,11 +11,9 @@ import android.provider.Settings
 import android.view.HapticFeedbackConstants
 import android.view.View
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.MutatorMutex
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -89,8 +87,11 @@ internal class DampedDragAnimation(
     private val onDragStarted: (DampedDragAnimation.(size: IntSize, position: Offset) -> Unit)? = null,
     private val onDragCancelled: (DampedDragAnimation.() -> Unit)? = null,
     private val quickTap: Boolean = false,
+    private val onDragPosition: (DampedDragAnimation.(size: IntSize, position: Offset) -> Unit)? = null,
+    private val rootMotion: RootTabMotion? = null,
 ) {
     private val valueAnimationSpec = spring(1f, 1000f, visibilityThreshold)
+    private val tabSettleSpec = spring(1f, 1250f, 0.003f)
     private val velocityAnimationSpec = spring(0.5f, 300f, visibilityThreshold * 10f)
     private val pressProgressAnimationSpec = spring(1f, 1000f, 0.001f)
     private val scaleXAnimationSpec = spring(0.6f, 250f, 0.001f)
@@ -106,10 +107,11 @@ internal class DampedDragAnimation(
     var isDragging by mutableStateOf(false)
         private set
     private var directValueJob: Job? = null
-    private var tapTarget: Float? = null
+    private var settleTarget: Float? = null
     private var pressJob: Job? = null
+    private var releaseVelocity: Float? = null
 
-    val value: Float get() = directValue ?: valueAnimation.value
+    val value: Float get() = directValue ?: rootMotion?.indicator ?: valueAnimation.value
     val targetValue: Float get() = directValue ?: valueAnimation.targetValue
     val pressProgress: Float get() = pressProgressAnimation.value
     val scaleX: Float get() = scaleXAnimation.value
@@ -127,16 +129,23 @@ internal class DampedDragAnimation(
             onDragStart = { change ->
                 if (followFingerImmediately) {
                     directValueJob?.cancel()
+                    settleTarget = null
                     directValue = value
+                    rootMotion?.pauseIndicator()
                     isDragging = true
                 }
                 velocityTracker.resetTracking()
-                press()
+                if (!quickTap) press()
                 onDragStarted?.invoke(this@DampedDragAnimation, size, change.position)
             },
-            onDragEnd = {
+            onDragEnd = { change ->
                 isDragging = false
+                if (rootMotion != null) {
+                    velocityTracker.addPosition(change.uptimeMillis, Offset(targetValue, 0f))
+                    releaseVelocity = velocityTracker.calculateVelocity().x
+                }
                 onDragStopped()
+                releaseVelocity = null
                 release()
             },
             onTap = { change ->
@@ -146,10 +155,18 @@ internal class DampedDragAnimation(
             },
             onDragCancel = {
                 isDragging = false
+                releaseVelocity = 0f
                 if (onDragCancelled != null) onDragCancelled.invoke(this@DampedDragAnimation) else onDragStopped()
+                releaseVelocity = null
                 release()
             },
-            onDrag = { _, dragAmount -> onDrag(size, dragAmount) }
+            onDrag = { change, dragAmount ->
+                if (onDragPosition != null) onDragPosition.invoke(this@DampedDragAnimation, size, change.position)
+                else onDrag(size, dragAmount)
+                if (rootMotion != null && change.pressed) {
+                    velocityTracker.addPosition(change.uptimeMillis, Offset(targetValue, 0f))
+                }
+            },
         )
     }
 
@@ -165,7 +182,7 @@ internal class DampedDragAnimation(
     private fun release() {
         pressJob?.cancel()
         pressJob = animationScope.launch {
-            withFrameNanos { }
+            if (!quickTap) withFrameNanos { }
             if (awaitTargetBeforeRelease && value != targetValue) {
                 val threshold = (valueRange.endInclusive - valueRange.start) * 0.025f
                 snapshotFlow { valueAnimation.value }
@@ -198,16 +215,32 @@ internal class DampedDragAnimation(
         }
     }
 
+    fun previewTab(slot: Int) {
+        rootMotion?.preview(slot)
+    }
+
+    fun syncToValue(value: Float) {
+        if (rootMotion == null) animateToValue(value)
+    }
+
     fun animateToValue(value: Float) {
+        if (rootMotion != null) {
+            val draggedIndicator = directValue
+            directValue = null
+            rootMotion.settle(value.toInt(), releaseVelocity, draggedIndicator)
+            return
+        }
         if (followFingerImmediately) {
             if (isDragging) return // Host selection updates cannot take ownership mid-drag.
-            if (tapTarget == value && directValueJob?.isActive == true) return
-            tapTarget = null
+            val target = value.coerceIn(valueRange)
+            if (settleTarget == target && directValueJob?.isActive == true) return
+            if (directValue == null && this.value == target && directValueJob?.isActive != true) return
             directValueJob?.cancel()
-            directValueJob = animationScope.launch {
+            settleTarget = target
+            directValueJob = animationScope.launch(start = CoroutineStart.UNDISPATCHED) {
                 directValue?.let { valueAnimation.snapTo(it) }
                 directValue = null
-                valueAnimation.animateTo(value.coerceIn(valueRange), valueAnimationSpec)
+                valueAnimation.animateTo(target, if (quickTap) tabSettleSpec else valueAnimationSpec)
             }
             return
         }
@@ -218,23 +251,6 @@ internal class DampedDragAnimation(
                 if (velocity != 0f) launch { velocityAnimation.animateTo(0f, velocityAnimationSpec) }
                 release()
             }
-        }
-    }
-
-    fun selectOnTap(value: Float) {
-        if (!quickTap || !followFingerImmediately) {
-            animateToValue(value)
-            return
-        }
-        if (isDragging) return
-        val target = value.coerceIn(valueRange)
-        if (target == this.value || tapTarget == target && directValueJob?.isActive == true) return
-        directValueJob?.cancel()
-        tapTarget = target
-        directValueJob = animationScope.launch(start = CoroutineStart.UNDISPATCHED) {
-            directValue?.let { valueAnimation.snapTo(it) }
-            directValue = null
-            valueAnimation.animateTo(target, tween(105, easing = FastOutSlowInEasing))
         }
     }
 }
@@ -348,6 +364,8 @@ private suspend fun PointerInputScope.inspectDragGestures(
                     val change = event.changes.firstOrNull { it.id == initialDown.id } ?: break
                     if (change.isConsumed || event.changes.any { it.id != initialDown.id && it.pressed }) break
                     val travel = change.position - initialDown.position
+                    if (!change.pressed && !dragging &&
+                        (change.position.x !in 0f..size.width.toFloat() || change.position.y !in 0f..size.height.toFloat())) break
                     if (!dragging && abs(travel.y) > slop && abs(travel.y) > abs(travel.x)) break
                     if (!dragging && abs(travel.x) >= slop) {
                         dragging = true

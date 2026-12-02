@@ -1,6 +1,10 @@
 package btm.m.auraplayer.ui
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerDefaults
+import btm.m.auraplayer.ui.navigation.TabPagerSpring
+import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -24,11 +28,66 @@ import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
-internal fun CloudHubPage(model: AuraViewModel, padding: PaddingValues, login: () -> Unit, loginQq: () -> Unit, openFollows: () -> Unit, openReport: () -> Unit = {}) {
+internal fun CloudHubPage(
+    model: AuraViewModel,
+    padding: PaddingValues,
+    pager: PagerState,
+    login: () -> Unit,
+    loginQq: () -> Unit,
+    openFollows: () -> Unit,
+    openLibrary: (String) -> Unit,
+    openReport: () -> Unit = {},
+) {
+    LaunchedEffect(pager) {
+        snapshotFlow { pager.settledPage }.collect { page ->
+            val source = when (page) {
+                1 -> "netease"
+                2 -> PROVIDER_QQ
+                else -> "all"
+            }
+            if (model.settings.value.cloudSource != source) {
+                model.updateSettings { it.copy(cloudSource = source) }
+            }
+        }
+    }
+    LaunchedEffect(pager, model.settings.value.cloudSource) {
+        val target = when (model.settings.value.cloudSource) {
+            "netease" -> 1
+            PROVIDER_QQ -> 2
+            else -> 0
+        }
+        if (!pager.isScrollInProgress && pager.currentPage != target) {
+            pager.animateScrollToPage(target, animationSpec = TabPagerSpring)
+        }
+    }
+    HorizontalPager(
+        state = pager,
+        flingBehavior = PagerDefaults.flingBehavior(pager, snapAnimationSpec = TabPagerSpring),
+        modifier = Modifier.fillMaxSize(),
+        key = { it },
+    ) { page ->
+        CloudHubPane(model, padding, page, login, loginQq, openFollows, openLibrary, openReport)
+    }
+}
+
+@Composable
+private fun CloudHubPane(
+    model: AuraViewModel,
+    padding: PaddingValues,
+    page: Int,
+    login: () -> Unit,
+    loginQq: () -> Unit,
+    openFollows: () -> Unit,
+    openLibrary: (String) -> Unit,
+    openReport: () -> Unit,
+) {
     val user = model.account
-    val source = model.settings.value.cloudSource
-    val showNetease = source != "qq"
-    val showQq = source != "netease"
+    if (page == 0) {
+        CloudGeneralPane(model, padding, openLibrary)
+        return
+    }
+    val showNetease = page == 1
+    val showQq = page == 2
     val pullToRefreshState = rememberPullToRefreshState()
     var isRefreshing by remember { mutableStateOf(false) }
 

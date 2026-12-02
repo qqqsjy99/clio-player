@@ -7,7 +7,7 @@
     <path
         android:fillColor="@color/clio_icon_surface"
         android:pathData="M54,0A54,54 0,1 0,54 108A54,54 0,1 0,54 0Z" />
-    <group android:scaleX="0.102" android:scaleY="0.102" android:translateX="-50.448" android:translateY="-4.344">
+    <group android:scaleX="0.102" android:scaleY="0.102" android:translateX="-50.448" android:translateY="-2.44">
         <path android:pathData="@string/clio_icon_ring_path" android:strokeColor="@color/clio_icon_ink"
             android:strokeWidth="51" android:strokeLineCap="round" />
         <path android:pathData="@string/clio_icon_play_path" android:strokeColor="@color/clio_icon_ink"

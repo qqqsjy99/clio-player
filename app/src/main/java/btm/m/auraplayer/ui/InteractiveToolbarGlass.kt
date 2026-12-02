@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.unit.Dp
@@ -16,7 +17,6 @@ import btm.m.auraplayer.ui.navigation.InteractiveHighlight
 import com.kyant.backdrop.Backdrop
 import com.kyant.backdrop.drawBackdrop
 import com.kyant.backdrop.effects.*
-import com.kyant.backdrop.shadow.Shadow
 import kotlin.math.abs
 
 /** Shared toolbar material and touch/drag behavior, also used by the morphing lyric menu. */
@@ -58,7 +58,7 @@ internal fun InteractiveToolbarGlass(
                     chromaticAberration = opticalStrength >= .75f && refractionScale >= .75f)
             },
             highlight = { toolbarGlassHighlight(drag.pressProgress).let { it.copy(alpha = it.alpha * opticalStrength) } },
-            shadow = { Shadow.Default.copy(radius = 5.dp, color = Color.Black, alpha = .24f) },
+            shadow = null,
             innerShadow = null,
             layerBlock = {
                 scaleX = drag.scaleX; scaleY = drag.scaleY
@@ -71,8 +71,19 @@ internal fun InteractiveToolbarGlass(
     Box(modifier.then(highlight.gestureModifier).then(drag.modifier)
         .clickable(interactionSource = null, indication = null, onClick = onClick),
         contentAlignment = Alignment.Center) {
-        Box(Modifier.matchParentSize().graphicsLayer { alpha = glassAlpha }
-            .then(surfaceModifier).then(highlight.modifier))
+        Box(
+            Modifier.matchParentSize()
+                .graphicsLayer { alpha = glassAlpha }
+                .shadow(
+                    elevation = 5.dp,
+                    shape = shape,
+                    clip = false,
+                    ambientColor = Color.Black.copy(alpha = .16f),
+                    spotColor = Color.Black.copy(alpha = .22f),
+                )
+                .then(surfaceModifier)
+                .then(highlight.modifier),
+        )
         content()
     }
 }

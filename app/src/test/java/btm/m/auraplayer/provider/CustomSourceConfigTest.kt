@@ -13,7 +13,7 @@ class CustomSourceConfigTest {
         assertEquals("我的音源", config.name)
         assertEquals("data.songs", config.itemsPath)
         assertEquals("ms", config.durationUnit)
-        assertEquals("Aura Craft", config.headers["User-Agent"])
+        assertEquals("Clio Player", config.headers["User-Agent"])
     }
 
     @Test

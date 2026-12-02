@@ -22,6 +22,14 @@ val Song.isQq: Boolean get() = cloud && provider == PROVIDER_QQ
 val Song.isAdditionalProvider: Boolean get() = cloud && provider in setOf(PROVIDER_KUGOU, PROVIDER_KUWO)
 fun Song.qqMid(): String = uri.substringAfter("aura://qqmusic/", "").substringBefore('?').trim('/')
 
+private val qqAlbumImageName = Regex("T002R[0-9]+x[0-9]+M000([A-Za-z0-9]+)\\.(?:jpg|png|webp)")
+
+internal fun qqAlbumMidFromArtwork(artwork: String): String? {
+    val uri = android.net.Uri.parse(artwork)
+    if (uri.host != "y.qq.com") return null
+    return uri.lastPathSegment?.let(qqAlbumImageName::matchEntire)?.groupValues?.get(1)
+}
+
 /**
  * Uses official QQ Music endpoints by default (via [OfficialQqClient]), or an optional
  * user-configured jsososo/QQMusicApi service (https://github.com/jsososo/QQMusicApi).
@@ -325,6 +333,79 @@ class QqMusicApi(
         }.filter { it.id > 0 }
     }
 
+    suspend fun publicBanners(): List<CloudHomeItem> = withContext(Dispatchers.IO) { official.publicBanners() }
+
+    suspend fun hotPlaylists(refresh: Boolean = false): List<CloudPlaylist> = withContext(Dispatchers.IO) {
+        if (!usingCustomEndpoint) return@withContext official.hotPlaylists()
+        val list = cachedJson("recommend/playlist/u", CloudMetadataCache.FRESH_MS, refresh) {
+            requestBlocking("recommend/playlist/u", mapOf("pageSize" to "12", "pageNo" to "1"))
+        }.optJSONObject("data")?.optJSONArray("list") ?: JSONArray()
+        List(list.length()) { i ->
+            val o = list.getJSONObject(i)
+            CloudPlaylist(
+                o.optLong("dissid", o.optLong("content_id", o.optLong("tid"))),
+                o.optString("dissname", o.optString("title")),
+                o.optInt("song_count", o.optInt("songnum", 0)),
+                o.optString("imgurl", o.optString("cover")).https(),
+                provider = PROVIDER_QQ,
+            )
+        }.filter { it.id > 0 }
+    }
+
+    suspend fun newSongs(refresh: Boolean = false): List<Song> = withContext(Dispatchers.IO) {
+        if (!usingCustomEndpoint) return@withContext official.newSongs(::parseSongs)
+        val json = cachedJson("new/songs", CloudMetadataCache.FRESH_MS, refresh) {
+            requestBlocking("new/songs", mapOf("type" to "5", "pageSize" to "30", "pageNo" to "1"))
+        }
+        val data = json.optJSONObject("data")
+        parseSongs(data?.optJSONArray("list") ?: data?.optJSONArray("songlist") ?: JSONArray()).distinctBy { it.key }
+    }
+
+    suspend fun newAlbums(refresh: Boolean = false): List<CatalogAlbum> = withContext(Dispatchers.IO) {
+        if (!usingCustomEndpoint) return@withContext official.newAlbums(::parseAlbums)
+        val json = cachedJson("new/album", CloudMetadataCache.FRESH_MS, refresh) {
+            requestBlocking("new/album", mapOf("area" to "1", "pageSize" to "12", "pageNo" to "1"))
+        }
+        val data = json.optJSONObject("data")
+        parseAlbums(data?.optJSONArray("list") ?: data?.optJSONArray("albums") ?: JSONArray()).distinctBy { it.id }
+    }
+
+    suspend fun charts(refresh: Boolean = false): List<QqChart> = withContext(Dispatchers.IO) {
+        if (!usingCustomEndpoint) return@withContext official.charts()
+        val json = cachedJson("top/category", CloudMetadataCache.FRESH_MS, refresh) { requestBlocking("top/category") }
+        val data = json.optJSONObject("data") ?: return@withContext emptyList()
+        val groups = data.optJSONArray("group") ?: data.optJSONArray("list") ?: return@withContext emptyList()
+        buildList {
+            for (g in 0 until groups.length()) {
+                val group = groups.optJSONObject(g) ?: continue
+                val toplist = group.optJSONArray("toplist") ?: group.optJSONArray("list") ?: continue
+                for (i in 0 until toplist.length()) {
+                    val o = toplist.optJSONObject(i) ?: continue
+                    val id = o.optInt("topId", o.optInt("id", 0))
+                    val title = o.optString("title", o.optString("name"))
+                    if (id <= 0 || title.isBlank()) continue
+                    add(QqChart(id, title, o.optString("updateTips"), o.optString("frontPicUrl", o.optString("cover")).https()))
+                }
+            }
+        }.distinctBy { it.id }.take(10)
+    }
+
+    suspend fun chartSongs(
+        topId: Int,
+        offset: Int = 0,
+        pageSize: Int = 100,
+        refresh: Boolean = false,
+    ): CloudPage<Song> = withContext(Dispatchers.IO) {
+        if (!usingCustomEndpoint) return@withContext official.chartSongs(topId, offset, pageSize, ::parseSongs)
+        val json = cachedJson("top/$topId/$offset", CloudMetadataCache.FRESH_MS, refresh) {
+            requestBlocking("top", mapOf("id" to "$topId", "pageNo" to "${offset / pageSize.coerceAtLeast(1) + 1}", "pageSize" to "$pageSize"))
+        }
+        val data = json.optJSONObject("data")
+        val songs = parseSongs(data?.optJSONArray("songlist") ?: data?.optJSONArray("list") ?: JSONArray()).distinctBy { it.key }
+        val total = data?.optInt("total", 0) ?: 0
+        CloudPage(songs, offset + songs.size, songs.isNotEmpty() && (total <= 0 || offset + songs.size < total), total.takeIf { it > 0 })
+    }
+
     suspend fun playlistSongs(id: Long, refresh: Boolean = false): CloudPage<Song> = withContext(Dispatchers.IO) {
         if (!usingCustomEndpoint) return@withContext official.playlistSongs(id, ::parseSongs)
         val data = cachedJson("songlist/$id", CloudMetadataCache.FRESH_MS, refresh) {
@@ -440,17 +521,33 @@ class QqMusicApi(
         val id = rawId.takeIf { it > 0L } ?: mid.takeIf { it.isNotBlank() }?.let { it.hashCode().toLong() and 0x7fffffffL } ?: 0L
         val title = album.optString("albumName", album.optString("albumname", album.optString("album_name", album.optString("name"))))
         if (id <= 0L && title.isBlank()) return@mapNotNull null
-        val singer = album.optJSONArray("singer")?.optJSONObject(0) ?: album.optJSONObject("singer")
+        val singer = album.optJSONArray("singer")?.optJSONObject(0)
+            ?: album.optJSONArray("singers")?.optJSONObject(0)
+            ?: album.optJSONObject("singer")
         val artistId = album.optLong("singerID", album.optLong("singerId", singer?.optLong("id") ?: defaultArtistId))
         val artist = album.optString("singerName", album.optString("singername", singer?.optString("name").orEmpty()))
+        val photoMid = album.optJSONObject("photo")?.optString("pic_mid").orEmpty()
         val artwork = album.optString("albumPic", album.optString("picUrl", album.optString("pic"))).https()
-            .ifBlank { mid.takeIf { it.isNotBlank() }?.let { "https://y.qq.com/music/photo_new/T002R500x500M000$it.jpg" }.orEmpty() }
+            .ifBlank {
+                (photoMid.ifBlank { mid }).takeIf { it.isNotBlank() }
+                    ?.let { "https://y.qq.com/music/photo_new/T002R500x500M000$it.jpg" }.orEmpty()
+            }
         val embeddedTracks = parseAlbumTracks(album)
-        val rawCount = album.optInt("totalNum", album.optInt("song_count", album.optInt("songCount", album.optInt("cur_song_num", album.optInt("size", 0)))))
+        val rawCount = album.optInt(
+            "totalNum",
+            album.optInt("song_count", album.optInt("songCount", album.optInt("cur_song_num", album.optInt("size", 0)))),
+        ).takeIf { it > 0 }
+            ?: album.optJSONObject("ex")?.optInt("track_nums", 0)
+            ?: 0
         val rawType = album.optString("albumType", album.optString("albumtype", album.optString("album_type", album.optString("type"))))
             .takeUnless { it.all(Char::isDigit) }.orEmpty()
         val published = album.optLong("publishTime", 0L).takeIf { it > 0L }
-            ?: parseQqDateMs(album.optString("publishDate", album.optString("pubTime", album.optString("aDate"))))
+            ?: parseQqDateMs(
+                album.optString(
+                    "publishDate",
+                    album.optString("release_time", album.optString("pubTime", album.optString("aDate"))),
+                ),
+            )
         CatalogAlbum(
             id = id,
             title = title,

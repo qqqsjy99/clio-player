@@ -15,12 +15,14 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -32,6 +34,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -104,17 +107,34 @@ internal fun CloudHomeChartsRow(
     bannerTheme: HomeBannerTheme? = null,
     isBlurBg: Boolean = false,
 ) {
-    LazyRow(
-        contentPadding = contentPadding,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        items(charts, key = { it.stableKey }) { chart ->
+    if (charts.isEmpty()) return
+    val pager = rememberPagerState(pageCount = { charts.size })
+    Column(Modifier.fillMaxWidth().padding(contentPadding)) {
+        HorizontalPager(
+            state = pager,
+            modifier = Modifier.fillMaxWidth().clipToBounds(),
+            pageSpacing = 12.dp,
+            key = { charts[it].stableKey },
+        ) { index ->
             CloudHomeChartCard(
-                chart = chart,
+                chart = charts[index],
                 model = model,
                 bannerTheme = bannerTheme,
                 isBlurBg = isBlurBg,
             )
+        }
+        if (charts.size > 1) {
+            val current = pager.currentPage
+            Row(
+                Modifier.align(Alignment.CenterHorizontally).padding(top = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                repeat(charts.size) { index ->
+                    val active = index == current
+                    Box(Modifier.width(if (active) 13.dp else 5.dp).height(4.dp)
+                        .background(MiuixTheme.colorScheme.onSurface.copy(alpha = if (active) .56f else .18f), CircleShape))
+                }
+            }
         }
     }
 }
@@ -130,12 +150,7 @@ private fun CloudHomeChartCard(
     val frequency = chartFrequencyText(chart.updateFrequency.ifBlank { chart.spec.defaultFrequency })
     val dark = MiuixTheme.colorScheme.surface.luminance() < 0.5f
     val customTheme = bannerTheme?.takeIf { it.isCustom }
-    val artworkTheme = if (customTheme == null && chart.artwork.isNotBlank()) {
-        rememberHomeBannerTheme(chart.artwork).takeIf { it.isCustom }
-    } else null
-    val accentColor = customTheme?.accent
-        ?: artworkTheme?.accent
-        ?: Color(chart.spec.accentHex)
+    val accentColor = customTheme?.accent ?: Color(chart.spec.accentHex)
     val baseSurface = when {
         customTheme != null -> if (isBlurBg) {
             customTheme.cardContainer.copy(alpha = if (dark) 0.72f else 0.78f)
@@ -151,15 +166,15 @@ private fun CloudHomeChartCard(
     } else {
         lerp(baseSurface, accentColor, if (dark) 0.09f else 0.055f)
     }
-    val playBg = customTheme?.accent ?: accentColor
-    val playFg = customTheme?.onAccent ?: if (playBg.luminance() > 0.56f) Color.Black else Color.White
+    val playBg = lerp(baseSurface, accentColor, if (dark) .25f else .13f)
+    val playFg = MiuixTheme.colorScheme.onSurface
     val summaryColor = customTheme?.mutedInk ?: MiuixTheme.colorScheme.onSurfaceVariantSummary
     val rankMuted = summaryColor.copy(alpha = 0.72f)
 
     SeamlessCard(
-        modifier = Modifier.width(264.dp),
-        cornerRadius = 22.dp,
-        insideMargin = PaddingValues(13.dp),
+        modifier = Modifier.fillMaxWidth(),
+        cornerRadius = 18.dp,
+        insideMargin = PaddingValues(12.dp),
         colors = CardDefaults.defaultColors(color = tintedSurface),
         showIndication = true,
         onClick = { model.openCloudChart(chart, title) },
@@ -173,16 +188,16 @@ private fun CloudHomeChartCard(
                 chart = chart,
                 title = title,
                 artworkUri = chart.artwork,
-                modifier = Modifier.size(56.dp),
-                cornerRadius = 14.dp,
+                modifier = Modifier.size(42.dp),
+                cornerRadius = 9.dp,
                 showEditorialOverlay = false,
             )
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(
                     text = title,
                     color = MiuixTheme.colorScheme.onSurface,
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.Bold,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -190,8 +205,7 @@ private fun CloudHomeChartCard(
                     Text(
                         text = frequency,
                         color = summaryColor,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
+                        fontSize = 11.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -199,40 +213,42 @@ private fun CloudHomeChartCard(
             }
             Box(
                 modifier = Modifier
-                    .width(42.dp)
-                    .height(30.dp)
+                    .size(48.dp)
                     .clip(CircleShape)
-                    .background(playBg)
                     .clickable { model.playCloudChart(chart, title) },
                 contentAlignment = Alignment.Center,
             ) {
-                Image(
-                    painter = painterResource(R.drawable.ic_player_play),
-                    contentDescription = tr("play", "播放"),
-                    modifier = Modifier.size(12.dp),
-                    colorFilter = ColorFilter.tint(playFg),
-                )
+                Box(Modifier.size(36.dp).background(playBg, CircleShape), contentAlignment = Alignment.Center) {
+                    Image(
+                        painter = painterResource(R.drawable.ic_player_play),
+                        contentDescription = tr("play", "播放"),
+                        modifier = Modifier.size(14.dp),
+                        colorFilter = ColorFilter.tint(playFg),
+                    )
+                }
             }
         }
-        Spacer(Modifier.height(11.dp))
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Spacer(Modifier.height(8.dp))
+        Box(Modifier.fillMaxWidth().height(1.dp).background(summaryColor.copy(alpha = .13f)))
+        Spacer(Modifier.height(5.dp))
+        Column {
             if (chart.tracks.isNotEmpty()) {
                 chart.tracks.take(3).forEachIndexed { idx, track ->
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 27.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Text(
                             text = "${idx + 1}",
-                            modifier = Modifier.width(14.dp),
-                            color = if (idx == 0) accentColor else rankMuted,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.width(23.dp),
+                            color = if (idx == 0) playFg else rankMuted,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
                         )
                         Text(
                             text = track.title,
-                            modifier = Modifier.weight(1f, fill = false),
+                            modifier = Modifier.weight(1.65f),
                             color = MiuixTheme.colorScheme.onSurface,
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Medium,
@@ -241,7 +257,8 @@ private fun CloudHomeChartCard(
                         )
                         if (track.artist.isNotBlank()) {
                             Text(
-                                text = "· ${track.artist}",
+                                text = track.artist,
+                                modifier = Modifier.weight(1f),
                                 color = summaryColor,
                                 fontSize = 11.5.sp,
                                 maxLines = 1,
@@ -258,7 +275,7 @@ private fun CloudHomeChartCard(
                         else -> 0.60f
                     }
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 27.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
@@ -795,6 +812,7 @@ private fun CloudChartArtwork(
                 modifier = Modifier.fillMaxSize(),
                 cornerRadius = cornerRadius,
                 adaptIrregular = false,
+                lookupPlaceholder = false,
                 shape = shape,
             )
             if (showEditorialOverlay) {

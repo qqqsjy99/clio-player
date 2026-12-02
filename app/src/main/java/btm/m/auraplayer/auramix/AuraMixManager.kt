@@ -60,6 +60,14 @@ class AuraMixManager(
                 delay(90)
                 continue
             }
+            // A crossfade deliberately seeks into the next queue item before the
+            // current one ends. That contradicts REPEAT_MODE_ONE, so leave the
+            // transition to ExoPlayer's own single-item repeat instead.
+            if (main.repeatMode == Player.REPEAT_MODE_ONE) {
+                if (transition != null) cancelTransition()
+                delay(90)
+                continue
+            }
             val current = main.currentMediaItem
             val nextIndex = main.nextMediaItemIndex
             val next = if (nextIndex != C.INDEX_UNSET && nextIndex in 0 until main.mediaItemCount) main.getMediaItemAt(nextIndex) else null
@@ -118,7 +126,7 @@ class AuraMixManager(
     }
 
     private suspend fun begin(plan: TransitionPlan, next: MediaItem) {
-        if (transition != null || !main.isPlaying) return
+        if (transition != null || !main.isPlaying || main.repeatMode == Player.REPEAT_MODE_ONE) return
         val current = main.currentMediaItem ?: return
         runCatching {
             val base = main.volume.coerceIn(0f, 1f)

@@ -61,12 +61,18 @@ class MediaLibrary(private val context: Context) {
         val nowSec = System.currentTimeMillis() / 1000L
         val songs = indexed.audios.mapNotNull { doc ->
             currentCoroutineContext().ensureActive()
+            val mediaStoreSong = mediaStoreByPath[doc.relativePath + doc.displayName]
             if (doc.uri in pendingDownloads || doc.uri in blockedUris ||
-                mediaStoreByPath[doc.relativePath + doc.displayName]?.uri in blockedUris ||
+                mediaStoreSong?.uri in blockedUris ||
                 filenameMatcher.blocks(doc.displayName)
             ) return@mapNotNull null
             if (!acceptsFolderSong(doc.relativePath, doc.durationMs, volume, settings)) return@mapNotNull null
-            reused[doc.uri] ?: Song(
+            val added = mediaStoreSong?.added?.takeIf { it > 0L }
+                ?: previousByUri[doc.uri]?.added?.takeIf { it > 0L }
+                ?: nowSec
+            val cached = reused[doc.uri]
+            if (cached != null) return@mapNotNull if (cached.added == added) cached else cached.copy(added = added)
+            Song(
                 id = doc.stableId,
                 title = doc.title,
                 artist = doc.artist,
@@ -75,7 +81,7 @@ class MediaLibrary(private val context: Context) {
                 uri = doc.uri,
                 artwork = LocalAudioArtwork.uriFor(songUri = doc.uri, version = doc.modified),
                 relativePath = doc.relativePath,
-                added = previousByUri[doc.uri]?.added?.takeIf { it > 0 } ?: doc.modified.takeIf { it > 0 }?.div(1000L) ?: nowSec,
+                added = added,
                 track = doc.track,
                 volume = volume,
                 year = doc.year,

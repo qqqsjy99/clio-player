@@ -35,6 +35,44 @@ class QqMusicApiTest {
     }
 
     @Test
+    fun publicBannersFetchAnonymouslyAndMapOnlySupportedDestinations() {
+        reply("""{"code":0,"focus":{"code":0,"data":{"shelf":{"v_niche":[{"v_card":[
+            {"id":"82","subid":"00Album","title":"New release","cover":"http://y.qq.com/album.jpg","jumptype":10002,"miscellany":{"focusid":"12","tag":"New"}},
+            {"id":"https://y.qq.com/forest/event.html","title":"Event","cover":"https://y.qq.com/event.jpg","jumptype":3001},
+            {"id":"https://y.qq.com.example.org/event","title":"Other host","cover":"https://y.qq.com/unsafe.jpg","jumptype":3001},
+            {"id":"82","title":"Missing cover","jumptype":10002},
+            {"id":"82","title":"Duplicate cover","cover":"https://y.qq.com/album.jpg","jumptype":10002},
+            {"id":"82","title":"Unknown target","cover":"https://y.qq.com/unknown.jpg","jumptype":42}
+        ]}]}}}}""")
+        val banners = official.publicBanners()
+        assertEquals(2, banners.size)
+        val album = banners.first()
+        assertEquals(12L, album.id)
+        assertEquals(82L, album.actionId)
+        assertEquals("qq_album", album.actionType)
+        assertEquals("00Album", album.actionKey)
+        assertEquals("New", album.section)
+        assertEquals("https://y.qq.com/album.jpg", album.artwork)
+        assertEquals("url", banners.last().actionType)
+        assertEquals("https://y.qq.com/forest/event.html", banners.last().subtitle)
+        val request = server.takeRequest()
+        assertEquals("/cgi-bin/musicu.fcg", request.path)
+        assertNull(request.getHeader("Cookie"))
+        val payload = JSONObject(request.body.readUtf8())
+        assertEquals("0", payload.getJSONObject("comm").getString("uin"))
+        assertEquals(5381, payload.getJSONObject("comm").getInt("g_tk"))
+        val focus = payload.getJSONObject("focus")
+        assertEquals("music.musicHall.MusicHallPlatform", focus.getString("module"))
+        assertEquals("GetFocus", focus.getString("method"))
+    }
+
+    @Test
+    fun publicBannersTreatAnEmptyFocusShelfAsNoSection() {
+        reply("""{"code":0,"focus":{"code":0,"data":{"shelf":{"v_niche":[]}}}}""")
+        assertTrue(official.publicBanners().isEmpty())
+    }
+
+    @Test
     fun customSearchAndResolveMapSongsToQqProvider() = runBlocking {
         reply("""{"result":100,"data":{"list":[{"songid":77,"songmid":"001Mid","songname":"七里香","singer":[{"name":"周杰伦"}],"albummid":"002Alb","albumname":"七里香","interval":299}],"total":1}}""")
         val page = customApi.search("七里香")

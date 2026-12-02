@@ -531,6 +531,8 @@ class PlaybackService : MediaSessionService() {
         return WidgetPlaybackState.fromLivePlayer(player, playRequested)
     }
 
+    internal fun currentPlaybackRequest(): Boolean? = transportInstance?.isPlayRequested
+
     internal fun currentCutoutRingPlayback(): btm.m.auraplayer.ui.CutoutRingPlaybackSnapshot? {
         val player = playerInstance ?: return null
         val item = player.currentMediaItem ?: return null

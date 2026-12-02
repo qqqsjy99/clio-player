@@ -204,7 +204,7 @@ fun HomePage(
                 }
             }
             item("favorites_content") {
-                LazyRow(contentPadding = rowContentPadding, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                SnappingHomeRow(rowContentPadding, 16.dp) {
                     items(library.favorites, key = { it.key }) { song ->
                         Column(Modifier.width(LocalAuraLayout.current.homeTileWidth).clip(RoundedCornerShape(14.dp)).clickable { model.play(library.favorites, library.favorites.indexOf(song)) }) {
                             Artwork(song.artwork, Modifier.fillMaxWidth().aspectRatio(.82f))
@@ -868,7 +868,7 @@ private fun LazyListScope.homeCollections(
         }
     }
     item("${title}_content") {
-        LazyRow(contentPadding = rowContentPadding, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+        SnappingHomeRow(rowContentPadding, 16.dp) {
             items(collections.take(5), key = { it.key }) { collection -> HomeCollection(collection, artists) { model.openCollection(collection) } }
         }
     }

@@ -35,14 +35,21 @@ data class Song(
 }
 
 data class MusicCollection(val key: String, val title: String, val subtitle: String, val songs: List<Song>, val artwork: String = "")
+internal const val LOCAL_FAVORITES_COLLECTION = "local:favorites"
+
+internal fun localFavoriteSongs(songs: List<Song>, favoriteKeys: Set<String>): List<Song> =
+    if (favoriteKeys.isEmpty()) emptyList() else songs.filter { !it.cloud && it.key in favoriteKeys }
+
 data class LocalPlaylist(val id: String, val name: String, val songKeys: List<String>)
 data class MusicDirectory(val title: String, val collections: List<MusicCollection>, val artists: Boolean = false)
 
 data class CloudPlaylist(val id: Long, val name: String, val count: Int, val artwork: String, val specialType: Int = 0, val creatorId: Long = 0, val provider: String = "")
 data class CloudAccount(val userId: Long, val nickname: String, val avatar: String)
 data class CloudFollow(val userId: Long, val nickname: String, val avatar: String, val signature: String)
+data class CloudArtist(val id: Long, val name: String, val artwork: String = "", val provider: String = PROVIDER_NETEASE)
+data class QqChart(val id: Int, val title: String, val subtitle: String = "", val artwork: String = "")
 
-/** Server supplied NetEase home recommendation item; never backed by the user's playlists. */
+/** Provider-supplied home recommendation item; never backed by the user's playlists. */
 data class CloudHomeItem(
     val id: Long,
     val title: String,
@@ -53,6 +60,7 @@ data class CloudHomeItem(
     val section: String = "",
     val actionType: String = "",
     val actionId: Long = id,
+    val actionKey: String = "",
 )
 
 internal val SCAN_MINIMUM_SECONDS_RANGE = 0..120

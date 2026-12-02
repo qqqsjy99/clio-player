@@ -1,7 +1,6 @@
 package btm.m.auraplayer.ui
 
 import android.view.HapticFeedbackConstants
-import android.icu.text.Transliterator
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
@@ -33,6 +32,10 @@ import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerDefaults
+import btm.m.auraplayer.ui.navigation.TabPagerSpring
+import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -139,7 +142,7 @@ fun Artwork(
     val cachedRatio = rememberCoverAspectRatio(uri, enabled = adapt)
     var measuredRatio by remember(uri, adapt) { mutableStateOf<Float?>(null) }
     val aspectRatio = measuredRatio ?: cachedRatio
-    val request = remember(uri, context) {
+    val request = remember(uri, context, lookupPlaceholder) {
         if (uri.isBlank()) null
         else {
             // Scanning the whole Coil memory cache per row is far too expensive
@@ -154,17 +157,25 @@ fun Artwork(
         }
     }
     val effectiveShape = shape ?: if (circular) CircleShape else RoundedCornerShape(cornerRadius)
+    val colors = MiuixTheme.colorScheme
+    val placeholder = remember(colors.primaryContainer, colors.surfaceContainer) {
+        Brush.linearGradient(listOf(colors.primaryContainer, colors.surfaceContainer))
+    }
+    var imageReady by remember(uri) { mutableStateOf(false) }
     val cardModifier = (if (adapt) Modifier.fitCoverAspectRatio(aspectRatio) else Modifier.fillMaxSize())
         .clip(effectiveShape)
-        .background(Brush.linearGradient(listOf(MiuixTheme.colorScheme.primaryContainer, MiuixTheme.colorScheme.surfaceContainer)))
+        .background(placeholder)
     Box(modifier, contentAlignment = Alignment.Center) {
         Box(cardModifier, contentAlignment = Alignment.Center) {
-            Text("♫", fontSize = 28.sp, color = MiuixTheme.colorScheme.primary.copy(alpha = .7f))
+            if (!imageReady) Text("♫", fontSize = 28.sp, color = colors.primary.copy(alpha = .7f))
             if (request != null) AsyncImage(
                 model = request,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
+                onLoading = { imageReady = false },
+                onError = { imageReady = false },
                 onSuccess = { state ->
+                    imageReady = true
                     if (adapt) {
                         recordCoverAspectRatio(
                             uri,
@@ -210,6 +221,7 @@ fun SongRow(
     onLongPress: (() -> Unit)? = null,
     dragHandleModifier: Modifier = Modifier,
     outerVerticalPadding: Dp = 2.dp,
+    subtitleOverride: String? = null,
 ) {
     val layout = LocalAuraLayout.current
     val artworkSize = if (layout.tablet) 48.dp else 44.dp
@@ -218,6 +230,8 @@ fun SongRow(
     val haptics = LocalHapticFeedback.current
     val isCurrent = model.current?.key == song.key
     val showVip = song.shouldShowVipBadge(model.settings.value)
+    val subtitle = subtitleOverride ?: "${song.artist} · ${song.album}"
+    val trailingWidth = if (selectionMode) 44.dp else 84.dp
     val rowInteractionModifier = if (onLongPress != null && !selectionMode) {
         Modifier.combinedClickable(
             onClick = onClick,
@@ -316,7 +330,7 @@ fun SongRow(
                     ) {
                         if (showVip) SongVipBadge(Color(palette.accentDeep))
                         Text(
-                            "${song.artist} · ${song.album}",
+                            subtitle,
                             fontSize = 13.sp,
                             color = subColor,
                             maxLines = 1,
@@ -324,7 +338,11 @@ fun SongRow(
                         )
                     }
                 }
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    modifier = Modifier.width(trailingWidth),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.End,
+                ) {
                     Text(durationText(song.duration), fontSize = 12.sp, color = subColor)
                     TrailingActions(
                         buttonSize = 40.dp,
@@ -381,7 +399,7 @@ fun SongRow(
                     ) {
                         if (showVip) SongVipBadge(vipTint)
                         Text(
-                            "${song.artist} · ${song.album}",
+                            subtitle,
                             fontSize = 13.sp,
                             color = subColor,
                             maxLines = 1,
@@ -389,7 +407,11 @@ fun SongRow(
                         )
                     }
                 }
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    modifier = Modifier.width(trailingWidth),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.End,
+                ) {
                     Text(durationText(song.duration), fontSize = 12.sp, color = subColor)
                     TrailingActions(
                         buttonSize = 40.dp,
@@ -437,11 +459,15 @@ fun SongRow(
                 horizontalArrangement = Arrangement.spacedBy(5.dp),
             ) {
                 if (showVip) SongVipBadge(MiuixTheme.colorScheme.primary)
-                Text("${song.artist} · ${song.album}", style = MiuixTheme.textStyles.body2, color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                Text(subtitle, style = MiuixTheme.textStyles.body2, color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            modifier = Modifier.width(trailingWidth),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.End,
+        ) {
             Text(durationText(song.duration), style = MiuixTheme.textStyles.footnote2, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
             TrailingActions(
                 buttonSize = 44.dp,
@@ -468,19 +494,23 @@ internal fun LazyListScope.songRows(
     onToggleSelect: ((Song) -> Unit)? = null,
     onLongPress: ((Song) -> Unit)? = null,
 ) {
-    items(tracks.chunked(columns), key = { it.first().key }) { row ->
+    val rowCount = (tracks.size + columns - 1) / columns
+    items(count = rowCount, key = { tracks[it * columns].key }, contentType = { "songRow" }) { rowIndex ->
+        val start = rowIndex * columns
+        val end = (start + columns).coerceAtMost(tracks.size)
         Row(
             Modifier.fillMaxWidth().padding(horizontal = horizontalPadding),
             horizontalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            row.forEach { song ->
+            for (index in start until end) {
+                val song = tracks[index]
                 Box(Modifier.weight(1f)) {
                     SongRow(
                         song = song,
                         model = model,
                         onClick = {
                             if (selectionMode && onToggleSelect != null) onToggleSelect(song)
-                            else onPlay?.invoke(tracks.indexOf(song)) ?: model.play(tracks, tracks.indexOf(song))
+                            else onPlay?.invoke(index) ?: model.play(tracks, index)
                         },
                         onLongAction = onRemove?.let { { it(song) } },
                         selectionMode = selectionMode,
@@ -490,7 +520,7 @@ internal fun LazyListScope.songRows(
                     )
                 }
             }
-            repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
+            repeat(columns - (end - start)) { Spacer(Modifier.weight(1f)) }
         }
     }
 }
@@ -506,6 +536,38 @@ internal fun PermissionCard(onClick: () -> Unit) {
 }
 
 @Composable
+fun LocalLibraryPage(
+    model: AuraViewModel,
+    padding: PaddingValues,
+    pager: PagerState,
+    selectionMode: Boolean = false,
+    selectedKeys: Set<String> = emptySet(),
+    onEnterSelection: (Song) -> Unit = {},
+    onToggleSelect: (Song) -> Unit = {},
+) {
+    HorizontalPager(
+        state = pager,
+        flingBehavior = PagerDefaults.flingBehavior(pager, snapAnimationSpec = TabPagerSpring),
+        modifier = Modifier.fillMaxSize(),
+        key = { it },
+    ) { page ->
+        when (page) {
+            0 -> SongsPage(
+                model = model,
+                padding = padding,
+                selectionMode = selectionMode,
+                selectedKeys = selectedKeys,
+                onEnterSelection = onEnterSelection,
+                onToggleSelect = onToggleSelect,
+            )
+            1 -> AlbumsArtistsPage(model, padding, 0)
+            2 -> AlbumsArtistsPage(model, padding, 1)
+            else -> LocalPlaylistsPage(model, padding)
+        }
+    }
+}
+
+@Composable
 fun SongsPage(
     model: AuraViewModel,
     padding: PaddingValues,
@@ -513,7 +575,6 @@ fun SongsPage(
     selectedKeys: Set<String> = emptySet(),
     onEnterSelection: (Song) -> Unit = {},
     onToggleSelect: (Song) -> Unit = {},
-    onOpenSecondary: (Int) -> Unit = {},
 ) {
     val songs = model.sortedSongs
     val addFolder = rememberMusicFolderPicker(model)
@@ -523,20 +584,21 @@ fun SongsPage(
     val view = LocalView.current
     val context = LocalContext.current
     val pullToRefreshState = rememberPullToRefreshState(refreshThreshold = 0.18f)
-    val nameSorted = model.songSort.order == SongSort.TITLE_ASC || model.songSort.order == SongSort.TITLE_DESC
+    val nameSorted = model.songSort.order == SongSort.TITLE_ASC
     val layoutDirection = androidx.compose.ui.platform.LocalLayoutDirection.current
+    val alphabetRailInset = if (nameSorted) 8.dp else 0.dp
     val effectivePadding = if (selectionMode) {
         PaddingValues(
             start = padding.calculateStartPadding(layoutDirection),
             top = padding.calculateTopPadding(),
-            end = padding.calculateEndPadding(layoutDirection) + if (nameSorted) 30.dp else 0.dp,
+            end = padding.calculateEndPadding(layoutDirection) + alphabetRailInset,
             bottom = padding.calculateBottomPadding() + 72.dp,
         )
     } else {
         PaddingValues(
             start = padding.calculateStartPadding(layoutDirection),
             top = padding.calculateTopPadding(),
-            end = padding.calculateEndPadding(layoutDirection) + if (nameSorted) 30.dp else 0.dp,
+            end = padding.calculateEndPadding(layoutDirection) + alphabetRailInset,
             bottom = padding.calculateBottomPadding(),
         )
     }
@@ -544,15 +606,16 @@ fun SongsPage(
     // that first shows the list, so build the section list off the main thread.
     val alphabetSections by produceState(emptyList<String>(), songs, nameSorted) {
         value = if (!nameSorted) emptyList() else withContext(Dispatchers.Default) {
-            songs.map { alphabetSection(it.title) }
+            songs.map { TitleSortKey.section(it.title) }
         }
     }
     val alphabetTargets = remember(alphabetSections, columns) { AlphabetIndex.rowTargets(alphabetSections, columns) }
     val alphabetCurrent = remember(alphabetSections, columns, listState) {
         derivedStateOf {
-            alphabetSections.getOrNull((listState.firstVisibleItemIndex - 1).coerceAtLeast(0) * columns)
+            alphabetSections.getOrNull(listState.firstVisibleItemIndex.coerceAtLeast(0) * columns)
         }
     }
+    val headerInsetPx = with(LocalDensity.current) { LibraryListHeaderInset.roundToPx() }
     // Pointer moves outpace the frame clock. Keep only the newest jump and apply
     // it one frame at a time, otherwise every crossed letter forces a full list
     // remeasure and the rail lags behind the finger.
@@ -567,7 +630,7 @@ fun SongsPage(
             if (elapsedMs < 42L) delay(42L - elapsedMs)
             var target = first
             while (true) target = scrollRequests.tryReceive().getOrNull() ?: break
-            listState.scrollToItem(target)
+            listState.scrollToItem(target, -headerInsetPx)
             lastJump = System.nanoTime()
         }
     }
@@ -615,81 +678,6 @@ fun SongsPage(
             ),
         ) {
             LazyColumn(pageContentModifier(), state = listState, contentPadding = effectivePadding) {
-        item("song_categories") {
-            if (LocalAppUiStyle.current == AppUiStyle.ONE) {
-                val palette = rememberActiveOneUiPalette()
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    val items = listOf(
-                        tr("albums", "专辑") to 0,
-                        tr("artists", "艺术家") to 1,
-                        tr("playback_lists", "播放列表") to 2,
-                    )
-                    items.forEach { (label, target) ->
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(22.dp))
-                                .background(Color(palette.card))
-                                .clickable { onOpenSecondary(target) }
-                                .padding(horizontal = 10.dp, vertical = 14.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                text = label,
-                                color = Color(palette.accentDeep),
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-                }
-            } else if (LocalAppUiStyle.current == AppUiStyle.MATERIAL) {
-                val scheme = rememberActiveExpressiveScheme()
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    val items = listOf(
-                        tr("albums", "专辑") to 0,
-                        tr("artists", "艺术家") to 1,
-                        tr("playback_lists", "播放列表") to 2,
-                    )
-                    items.forEach { (label, target) ->
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(18.dp))
-                                .background(scheme.secondaryContainer)
-                                .clickable { onOpenSecondary(target) }
-                                .padding(horizontal = 10.dp, vertical = 14.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                text = label,
-                                color = scheme.onSecondaryContainer,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-                }
-            } else {
-                SeamlessCard(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp, insideMargin = PaddingValues(0.dp)) {
-                    Column {
-                        Preference(tr("albums", "专辑"), onClick = { onOpenSecondary(0) })
-                        Preference(tr("artists", "艺术家"), onClick = { onOpenSecondary(1) })
-                        Preference(tr("playback_lists", "播放列表"), onClick = { onOpenSecondary(2) })
-                    }
-                }
-            }
-        }
         if (model.selectedFolders.isEmpty()) {
             item {
                 EmptyState(
@@ -699,7 +687,7 @@ fun SongsPage(
                     onAction = addFolder,
                 )
             }
-        } else if (model.songs.isEmpty() && !model.scanning) {
+        } else if (model.songs.isEmpty() && !model.scanning && !model.restoringLocalLibrary) {
             item { EmptyState(tr("no_songs", "没有找到歌曲"), tr("check_filters", "请检查文件夹、权限与筛选设置"), tr("rescan", "重新扫描"), { model.refreshLibrary() }) }
         }
         songRows(
@@ -718,7 +706,7 @@ fun SongsPage(
                 targets = alphabetTargets,
                 current = { alphabetCurrent.value },
                 showLocate = model.current != null,
-                firstSongRow = 1,
+                firstSongRow = 0,
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
                     .offset(y = 26.dp)
@@ -740,9 +728,11 @@ fun SongsPage(
                         ).show()
                         return@AlphabetSectionBar
                     }
-                    val target = 1 + currentLocalIndex / columns
-                    listState.requestScrollToItem(target)
-                    scope.launch { settlePageHeader(pageScroll) }
+                    val target = currentLocalIndex / columns
+                    scope.launch {
+                        settlePageHeader(pageScroll)
+                        listState.scrollToItem(target, -headerInsetPx)
+                    }
                 },
             )
         }
@@ -797,17 +787,10 @@ private fun locateText(value: String): String =
 private fun locateArtists(values: List<String>): Set<String> =
     values.map(::locateText).filter(String::isNotEmpty).toSet()
 
-private val pinyinTransliterator: Transliterator? by lazy {
-    runCatching { Transliterator.getInstance("Han-Latin; Latin-ASCII") }.getOrNull()
-}
-
-private fun alphabetSection(title: String): String {
-    val trimmed = title.trim()
-    val first = trimmed.firstOrNull() ?: return "#"
-    if (first.code < 128) return AlphabetIndex.bucket(first.toString())
-    val latin = runCatching { pinyinTransliterator?.transliterate(first.toString()) }.getOrNull()
-    return AlphabetIndex.bucket(latin.orEmpty())
-}
+// The lazy viewport already starts just above the collapsed segmented tabs.
+// This extra offset clears the capsule so locate and A-Z jumps land on the
+// first fully visible row instead of underneath the floating header.
+private val LibraryListHeaderInset = 48.dp
 
 @Composable
 private fun AlphabetSectionBar(
@@ -1625,6 +1608,8 @@ internal fun CollectionPage(
     onEnterSelection: (Song) -> Unit = {},
     onToggleSelect: (Song) -> Unit = {},
     onResetSortToDefault: () -> Unit = {},
+    unifiedPlaylistId: String? = null,
+    onAddSongs: () -> Unit = {},
 ) {
     val revision = model.history.revision
     val localPlaylist = remember(collection.key, revision) { model.history.playlists().find { "playlist:${it.id}" == collection.key } }
@@ -1654,7 +1639,12 @@ internal fun CollectionPage(
     val filteredTracks = remember(tracks, searchQuery) { filterPlaylistSongs(tracks, searchQuery) }
     val isLocalUserPlaylist = localPlaylist != null
     val isOwnedCloudPlaylist = model.isOwnedNeteasePlaylist(cloud)
-    val canReorder = !filtering && sortOrder == SongSort.DEFAULT && (isLocalUserPlaylist || isOwnedCloudPlaylist)
+    val canReorder = !filtering && sortOrder == SongSort.DEFAULT && (isLocalUserPlaylist || isOwnedCloudPlaylist || unifiedPlaylistId != null)
+    val removeTrack: ((Song) -> Unit)? = when {
+        unifiedPlaylistId != null -> { song -> model.removeSongsFromCloudLibraryPlaylist(unifiedPlaylistId, setOf(song.key)) }
+        localPlaylist != null -> { song -> model.removeSongsFromLocalPlaylist(localPlaylist.id, setOf(song.key)) }
+        else -> null
+    }
 
     val coverUri = remember(collection.artwork, rawTracks) {
         collection.artwork.ifBlank { rawTracks.firstOrNull { it.artwork.isNotBlank() }?.artwork.orEmpty() }
@@ -1800,6 +1790,8 @@ internal fun CollectionPage(
             val activeCloud = currentCloud
             if (local != null) {
                 model.reorderLocalPlaylist(local.id, finalOrder.map { it.key })
+            } else if (unifiedPlaylistId != null) {
+                model.reorderCloudLibraryPlaylist(unifiedPlaylistId, finalOrder.map { it.key })
             } else if (activeCloud != null && isOwnedCloudPlaylist) {
                 model.reorderCloudPlaylist(activeCloud, finalOrder)
             }
@@ -1849,7 +1841,7 @@ internal fun CollectionPage(
 
     PullToRefresh(
         isRefreshing = isRefreshing,
-        onRefresh = { if (draggingKey == null) isRefreshing = true },
+        onRefresh = { if (draggingKey == null && unifiedPlaylistId == null) isRefreshing = true },
         modifier = Modifier.fillMaxSize(),
         pullToRefreshState = pullToRefreshState,
         contentPadding = PaddingValues(top = activeTopPadding, bottom = padding.calculateBottomPadding()),
@@ -1889,7 +1881,13 @@ internal fun CollectionPage(
                 )
             }
             if (displayTracks.isEmpty() && (cloud == null || !cloud.loading && !cloud.failed && !cloud.hasMore)) item {
-                Box(Modifier.padding(horizontal = pageMargin)) { EmptyState(tr("no_songs", "没有找到歌曲")) }
+                Box(Modifier.padding(horizontal = pageMargin)) {
+                    EmptyState(
+                        tr("no_songs", "没有找到歌曲"),
+                        action = if (unifiedPlaylistId != null && !filtering) tr("add_songs", "添加歌曲") else null,
+                        onAction = onAddSongs,
+                    )
+                }
             }
             if (listeningRank) {
                 itemsIndexed(displayTracks, key = { _, song -> "rank-${song.key}" }) { index, song ->
@@ -2063,11 +2061,7 @@ internal fun CollectionPage(
                                 if (selectionMode) onToggleSelect(song)
                                 else model.playCollection(displayTracks, index, if (filtering) null else cloud)
                             },
-                            onLongAction = localPlaylist?.let { playlist ->
-                                {
-                                    model.removeSongsFromLocalPlaylist(playlist.id, setOf(song.key))
-                                }
-                            },
+                            onLongAction = removeTrack?.let { remove -> { remove(song) } },
                             selectionMode = selectionMode,
                             selected = song.key in selectedKeys,
                             showDragHandle = true,
@@ -2083,11 +2077,7 @@ internal fun CollectionPage(
                     model = model,
                     columns = columns,
                     horizontalPadding = pageMargin,
-                    onRemove = localPlaylist?.let { playlist ->
-                        { song ->
-                            model.removeSongsFromLocalPlaylist(playlist.id, setOf(song.key))
-                        }
-                    },
+                    onRemove = removeTrack,
                     onPlay = { model.playCollection(displayTracks, it, if (filtering) null else cloud) },
                     selectionMode = selectionMode,
                     selectedKeys = selectedKeys,
@@ -2161,6 +2151,7 @@ internal fun CollectionPage(
         }
     }
     if (addToPlaylist && localPlaylist != null) PlaylistSongPicker(model, localPlaylist, onDismissAddToPlaylist)
+    if (addToPlaylist && unifiedPlaylistId != null) CloudPlaylistTrackPicker(model, unifiedPlaylistId, rawTracks, onDismissAddToPlaylist)
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -2260,11 +2251,37 @@ fun LocalPlaylistsPage(model: AuraViewModel, padding: PaddingValues) {
     val revision = model.history.revision
     val playlists = remember(revision) { model.history.playlists() }
     val songByKey = remember(model.songs) { model.songs.associateBy { it.key } }
+    val favoriteKeys = model.history.favorites()
+    val favorites = remember(model.songs, favoriteKeys) { localFavoriteSongs(model.songs, favoriteKeys) }
+    val favoriteTitle = tr("local_my_favorites", "我的喜欢")
     var creating by remember { mutableStateOf(false) }
     var name by rememberSaveable { mutableStateOf("") }
     var editing by remember { mutableStateOf<LocalPlaylist?>(null) }
     var deletion by remember { mutableStateOf<LocalPlaylist?>(null) }
     LazyColumn(pageContentModifier(), contentPadding = padding, verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        item(LOCAL_FAVORITES_COLLECTION) {
+            val colors = MiuixTheme.colorScheme
+            SeamlessCard(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
+                Row(
+                    Modifier.fillMaxWidth().clickable {
+                        model.openCollection(MusicCollection(LOCAL_FAVORITES_COLLECTION, favoriteTitle, "", favorites))
+                    }.padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        Modifier.size(50.dp).background(colors.primaryContainer, RoundedCornerShape(ListArtworkCornerRadius)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Image(painterResource(R.drawable.ic_player_favorite_on), null, Modifier.size(23.dp), colorFilter = ColorFilter.tint(colors.onPrimaryContainer))
+                    }
+                    Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
+                        Text(favoriteTitle, fontWeight = FontWeight.SemiBold)
+                        Text("${favorites.size} ${tr("song_count", "首歌曲")}", style = MiuixTheme.textStyles.body2, color = colors.onSurfaceVariantSummary)
+                    }
+                    Image(MiuixIcons.Regular.ChevronForward, null, Modifier.size(18.dp), colorFilter = ColorFilter.tint(colors.onSurfaceVariantSummary))
+                }
+            }
+        }
         run {
             items(playlists, key = { it.id }) { playlist ->
                 val tracks = playlist.songKeys.mapNotNull(songByKey::get)

@@ -12,6 +12,10 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerDefaults
+import androidx.compose.foundation.pager.rememberPagerState
+import btm.m.auraplayer.ui.navigation.TabPagerSpring
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -44,7 +48,9 @@ import btm.m.auraplayer.AuraApplication
 import btm.m.auraplayer.AuraViewModel
 import btm.m.auraplayer.BuildConfig
 import btm.m.auraplayer.data.PROVIDER_QQ
+import btm.m.auraplayer.data.LOCAL_FAVORITES_COLLECTION
 import btm.m.auraplayer.data.SongSort
+import btm.m.auraplayer.data.localFavoriteSongs
 import btm.m.auraplayer.data.netease
 import btm.m.auraplayer.update.AppUpdateManager
 import btm.m.auraplayer.update.UpdateInfo
@@ -400,7 +406,11 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
     val saveableTabs = rememberSaveableStateHolder()
     val rootTabsAvailable = pages.isEmpty() &&
         secondaryProgress < .01f && !playerOpen && playerExpansion < .01f && bannerOverviewRequest == null
-    val mainTabInputEnabled = !searchVisible && rootTabsAvailable
+    val rootTabIds = if (model.cloudEnabled) listOf(0, 1, 2) else listOf(0, 2)
+    val rootSlot = rootTabIds.indexOf(selected.intValue).coerceAtLeast(0)
+    val rootMotion = remember(rootTabIds) {
+        btm.m.auraplayer.ui.navigation.RootTabMotion(scope, rootSlot, rootTabIds.size)
+    }
     CompositionLocalProvider(LocalSeamlessNavigation provides seamless, LocalDialogBackdrop provides backdrop,
         LocalLyricShareTransition provides lyricShareTransition,
         LocalTagEditorExitGuard provides tagEditorExitGuard,
@@ -443,20 +453,61 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                 Box(pageBlurModifier) {
                 Box(pageBackdropModifier) {
                 Box(Modifier.fillMaxSize().blur(baseBlur.dp)) {
-                    AnimatedContent(targetState = selected.intValue, transitionSpec = {
-                        val direction = forwardDirection * if (targetState >= initialState) 1 else -1
-                        val motion = tween<IntOffset>(180, easing = AuraNavigationEase)
-                        val incoming = fadeIn(tween(140)) + slideInHorizontally(motion) { direction * it / 32 }
-                        val outgoing = fadeOut(tween(140, delayMillis = 40)) + slideOutHorizontally(motion) { -direction * it / 40 }
-                        (incoming togetherWith outgoing).apply { targetContentZIndex = 1f }.using(null)
-                    }, modifier = Modifier.fillMaxSize(), label = "mainTabNavigation") { tab ->
+                    btm.m.auraplayer.ui.navigation.RootTabPages(rootMotion, rootSlot, forwardDirection, surface) { slot ->
+                        val tab = rootTabIds[slot]
                         saveableTabs.SaveableStateProvider(tab) {
+                            val cloudHomePager = if (tab == 0) {
+                                rememberPagerState(
+                                    initialPage = if (settings.homeSplitSource == "qq") 1 else 0,
+                                    pageCount = { 2 },
+                                )
+                            } else {
+                                null
+                            }
+                            val cloudHubPager = if (tab == 1) {
+                                rememberPagerState(
+                                    initialPage = when (settings.cloudSource) {
+                                        "netease" -> 1
+                                        "qq" -> 2
+                                        else -> 0
+                                    },
+                                    pageCount = { 3 },
+                                )
+                            } else {
+                                null
+                            }
+                            val localLibraryPager = if (tab == 2) {
+                                rememberPagerState(pageCount = { 4 })
+                            } else {
+                                null
+                            }
+                            val cloudHomePage = cloudHomePager?.currentPage ?: 0
                             val activeHomeTarget = when {
                                 tab != 0 -> null
                                 settings.cloudDisabled || settings.homeContent == "local" -> btm.m.auraplayer.data.HomeBannerTarget.LOCAL
                                 settings.homeContent == "netease" -> btm.m.auraplayer.data.HomeBannerTarget.NETEASE
                                 settings.homeContent == "qq" -> btm.m.auraplayer.data.HomeBannerTarget.QQ
-                                else -> btm.m.auraplayer.data.HomeBannerTarget.LOCAL
+                                settings.homeContent == "split" && cloudHomePage == 1 -> btm.m.auraplayer.data.HomeBannerTarget.QQ
+                                else -> btm.m.auraplayer.data.HomeBannerTarget.NETEASE
+                            }
+                            LaunchedEffect(cloudHomePager) {
+                                val pager = cloudHomePager ?: return@LaunchedEffect
+                                snapshotFlow { pager.settledPage }.collect { page ->
+                                    val current = model.settings.value
+                                    if (current.cloudDisabled || current.homeContent != "split") return@collect
+                                    val content = if (page == 1) "qq" else "netease"
+                                    if (current.homeSplitSource != content) {
+                                        model.updateSettings { it.copy(homeSplitSource = content) }
+                                    }
+                                }
+                            }
+                            LaunchedEffect(cloudHomePager, settings.homeSplitSource, settings.homeContent, settings.cloudDisabled) {
+                                val pager = cloudHomePager ?: return@LaunchedEffect
+                                if (settings.cloudDisabled || settings.homeContent != "split") return@LaunchedEffect
+                                val target = if (settings.homeSplitSource == "qq") 1 else 0
+                                if (!pager.isScrollInProgress && pager.currentPage != target) {
+                                    pager.animateScrollToPage(target, animationSpec = TabPagerSpring)
+                                }
                             }
                             val activeBannerConfig = activeHomeTarget?.let { settings.bannerConfig(it) }
                             val activeStyleConfig = activeBannerConfig?.let { it.styleConfig(it.style) }
@@ -470,9 +521,9 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                             } else {
                                 null
                             }
-                            val localSongs = model.sortedSongs
+                            val localSongs = if (tab == 2) model.sortedSongs else emptyList()
                             val selectedLocalSongs = remember(localSongs, localSelectedKeys) {
-                                localSongs.filter { it.key in localSelectedKeys }
+                                if (localSelectedKeys.isEmpty()) emptyList() else localSongs.filter { it.key in localSelectedKeys }
                             }
                             val localToolbarBottomPadding = settings.navigationOffsetDp.coerceAtLeast(0).dp +
                                 PlayerNavigationGeometry.barHeight +
@@ -506,6 +557,50 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                                         else if (tab == 2) SongsToolbarMenu(model) {
                                             localSelectionMode = true
                                             localSelectedKeys = emptySet()
+                                        }
+                                    },
+                                    header = {
+                                        if (tab == 0 && cloudHomePager != null &&
+                                            !settings.cloudDisabled && settings.homeContent == "split"
+                                        ) {
+                                            SoftGlassHeaderTabs(
+                                                tabs = listOf(
+                                                    tr("netease", "网易云音乐"),
+                                                    tr("qq_music", "QQ音乐"),
+                                                ),
+                                                selected = cloudHomePager.settledPage,
+                                                pager = cloudHomePager,
+                                                onSelected = { index ->
+                                                    scope.launch { cloudHomePager.animateScrollToPage(index, animationSpec = TabPagerSpring) }
+                                                },
+                                            )
+                                        } else if (tab == 1 && cloudHubPager != null) {
+                                            SoftGlassHeaderTabs(
+                                                tabs = listOf(
+                                                    tr("cloud_general_section", "通用"),
+                                                    tr("netease", "网易云音乐"),
+                                                    tr("qq_music", "QQ音乐"),
+                                                ),
+                                                selected = cloudHubPager.settledPage,
+                                                pager = cloudHubPager,
+                                                onSelected = { index ->
+                                                    scope.launch { cloudHubPager.animateScrollToPage(index, animationSpec = TabPagerSpring) }
+                                                },
+                                            )
+                                        } else if (tab == 2 && localLibraryPager != null) {
+                                            SoftGlassHeaderTabs(
+                                                tabs = listOf(
+                                                    tr("songs", "单曲"),
+                                                    tr("albums", "专辑"),
+                                                    tr("artists", "艺术家"),
+                                                    tr("local_playlists_tab", "歌单列表"),
+                                                ),
+                                                selected = localLibraryPager.settledPage,
+                                                pager = localLibraryPager,
+                                                onSelected = { index ->
+                                                    scope.launch { localLibraryPager.animateScrollToPage(index, animationSpec = TabPagerSpring) }
+                                                },
+                                            )
                                         }
                                     },
                                     floatingToolbarPosition = ToolbarPosition.BottomCenter,
@@ -560,8 +655,14 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                                     }
                                     val immersiveTop = if (immersiveHomeBanner) padding.calculateTopPadding() else 0.dp
                                     when (tab) {
-                                        0 -> when (if (settings.cloudDisabled) "local" else settings.homeContent) {
-                                            "netease" -> CloudHomePage(
+                                        0 -> when {
+                                            settings.cloudDisabled || settings.homeContent == "local" || cloudHomePager == null -> HomePage(
+                                                model = model,
+                                                padding = homeContentPadding,
+                                                requestPermission = requestPermission,
+                                                immersiveTopPadding = immersiveTop,
+                                            )
+                                            settings.homeContent == "netease" -> CloudHomePage(
                                                 model = model,
                                                 padding = homeContentPadding,
                                                 login = { open("login") },
@@ -570,33 +671,59 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                                                 immersiveTopPadding = immersiveTop,
                                                 onReport = { open("cloud_report") },
                                             )
-                                            "qq" -> QqHomePage(model, homeContentPadding, { open("qq_login") }, immersiveTop)
-                                            else -> HomePage(
+                                            settings.homeContent == "qq" -> QqHomePage(model, homeContentPadding, { open("qq_login") }, immersiveTop)
+                                            else -> HorizontalPager(
+                                                state = cloudHomePager,
+                                                flingBehavior = PagerDefaults.flingBehavior(cloudHomePager, snapAnimationSpec = TabPagerSpring),
+                                                modifier = Modifier.fillMaxSize(),
+                                                key = { it },
+                                            ) { page ->
+                                                if (page == 0) {
+                                                    CloudHomePage(
+                                                        model = model,
+                                                        padding = homeContentPadding,
+                                                        login = { open("login") },
+                                                        onRecommended = { open("cloud_recommended") },
+                                                        onCharts = { open("cloud_charts") },
+                                                        immersiveTopPadding = immersiveTop,
+                                                        onReport = { open("cloud_report") },
+                                                    )
+                                                } else {
+                                                    QqHomePage(model, homeContentPadding, { open("qq_login") }, immersiveTop)
+                                                }
+                                            }
+                                        }
+                                        1 -> if (cloudHubPager != null) {
+                                            CloudHubPage(
                                                 model = model,
-                                                padding = homeContentPadding,
-                                                requestPermission = requestPermission,
-                                                immersiveTopPadding = immersiveTop,
+                                                padding = contentPadding,
+                                                pager = cloudHubPager,
+                                                login = { open("login") },
+                                                loginQq = { open("qq_login") },
+                                                openFollows = { open("cloud_follows") },
+                                                openLibrary = { kind -> open("cloud_library:$kind") },
+                                                openReport = { open("cloud_report") },
                                             )
                                         }
-                                        1 -> CloudHubPage(model, contentPadding, { open("login") }, { open("qq_login") }, { open("cloud_follows") }, { open("cloud_report") })
-                                        2 -> SongsPage(
-                                            model = model,
-                                            padding = contentPadding,
-                                            selectionMode = localSelectionMode,
-                                            selectedKeys = localSelectedKeys,
-                                            onEnterSelection = { song ->
-                                                localSelectionMode = true
-                                                localSelectedKeys = localSelectedKeys + song.key
-                                            },
-                                            onToggleSelect = { song ->
-                                                localSelectedKeys = if (song.key in localSelectedKeys) {
-                                                    localSelectedKeys - song.key
-                                                } else {
-                                                    localSelectedKeys + song.key
-                                                }
-                                            },
-                                        ) { secondary ->
-                                            open(when (secondary) { 0 -> "albums"; 1 -> "artists"; else -> "localPlaylists" })
+                                        2 -> if (localLibraryPager != null) {
+                                            LocalLibraryPage(
+                                                model = model,
+                                                padding = contentPadding,
+                                                pager = localLibraryPager,
+                                                selectionMode = localSelectionMode,
+                                                selectedKeys = localSelectedKeys,
+                                                onEnterSelection = { song ->
+                                                    localSelectionMode = true
+                                                    localSelectedKeys = localSelectedKeys + song.key
+                                                },
+                                                onToggleSelect = { song ->
+                                                    localSelectedKeys = if (song.key in localSelectedKeys) {
+                                                        localSelectedKeys - song.key
+                                                    } else {
+                                                        localSelectedKeys + song.key
+                                                    }
+                                                },
+                                            )
                                         }
                                     }
                                 }
@@ -683,8 +810,10 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                     },
                     searchExitProgress = materialChromeExit,
                     tabsEnabled = rootTabsAvailable,
+                    rootMotion = rootMotion,
                     onTabSelected = { tab ->
                         searchOpen = false
+                        rootMotion.settle(rootTabIds.indexOf(tab))
                         selected.intValue = tab
                     })
                 Box(
@@ -827,6 +956,10 @@ private fun DetailPage(route: String, model: AuraViewModel, back: () -> Unit, op
     var reportTab by rememberSaveable { mutableIntStateOf(0) }
     var reportRefreshNonce by rememberSaveable { mutableIntStateOf(0) }
     var chartsTab by rememberSaveable { mutableIntStateOf(0) }
+    val cloudLibraryPager = if (route.startsWith("cloud_library")) {
+        rememberPagerState(initialPage = cloudLibraryTabFor(route.substringAfter(':', "")), pageCount = { CloudLibraryPlaylistTab + 1 })
+    } else null
+    val cloudLibraryScope = rememberCoroutineScope()
     val tagEditorExitGuard = LocalTagEditorExitGuard.current
     val destination = route.takeIf { it.startsWith("collection:") }?.substringAfter(':')?.toLongOrNull()?.let(model::collectionDestination)
     val albumInfoDestination = route.takeIf { it.substringBefore(':') in setOf("albumInfo", "artistInfo", "artistSongs", "artistAlbums", "artistSingles") }?.substringAfter(':')?.toLongOrNull()?.let(model::collectionDestination)
@@ -837,10 +970,24 @@ private fun DetailPage(route: String, model: AuraViewModel, back: () -> Unit, op
         route.startsWith("collection:") -> "collection"
         route.startsWith("spatial_cover_preview:") -> "spatial_cover_preview"
         route.startsWith("home_order:") -> "home_order"
+        route.startsWith("cloud_library") -> "cloud_library"
         route.substringBefore(':') in setOf("albumInfo", "artistInfo", "artistSongs", "artistAlbums", "artistSingles") -> route.substringBefore(':')
         else -> route
     }
-    val collection = destination?.collection ?: albumInfoDestination?.collection
+    val chartsPager = if (page == "cloud_charts") {
+        rememberPagerState(initialPage = chartsTab, pageCount = { 5 })
+    } else null
+    LaunchedEffect(chartsPager) {
+        val pager = chartsPager ?: return@LaunchedEffect
+        snapshotFlow { pager.settledPage }.collect { chartsTab = it }
+    }
+    val originalCollection = destination?.collection ?: albumInfoDestination?.collection
+    val collection = if (originalCollection?.key == LOCAL_FAVORITES_COLLECTION) {
+        val favoriteKeys = model.history.favorites()
+        remember(originalCollection, model.songs, favoriteKeys) {
+            originalCollection.copy(songs = localFavoriteSongs(model.songs, favoriteKeys))
+        }
+    } else originalCollection
     val catalog = collection?.isCatalog() == true
     val app = LocalContext.current.applicationContext as AuraApplication
     val nowPlayingConfig by app.nowPlaying.state.collectAsState()
@@ -900,6 +1047,7 @@ private fun DetailPage(route: String, model: AuraViewModel, back: () -> Unit, op
         "cloud_recommended" -> tr("recommended_playlists", "推荐歌单")
         "cloud_charts" -> tr("charts", "排行榜")
         "cloud_follows" -> tr("my_follows", "我的关注")
+        "cloud_library" -> tr("cloud_library", "云端资料库")
         "cloud_report" -> tr("listening_report", "听歌报告")
         "downloads" -> tr("downloaded_music", "已下载的音乐")
         "audio_effects" -> tr("audio_effects", "音效")
@@ -995,6 +1143,7 @@ private fun DetailPage(route: String, model: AuraViewModel, back: () -> Unit, op
         }
     } else null
     val isLocalUserPlaylist = localPlaylist != null
+    val unifiedPlaylistId = effectiveCollection?.key?.takeIf { it.startsWith("cloudplaylist:") }?.substringAfter(':')
     val isOwnedCloudPlaylist = playlistPage && model.isOwnedNeteasePlaylist(playlistCloud)
     val isDailyCollection = effectiveCollection?.key == "cloud:daily"
     val playlistVisibleByKey = remember(model.songs) { model.songs.associateBy { it.key } }
@@ -1014,7 +1163,7 @@ private fun DetailPage(route: String, model: AuraViewModel, back: () -> Unit, op
         playlistSortOrder.applyToPlaylist(playlistRawTracks)
     }
     val playlistCoverUri = if (playlistPage && effectiveCollection != null) {
-        remember(effectiveCollection.key, effectiveCollection.artwork, destination?.cloud?.songs, model.songs, playlistRevision) {
+        remember(effectiveCollection, destination?.cloud?.songs, model.songs, playlistRevision) {
             resolvePlaylistCoverUri(model, effectiveCollection, destination?.cloud)
         }
     } else ""
@@ -1072,6 +1221,7 @@ private fun DetailPage(route: String, model: AuraViewModel, back: () -> Unit, op
                 PlaylistToolbarMenu(
                     model = model,
                     isLocalUserPlaylist = isLocalUserPlaylist,
+                    isUnifiedPlaylist = unifiedPlaylistId != null,
                     cloud = playlistCloud,
                     isDailyCollection = isDailyCollection,
                     tracks = playlistDisplayedTracks,
@@ -1093,7 +1243,7 @@ private fun DetailPage(route: String, model: AuraViewModel, back: () -> Unit, op
                 val showDownload = playlistCloud?.playlist?.provider != PROVIDER_QQ &&
                     (playlistCloud != null || playlistDisplayedTracks.any { it.netease })
                 val downloadEnabled = selectedPlaylistSongs.any { it.netease }
-                val showDelete = isLocalUserPlaylist || isOwnedCloudPlaylist
+                val showDelete = isLocalUserPlaylist || isOwnedCloudPlaylist || unifiedPlaylistId != null
                 SongMultiSelectFloatingToolbar(
                     visible = playlistSelectionMode,
                     hasTracks = playlistDisplayedTracks.isNotEmpty(),
@@ -1143,7 +1293,7 @@ private fun DetailPage(route: String, model: AuraViewModel, back: () -> Unit, op
                     listOf(tr("report_day", "日"), tr("report_week", "周"), tr("report_month", "月"), tr("report_year", "年")),
                     reportTab,
                 ) { reportTab = it }
-                "cloud_charts" -> SoftGlassHeaderTabs(
+                "cloud_charts" -> if (chartsPager != null) SoftGlassHeaderTabs(
                     tabs = listOf(
                         tr("charts_tab_all", "全部"),
                         tr("charts_group_featured", "精选榜"),
@@ -1151,10 +1301,22 @@ private fun DetailPage(route: String, model: AuraViewModel, back: () -> Unit, op
                         tr("charts_group_global", "全球榜"),
                         tr("charts_group_language", "语种榜"),
                     ),
-                    selected = chartsTab,
+                    selected = chartsPager.settledPage,
+                    pager = chartsPager,
                     widthScale = 1f,
-                    scrollable = true,
-                ) { chartsTab = it }
+                ) { index -> cloudLibraryScope.launch { chartsPager.animateScrollToPage(index, animationSpec = TabPagerSpring) } }
+                "cloud_library" -> if (cloudLibraryPager != null) SoftGlassHeaderTabs(
+                    tabs = listOf(
+                        tr("recently_played_short", "最近"),
+                        tr("liked_songs_short", "喜欢"),
+                        tr("albums", "专辑"),
+                        tr("artists", "艺人"),
+                        tr("playlists_short", "歌单"),
+                    ),
+                    selected = cloudLibraryPager.settledPage,
+                    pager = cloudLibraryPager,
+                    widthScale = 1f,
+                ) { index -> cloudLibraryScope.launch { cloudLibraryPager.animateScrollToPage(index, animationSpec = TabPagerSpring) } }
                 "collection" -> if (playlistSearchSupported) {
                     Column(Modifier.fillMaxWidth()) {
                         if (destination?.cloud?.source == "rank") {
@@ -1197,6 +1359,10 @@ private fun DetailPage(route: String, model: AuraViewModel, back: () -> Unit, op
                     onConfirm = {
                         if (localPlaylist != null) {
                             model.removeSongsFromLocalPlaylist(localPlaylist.id, selectedPlaylistSongs.mapTo(hashSetOf()) { it.key })
+                            playlistConfirmDelete = false
+                            closePlaylistSelection()
+                        } else if (unifiedPlaylistId != null) {
+                            model.removeSongsFromCloudLibraryPlaylist(unifiedPlaylistId, selectedPlaylistSongs.mapTo(hashSetOf()) { it.key })
                             playlistConfirmDelete = false
                             closePlaylistSelection()
                         } else if (playlistCloud != null && isOwnedCloudPlaylist) {
@@ -1287,8 +1453,23 @@ private fun DetailPage(route: String, model: AuraViewModel, back: () -> Unit, op
             "switch_user" -> SwitchUserPage(model, contentPadding)
             "qq_switch_user" -> SwitchUserPage(model, contentPadding, isQq = true)
             "cloud_recommended" -> CloudRecommendedPage(model, contentPadding)
-            "cloud_charts" -> CloudChartsPage(model, contentPadding, chartsTab)
+            "cloud_charts" -> if (chartsPager != null) HorizontalPager(
+                state = chartsPager,
+                flingBehavior = PagerDefaults.flingBehavior(chartsPager, snapAnimationSpec = TabPagerSpring),
+                modifier = Modifier.fillMaxSize(),
+                key = { it },
+            ) { tab ->
+                CloudChartsPage(model, contentPadding, tab)
+            }
             "cloud_follows" -> CloudFollowsPage(model, contentPadding)
+            "cloud_library" -> if (cloudLibraryPager != null) HorizontalPager(
+                state = cloudLibraryPager,
+                flingBehavior = PagerDefaults.flingBehavior(cloudLibraryPager, snapAnimationSpec = TabPagerSpring),
+                modifier = Modifier.fillMaxSize(),
+                key = { it },
+            ) { tab ->
+                CloudLibraryPage(model, contentPadding, tab, active = isActive && cloudLibraryPager.settledPage == tab)
+            }
             "cloud_report" -> NeteaseListenReportPage(model, contentPadding, reportTab, reportRefreshNonce) { open("login") }
             "downloads" -> DownloadedMusicPage(model, contentPadding)
             "audio_effects" -> AudioEffectsPage(contentPadding, isActive, open)
@@ -1343,6 +1524,8 @@ private fun DetailPage(route: String, model: AuraViewModel, back: () -> Unit, op
                     bannerTheme = playlistHeroTheme,
                     addToPlaylist = playlistAddSongs,
                     onDismissAddToPlaylist = { playlistAddSongs = false },
+                    unifiedPlaylistId = unifiedPlaylistId,
+                    onAddSongs = { playlistAddSongs = true },
                     sortOrder = playlistSortOrder,
                     selectionMode = playlistSelectionMode,
                     selectedKeys = playlistSelectedKeys,
@@ -1412,6 +1595,7 @@ internal fun AuraBottomBar(selected: MutableIntState, model: AuraViewModel, back
     onSearch: () -> Unit,
     navigationStyle: String = model.settings.value.navigation, searchExitProgress: Float = 0f,
     tabsEnabled: Boolean = secondaryProgress < .01f,
+    rootMotion: btm.m.auraplayer.ui.navigation.RootTabMotion? = null,
     onTabSelected: (Int) -> Unit = { selected.intValue = it }) {
     val settings = model.settings.value
     val liquid = navigationStyle == "liquid_glass"
@@ -1447,7 +1631,10 @@ internal fun AuraBottomBar(selected: MutableIntState, model: AuraViewModel, back
         }.blur(if (navExit < .999f) (navExit * 10f).dp else 0.dp).drawWithContent {
             if (navExit < .999f) drawContent()
         }) {
-            CompositionLocalProvider(btm.m.auraplayer.ui.navigation.LocalMainNavigationEnabled provides tabsEnabled) {
+            CompositionLocalProvider(
+                btm.m.auraplayer.ui.navigation.LocalMainNavigationEnabled provides tabsEnabled,
+                btm.m.auraplayer.ui.navigation.LocalRootTabMotion provides rootMotion,
+            ) {
                 CustomNavigation(view, tabs = labels.mapIndexed { index, label -> HostTab(label, "aura.${tabIds[index]}") {
                     if (tabsEnabled) onTabSelected(tabIds[index])
                 } }, selectedIndex = navSelected, blurRadius = if (liquid) 3 else 18, labelMode = settings.labels,

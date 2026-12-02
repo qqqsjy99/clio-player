@@ -8,6 +8,18 @@ class HomeLibraryTest {
         Song(id, "Track $id", "Artist $artist", "Album $album", albumId = album, artistId = artist,
             uri = "content://media/$volume/audio/media/$id", added = added, track = id.toInt(), volume = volume)
 
+    @Test fun fixedFavoritesIncludeOnlyLikedSongsThatAreStillInTheLocalLibrary() {
+        val local = song(1, 10, 20)
+        val unliked = song(2, 10, 20)
+        val missing = song(3, 10, 20)
+        val online = local.copy(cloud = true, provider = PROVIDER_QQ)
+        val library = listOf(unliked, local, online)
+        val savedKeys = setOf(local.key, missing.key, online.key)
+
+        assertEquals(listOf(local), localFavoriteSongs(library, savedKeys))
+        assertTrue(localFavoriteSongs(library, savedKeys - local.key).isEmpty())
+    }
+
     @Test fun recentSectionsUseAddedDateAndIncludeTheFullAlbum() {
         val old = song(1, 10, 20, 500)
         val new = song(2, 10, 20, 2500)

@@ -1,6 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 package btm.m.auraplayer.ui
 
+import androidx.compose.foundation.gestures.snapping.SnapPosition
+import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.ui.draw.clipToBounds
+
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
@@ -55,6 +61,7 @@ import btm.m.auraplayer.data.HomeBannerTarget
 import btm.m.auraplayer.data.HomeSectionTarget
 import btm.m.auraplayer.data.LocalBannerStyle
 import btm.m.auraplayer.data.MusicCollection
+import btm.m.auraplayer.data.QqChart
 import btm.m.auraplayer.data.Song
 import btm.m.auraplayer.data.cloudSection
 import com.kyant.backdrop.backdrops.layerBackdrop
@@ -99,10 +106,12 @@ internal fun CloudHomePage(
     var homeRefresh by remember { mutableIntStateOf(0) }
     LaunchedEffect(user?.userId, homeRefresh) { model.refreshCloudHome(force = homeRefresh > 0) }
     val recentSongs = model.cloudRecentSongs
-    val playlists = model.cloudRecommendedPlaylists.filter { it.section == "recommended" }
-    val feature = model.cloudRecommendedPlaylists.filter { it.section == "daily" || it.section == "feature" }
-    val radar = model.cloudRecommendedPlaylists.filter { it.section == "radar" }
-    val albums = model.cloudDiscoverAlbums.ifEmpty { model.cloudHomeItems.filter { it.kind == "album" } }
+    val recommendations = model.cloudRecommendedPlaylists
+    val playlists = remember(recommendations) { recommendations.filter { it.section == "recommended" } }
+    val feature = remember(recommendations) { recommendations.filter { it.section == "daily" || it.section == "feature" } }
+    val radar = remember(recommendations) { recommendations.filter { it.section == "radar" } }
+    val homeItems = model.cloudHomeItems
+    val albums = model.cloudDiscoverAlbums.ifEmpty { remember(homeItems) { homeItems.filter { it.kind == "album" } } }
     val charts = model.cloudHomeCharts
     val singles = key(user?.userId) {
         rememberCloudSingles(shuffleOnRefresh = false) { refresh, previous ->
@@ -169,7 +178,7 @@ internal fun CloudHomePage(
                                 CloudHomeHeader(tr("today_for_you", "今日精选"))
                             }
                         }
-                        LazyRow(contentPadding = rowContentPadding, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        SnappingHomeRow(rowContentPadding, 12.dp) {
                             itemsIndexed(spotlightCards, key = { _, card -> card.key }) { index, card ->
                                 if (index < 3) {
                                     CloudDailySpotlightTile(card)
@@ -257,7 +266,7 @@ internal fun CloudHomePage(
                             }
                         }
                         Box(Modifier.padding(horizontal = itemHorizontalPadding)) {
-                            CloudHomeBannerStack(model.cloudPublicBanners, model)
+                            CloudHomeBannerStack(model.cloudPublicBanners, model, aspectRatio = 2.7f)
                         }
                     }
                 }
@@ -408,29 +417,120 @@ internal fun QqHomePage(
                 }
             }
         }
-        if (singles != null) {
-            val qqHomeLayout = settings.homeLayout(HomeSectionTarget.QQ)
-            val qqRenderedSections = qqHomeLayout.order.filter { it !in qqHomeLayout.hidden }
+        val qqHomeLayout = settings.homeLayout(HomeSectionTarget.QQ)
+        val qqRenderedSections = qqHomeLayout.order.filter { sectionId ->
+            if (sectionId in qqHomeLayout.hidden) return@filter false
+            when (sectionId) {
+                "singles" -> singles != null
+                "banners" -> model.qqPublicBanners.isNotEmpty()
+                "playlists" -> recommended.isNotEmpty()
+                "new_songs" -> model.qqNewSongs.isNotEmpty()
+                "hot_playlists" -> model.qqHotPlaylists.isNotEmpty()
+                "new_albums" -> model.qqNewAlbums.isNotEmpty()
+                "charts" -> model.qqCharts.isNotEmpty()
+                else -> false
+            }
+        }
+        if (qqRenderedSections.isNotEmpty()) {
             qqRenderedSections.forEachIndexed { visibleIndex, sectionId ->
-                val showTitle = visibleIndex > 0
+                val showTitle = true
                 when (sectionId) {
-                    "singles" -> item("qq_singles") {
-                        CloudSinglesSection(
-                            model = model,
-                            state = singles,
-                            horizontalPadding = itemHorizontalPadding,
-                            accentOverride = activeBannerTheme?.takeIf { it.isCustom }?.accent,
-                            showTitle = showTitle,
-                        )
+                    "singles" -> {
+                        val state = singles ?: return@forEachIndexed
+                        item("qq_singles") {
+                            CloudSinglesSection(
+                                model = model,
+                                state = state,
+                                horizontalPadding = itemHorizontalPadding,
+                                accentOverride = activeBannerTheme?.takeIf { it.isCustom }?.accent,
+                                showTitle = showTitle,
+                            )
+                        }
+                    }
+                    "banners" -> item("qq_banners") {
+                        Box(Modifier.padding(horizontal = itemHorizontalPadding)) {
+                            CloudHomeBannerStack(model.qqPublicBanners, model, aspectRatio = 2.5f)
+                        }
+                    }
+                    "new_songs" -> item("qq_new_songs") {
+                        val songs = model.qqNewSongs.take(15)
+                        val accent = activeBannerTheme?.takeIf { it.isCustom }?.accent
+                            ?: MiuixTheme.colorScheme.primary
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Box(Modifier.padding(horizontal = itemHorizontalPadding)) {
+                                CloudHomeHeader(tr("new_song_feed", "新歌速递"))
+                            }
+                            PopularSongStrip(
+                                songs = songs,
+                                model = model,
+                                margin = itemHorizontalPadding,
+                                accent = accent,
+                                subtitle = { it.artist },
+                            ) { index -> model.play(songs, index) }
+                        }
+                    }
+                    "hot_playlists" -> item("qq_hot_playlists") {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Box(Modifier.padding(horizontal = itemHorizontalPadding)) {
+                                CloudHomeHeader(tr("hot_playlists", "精选热门歌单"))
+                            }
+                            SnappingHomeRow(rowContentPadding, 12.dp) {
+                                items(model.qqHotPlaylists.take(12), key = { it.id }) { playlist ->
+                                    CloudFeatureCard(playlist.name, playlist.artwork, Modifier.width(142.dp)) {
+                                        model.openCloudPlaylist(playlist)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    "new_albums" -> item("qq_new_albums") {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Box(Modifier.padding(horizontal = itemHorizontalPadding)) {
+                                CloudHomeHeader(tr("new_albums", "新碟上架"))
+                            }
+                            SnappingHomeRow(rowContentPadding, 14.dp) {
+                                items(model.qqNewAlbums.take(12), key = { it.id }) { album ->
+                                    Column(
+                                        Modifier.width(122.dp).clickable { model.openQqAlbum(album) },
+                                    ) {
+                                        Artwork(album.artwork, Modifier.fillMaxWidth().aspectRatio(1f))
+                                        Text(
+                                            album.title,
+                                            Modifier.padding(top = 8.dp),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            style = MiuixTheme.textStyles.body2,
+                                        )
+                                        Text(
+                                            album.artist,
+                                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                            fontSize = 12.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    "charts" -> item("qq_charts") {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Box(Modifier.padding(horizontal = itemHorizontalPadding)) {
+                                CloudHomeHeader(tr("qq_charts", "QQ音乐排行榜"))
+                            }
+                            SnappingHomeRow(rowContentPadding, 12.dp) {
+                                items(model.qqCharts, key = { it.id }) { chart ->
+                                    QqChartCard(chart, Modifier.width(160.dp)) { model.openQqChart(chart) }
+                                }
+                            }
+                        }
                     }
                     "playlists" -> item("qq_playlists") {
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            if (showTitle) {
-                                Box(Modifier.padding(horizontal = itemHorizontalPadding)) {
-                                    CloudHomeHeader(tr("recommended_playlists", "推荐歌单"))
-                                }
+                            Box(Modifier.padding(horizontal = itemHorizontalPadding)) {
+                                CloudHomeHeader(tr("recommended_playlists", "推荐歌单"))
                             }
-                            LazyRow(contentPadding = rowContentPadding, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            SnappingHomeRow(rowContentPadding, 12.dp) {
                                 items(recommended.take(12), key = { it.id }) { playlist ->
                                     CloudFeatureCard(playlist.name, playlist.artwork, Modifier.width(142.dp)) { model.openCloudPlaylist(playlist) }
                                 }
@@ -442,6 +542,39 @@ internal fun QqHomePage(
         } else if (model.qqLoading || model.qqFailed) item("qq_loading") {
             Box(Modifier.padding(horizontal = itemHorizontalPadding)) {
                 CloudPagingFooter(model.qqLoading, model.qqFailed, model::refreshQq)
+            }
+        }
+    }
+}
+
+@Composable
+private fun QqChartCard(chart: QqChart, modifier: Modifier, onClick: () -> Unit) {
+    Box(modifier.height(154.dp).clip(RoundedCornerShape(18.dp)).clickable(onClick = onClick)) {
+        Artwork(chart.artwork, Modifier.fillMaxSize(), cornerRadius = 18.dp, adaptIrregular = false)
+        Box(
+            Modifier.fillMaxSize().background(
+                Brush.verticalGradient(
+                    listOf(Color.Transparent, Color.Transparent, Color.Black.copy(alpha = .82f)),
+                ),
+            ),
+        )
+        Column(Modifier.align(Alignment.BottomStart).padding(13.dp)) {
+            Text(
+                chart.title,
+                color = Color.White,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (chart.subtitle.isNotBlank()) {
+                Text(
+                    chart.subtitle,
+                    color = Color.White.copy(alpha = .78f),
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
     }
@@ -498,7 +631,7 @@ private fun ListeningReportCapsuleButton(
 }
 
 @Composable
-private fun CloudHomeHeader(
+internal fun CloudHomeHeader(
     title: String,
     arrow: Boolean = false,
     accentOverride: Color? = null,
@@ -812,12 +945,28 @@ private fun CloudFeatureCard(title: String, artwork: String, modifier: Modifier,
 }
 
 @Composable
+internal fun SnappingHomeRow(
+    contentPadding: PaddingValues = PaddingValues(0.dp),
+    itemSpacing: Dp = 15.dp,
+    content: LazyListScope.() -> Unit,
+) {
+    val state = rememberLazyListState()
+    LazyRow(
+        modifier = Modifier.fillMaxWidth().padding(contentPadding).clipToBounds(),
+        state = state,
+        flingBehavior = rememberSnapFlingBehavior(state, SnapPosition.Start),
+        horizontalArrangement = Arrangement.spacedBy(itemSpacing),
+        content = content,
+    )
+}
+
+@Composable
 private fun CloudHomeItemRow(
     items: List<CloudHomeItem>,
     model: AuraViewModel,
     contentPadding: PaddingValues = PaddingValues(0.dp),
 ) {
-    LazyRow(contentPadding = contentPadding, horizontalArrangement = Arrangement.spacedBy(15.dp)) {
+    SnappingHomeRow(contentPadding) {
         items(items, key = { "home-${it.kind}-${it.id}" }) { item ->
             Column(Modifier.width(124.dp).clickable { model.openCloudHomeItem(item) }) {
                 Artwork(item.artwork, Modifier.fillMaxWidth().aspectRatio(1f))
@@ -829,7 +978,7 @@ private fun CloudHomeItemRow(
 }
 
 @Composable
-private fun CloudHomeBannerStack(items: List<CloudHomeItem>, model: AuraViewModel) {
+private fun CloudHomeBannerStack(items: List<CloudHomeItem>, model: AuraViewModel, aspectRatio: Float) {
     if (items.isEmpty()) return
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -876,7 +1025,6 @@ private fun CloudHomeBannerStack(items: List<CloudHomeItem>, model: AuraViewMode
     )
 
     val safeIndex = index % items.size
-    val cardHeight = 150.dp
     val topBuffer = 4.dp * peek + 8.dp * dragFan
     val bottomBuffer = 6.dp * peek + 18.dp * dragFan
     val indicatorHeight = 20.dp * peek
@@ -891,6 +1039,7 @@ private fun CloudHomeBannerStack(items: List<CloudHomeItem>, model: AuraViewMode
                 .fillMaxWidth()
                 .padding(bottom = bottomBuffer),
         ) {
+            val cardHeight = maxWidth / aspectRatio
             val cardWidthPx = with(density) { maxWidth.coerceAtLeast(120.dp).toPx() }
             val swipeThresholdPx = with(density) { 56.dp.toPx() }
             val exitDistancePx = cardWidthPx * 1.15f
@@ -933,6 +1082,7 @@ private fun CloudHomeBannerStack(items: List<CloudHomeItem>, model: AuraViewMode
                                             items = items,
                                             initialIndex = safeIndex,
                                             sourceBounds = liveBounds,
+                                            aspectRatio = aspectRatio,
                                             onSelectIndex = { selectedIdx ->
                                                 index = selectedIdx.coerceIn(0, items.lastIndex)
                                                 recentlySwitched = true
@@ -1197,31 +1347,43 @@ internal fun CloudHomeBannerCard(item: CloudHomeItem, modifier: Modifier = Modif
         val badge = item.section.takeIf { it.isNotBlank() }
         val showTitleLine = item.title.isNotBlank() && item.title != badge && item.title.length > 8
         Box(Modifier.fillMaxSize().layerBackdrop(tagBackdrop)) {
-            Artwork(item.artwork, Modifier.fillMaxSize(), cornerRadius = 18.dp)
+            Artwork(
+                item.artwork,
+                Modifier.fillMaxSize(),
+                cornerRadius = 0.dp,
+                adaptIrregular = false,
+                lookupPlaceholder = false,
+            )
             if (showTitleLine) {
                 Box(
                     Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
-                        .height(64.dp)
-                        .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.65f)))),
+                        .fillMaxHeight(0.4f)
+                        .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.58f)))),
                 )
             }
         }
-        if (showTitleLine) {
-            Text(
-                text = item.title,
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .padding(start = 14.dp, end = if (badge != null) 76.dp else 14.dp, bottom = 12.dp),
-                color = Color.White,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                fontWeight = FontWeight.Bold,
-            )
-        }
-        val tag = badge ?: item.title.takeIf { it.isNotBlank() && !showTitleLine }
-        if (tag != null) {
+        Row(
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (showTitleLine) {
+                Text(
+                    text = item.title,
+                    modifier = Modifier.weight(1f),
+                    color = Color.White,
+                    fontSize = 13.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            } else {
+                Spacer(Modifier.weight(1f))
+            }
+            val tag = badge ?: item.title.takeIf { it.isNotBlank() && !showTitleLine }
+            if (tag == null) return@Row
             val tagShape = RoundedCornerShape(999.dp)
             val tagBgModifier = if (LocalAdvancedMaterialEnabled.current) {
                 Modifier.drawPlainBackdrop(
@@ -1238,8 +1400,7 @@ internal fun CloudHomeBannerCard(item: CloudHomeItem, modifier: Modifier = Modif
             }
             Box(
                 Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(10.dp)
+                    .widthIn(max = 112.dp)
                     .clip(tagShape)
                     .then(tagBgModifier)
                     .padding(horizontal = 9.dp, vertical = 3.dp),
@@ -1259,7 +1420,7 @@ internal fun CloudHomeBannerCard(item: CloudHomeItem, modifier: Modifier = Modif
 
 @Composable
 private fun CloudPlaylistRow(playlists: List<CloudPlaylist>, model: AuraViewModel) {
-    LazyRow(horizontalArrangement = Arrangement.spacedBy(15.dp)) {
+    SnappingHomeRow {
         items(playlists, key = { it.id }) { playlist ->
             Column(Modifier.width(124.dp).clickable { model.openCloudPlaylist(playlist) }) {
                 Artwork(playlist.artwork, Modifier.fillMaxWidth().aspectRatio(1f))
@@ -1271,7 +1432,7 @@ private fun CloudPlaylistRow(playlists: List<CloudPlaylist>, model: AuraViewMode
 
 @Composable
 private fun CloudAlbumRow(albums: List<CatalogAlbum>, model: AuraViewModel) {
-    LazyRow(horizontalArrangement = Arrangement.spacedBy(15.dp)) {
+    SnappingHomeRow {
         items(albums, key = { it.id }) { album ->
             Column(Modifier.width(124.dp).clickable { model.openCatalogAlbum(album) }) {
                 Artwork(album.artwork, Modifier.fillMaxWidth().aspectRatio(1f))

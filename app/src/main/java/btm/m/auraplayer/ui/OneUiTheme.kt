@@ -82,7 +82,9 @@ import androidx.compose.ui.layout.VerticalAlignmentLine
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -95,6 +97,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import btm.m.auraplayer.ui.navigation.DampedDragAnimation
 import btm.m.auraplayer.ui.navigation.LocalMainNavigationEnabled
+import btm.m.auraplayer.ui.navigation.LocalRootTabMotion
+import btm.m.auraplayer.ui.navigation.HeaderTabMotion
 import btm.m.auraplayer.ui.navigation.performLightNavigationTick
 import btm.m.auraplayer.ui.navigation.HostTab
 import btm.m.auraplayer.ui.player.PlayerExpressiveColors
@@ -742,12 +746,14 @@ internal fun OneUiSegmentedTabs(
     tabs: List<String>,
     selected: Int,
     scrollable: Boolean = false,
+    motion: HeaderTabMotion,
+    dragModifier: Modifier,
     onSelected: (Int) -> Unit,
 ) {
     if (tabs.isEmpty()) return
     val palette = rememberActiveOneUiPalette()
     val haptics = LocalHapticFeedback.current
-    val currentIndex = selected.coerceIn(0, tabs.lastIndex)
+    val currentIndex = motion.previewIndex
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -766,11 +772,8 @@ internal fun OneUiSegmentedTabs(
             ) {
                 tabs.forEachIndexed { index, title ->
                     val isSelected = index == currentIndex
-                    val bg by animateColorAsState(
-                        targetValue = if (isSelected) Color(palette.segmentThumb) else Color.Transparent,
-                        animationSpec = tween(180),
-                        label = "oneTabItemBg",
-                    )
+                    val thumb = Color(palette.segmentThumb)
+                    val bg = thumb.copy(alpha = thumb.alpha * motion.weight(index))
                     Box(
                         modifier = Modifier
                             .height(34.dp)
@@ -809,21 +812,17 @@ internal fun OneUiSegmentedTabs(
             ) {
                 val slotWidth = maxWidth / tabs.size
                 val slotPx = with(density) { slotWidth.toPx() }
-                val animatedOffset by animateDpAsState(
-                    targetValue = slotWidth * currentIndex,
-                    animationSpec = oneUiSpring(),
-                    label = "oneSegmentThumbX",
-                )
+                val direction = if (LocalLayoutDirection.current == LayoutDirection.Ltr) 1f else -1f
                 Box(
                     Modifier
-                        .offset { IntOffset(animatedOffset.roundToPx(), 0) }
                         .width(slotWidth)
                         .fillMaxHeight()
+                        .graphicsLayer { translationX = slotPx * motion.position * direction }
                         .shadow(1.dp, CircleShape, clip = false)
                         .clip(CircleShape)
                         .background(Color(palette.segmentThumb), CircleShape)
                 )
-                Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.fillMaxSize().then(dragModifier), verticalAlignment = Alignment.CenterVertically) {
                     tabs.forEachIndexed { index, title ->
                         val isSelected = index == currentIndex
                         Box(
@@ -884,7 +883,11 @@ internal fun OneUiNavigationBar(
     val latestSelected by rememberUpdatedState(currentSelected)
     val navigationEnabled = LocalMainNavigationEnabled.current
     val quickTap = navigationEnabled != null
-    val dragAnimation = remember(tabCount, quickTap) {
+    val rootMotion = LocalRootTabMotion.current
+    val isLtr = LocalLayoutDirection.current == LayoutDirection.Ltr
+    val layoutSign = if (isLtr || !quickTap) 1f else -1f
+    fun fingerSlot(width: Int, x: Float): Float = (if (isLtr || !quickTap) x else width - x) * tabCount / width.coerceAtLeast(1)
+    val dragAnimation = remember(tabCount, quickTap, view, isLtr, rootMotion) {
         DampedDragAnimation(
             animationScope = scope,
             initialValue = currentSelected.toFloat(),
@@ -893,7 +896,10 @@ internal fun OneUiNavigationBar(
             initialScale = 1f,
             pressedScale = 0.97f,
             quickTap = quickTap,
-            onDown = { _, _ -> if (quickTap) view.performLightNavigationTick() },
+            rootMotion = rootMotion,
+            onDown = { size, pos ->
+                previewTab(fingerSlot(size.width, pos.x).toInt())
+            },
             onDragStopped = {
                 val target = targetValue.roundToInt().coerceIn(0, tabCount - 1)
                 animateToValue(target.toFloat())
@@ -908,26 +914,27 @@ internal fun OneUiNavigationBar(
             },
             awaitTargetBeforeRelease = false,
             followFingerImmediately = true,
-            onDragStarted = { size, pos ->
+            onDragStarted = if (quickTap) null else { size, pos ->
                 val slot = size.width.toFloat() / tabCount
                 if (slot > 0f) updateValue((pos.x / slot - .5f).coerceIn(0f, (tabCount - 1).toFloat()))
             },
+            onDragPosition = if (quickTap) { size, pos -> updateValue(fingerSlot(size.width, pos.x) - .5f) } else null,
             onTap = { size, pos ->
-                val slot = size.width.toFloat() / tabCount
-                if (slot > 0f) {
-                    val target = (pos.x / slot).toInt().coerceIn(0, tabCount - 1)
-                    selectOnTap(target.toFloat())
+                if (size.width > 0) {
+                    val target = fingerSlot(size.width, pos.x).toInt().coerceIn(0, tabCount - 1)
+                    animateToValue(target.toFloat())
                     if (target != latestSelected) {
                         if (!quickTap) view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
                         latestTabs[target].onClick()
                     }
+                    if (quickTap) view.performLightNavigationTick()
                 }
             },
             onDragCancelled = { animateToValue(latestSelected.toFloat()) },
         )
     }
     LaunchedEffect(dragAnimation, currentSelected) {
-        if (!dragAnimation.isDragging) dragAnimation.animateToValue(currentSelected.toFloat())
+        dragAnimation.syncToValue(currentSelected.toFloat())
     }
     val containerColor = Color(palette.card)
     val pillColor = Color(palette.chip)
@@ -958,7 +965,7 @@ internal fun OneUiNavigationBar(
                     .width(tabWidth)
                     .fillMaxHeight()
                     .graphicsLayer {
-                        translationX = dragAnimation.value * tabWidthPx
+                        translationX = dragAnimation.value * tabWidthPx * layoutSign
                         scaleX = dragAnimation.scaleX
                         scaleY = dragAnimation.scaleY
                     }
@@ -974,9 +981,10 @@ internal fun OneUiNavigationBar(
                             .weight(1f)
                             .fillMaxHeight()
                             .clickable(interactionSource = null, indication = null, role = Role.Tab) {
-                                if (index != latestSelected) {
-                                    if (!quickTap) view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
-                                    dragAnimation.selectOnTap(index.toFloat())
+                                if (navigationEnabled != false && index != latestSelected) {
+                                    if (quickTap) view.performLightNavigationTick()
+                                    else view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+                                    dragAnimation.animateToValue(index.toFloat())
                                     latestTabs[index].onClick()
                                 }
                             },

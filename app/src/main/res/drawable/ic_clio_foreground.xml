@@ -4,7 +4,7 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <group android:scaleX="0.069" android:scaleY="0.069" android:translateX="-16.656" android:translateY="14.532">
+    <group android:scaleX="0.069" android:scaleY="0.069" android:translateX="-16.656" android:translateY="16.4">
         <path android:pathData="@string/clio_icon_ring_path" android:strokeColor="@color/clio_icon_ink"
             android:strokeWidth="51" android:strokeLineCap="round" />
         <path android:pathData="@string/clio_icon_play_path" android:strokeColor="@color/clio_icon_ink"

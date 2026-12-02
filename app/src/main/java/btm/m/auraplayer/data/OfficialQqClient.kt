@@ -2,6 +2,7 @@ package btm.m.auraplayer.data
 
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -117,13 +118,14 @@ internal class OfficialQqClient(
         }
     }
 
-    private fun musicu(blocks: Map<String, JSONObject>): JSONObject {
-        val session = QqSession(cookie())
+    private fun musicu(blocks: Map<String, JSONObject>, authenticated: Boolean = true): JSONObject {
+        val requestCookie = if (authenticated) cookie() else ""
+        val session = QqSession(requestCookie)
         val payload = JSONObject().put("comm", JSONObject().apply {
             put("ct", 24)
             put("cv", 0)
             put("format", "json")
-            put("uin", effectiveUin(session))
+            put("uin", if (authenticated) effectiveUin(session) else "0")
             put("g_tk", session.gtk())
             put("g_tk_new_20200303", session.gtk(modern = true))
         })
@@ -132,7 +134,7 @@ internal class OfficialQqClient(
             .header("Referer", "https://y.qq.com/")
             .header("Origin", "https://y.qq.com")
             .header("User-Agent", ua)
-            .apply { cookie().takeIf { it.isNotBlank() }?.let { header("Cookie", it) } }
+            .apply { if (requestCookie.isNotBlank()) header("Cookie", requestCookie) }
             .build()
         client.newCall(request).execute().use { response ->
             if (!response.isSuccessful) throw CloudApiException(response.code, "HTTP ${response.code}")
@@ -234,6 +236,54 @@ internal class OfficialQqClient(
         return CloudPage(items, items.size, false, items.size)
     }
 
+    fun publicBanners(): List<CloudHomeItem> {
+        val focus = musicu(mapOf("focus" to JSONObject().apply {
+            put("module", "music.musicHall.MusicHallPlatform")
+            put("method", "GetFocus")
+            put("param", JSONObject())
+        }), authenticated = false).optJSONObject("focus") ?: throw IOException("INVALID_RESPONSE")
+        val code = focus.optInt("code")
+        if (code != 0) throw CloudApiException(code, "QQ API $code")
+        val niches = focus.optJSONObject("data")?.optJSONObject("shelf")?.optJSONArray("v_niche")
+            ?: return emptyList()
+        return buildList {
+            for (nicheIndex in 0 until niches.length()) {
+                val cards = niches.optJSONObject(nicheIndex)?.optJSONArray("v_card") ?: continue
+                for (cardIndex in 0 until cards.length()) {
+                    val card = cards.optJSONObject(cardIndex) ?: continue
+                    val cover = card.optString("cover").https().toHttpUrlOrNull()
+                        ?.takeIf { it.isHttps } ?: continue
+                    val target = card.optString("id")
+                    val albumId = target.toLongOrNull()?.takeIf { it > 0L } ?: 0L
+                    val albumMid = card.optString("subid").takeIf { it.matches(qqAlbumMidPattern) }.orEmpty()
+                    val url = if (card.optInt("jumptype") == 3001) {
+                        target.toHttpUrlOrNull()?.takeIf {
+                            it.isHttps && it.username.isEmpty() && it.password.isEmpty() &&
+                                (it.host == "qq.com" || it.host.endsWith(".qq.com"))
+                        }
+                    } else null
+                    val action = when {
+                        card.optInt("jumptype") == 10002 && albumId > 0L -> "qq_album"
+                        url != null -> "url"
+                        else -> continue
+                    }
+                    val metadata = card.optJSONObject("miscellany")
+                    add(CloudHomeItem(
+                        id = metadata?.optLong("focusid")?.takeIf { it > 0L } ?: (size + 1L),
+                        title = card.optString("title").ifBlank { "QQ Music" },
+                        subtitle = url?.toString().orEmpty(),
+                        artwork = cover.toString(),
+                        kind = "banner",
+                        section = metadata?.optString("tag").orEmpty(),
+                        actionType = action,
+                        actionId = albumId,
+                        actionKey = albumMid,
+                    ))
+                }
+            }
+        }.distinctBy { it.artwork }.take(12)
+    }
+
     fun recommendedPlaylists(): List<CloudPlaylist> {
         val url = "$cOrigin/splcloud/fcgi-bin/fcg_get_diss_by_tag.fcg?picmid=1&rnd=${System.currentTimeMillis()}&g_tk=5381&loginUin=0&hostUin=0&format=json&inCharset=utf8&outCharset=utf-8&notice=0&platform=yqq.json&needNewCode=0&categoryId=10000000&sortId=5&sin=0&ein=29"
         val json = getJson(url)
@@ -249,6 +299,130 @@ internal class OfficialQqClient(
                 provider = PROVIDER_QQ,
             )
         }.filter { it.id > 0 }
+    }
+
+    fun hotPlaylists(): List<CloudPlaylist> {
+        val resp = musicu(mapOf("req_0" to JSONObject().apply {
+            put("module", "playlist.HotRecommendServer")
+            put("method", "get_hot_recommend")
+            put("param", JSONObject().apply {
+                put("cmd", 2)
+                put("sin", 0)
+                put("num", 12)
+            })
+        }))
+        val data = resp.optJSONObject("req_0")?.optJSONObject("data")
+            ?: resp.optJSONObject("recomPlaylist")?.optJSONObject("data")
+            ?: return emptyList()
+        val list = data.optJSONArray("v_hot") ?: JSONArray()
+        return (0 until list.length()).mapNotNull { i ->
+            val o = list.optJSONObject(i) ?: return@mapNotNull null
+            val id = o.optLong("content_id", o.optLong("dissid", o.optLong("tid")))
+            if (id <= 0L) return@mapNotNull null
+            CloudPlaylist(
+                id = id,
+                name = o.optString("title").ifBlank { o.optString("dissname") },
+                count = o.optInt("song_count", o.optInt("songnum", 0)),
+                artwork = o.optString("cover", o.optString("imgurl")).https(),
+                provider = PROVIDER_QQ,
+            )
+        }.distinctBy { it.id }
+    }
+
+    fun newSongs(parseSongs: (JSONArray) -> List<Song>): List<Song> {
+        val resp = musicu(mapOf("req_0" to JSONObject().apply {
+            put("module", "newsong.NewSongServer")
+            put("method", "get_new_song_info")
+            put("param", JSONObject().apply {
+                put("type", 5)
+                put("num", 30)
+            })
+        }))
+        val data = resp.optJSONObject("req_0")?.optJSONObject("data") ?: return emptyList()
+        val array = data.optJSONArray("songlist") ?: data.optJSONArray("songList") ?: JSONArray()
+        return parseSongs(array).distinctBy { it.key }
+    }
+
+    fun newAlbums(parseAlbums: (JSONArray) -> List<CatalogAlbum>): List<CatalogAlbum> {
+        val resp = musicu(mapOf("req_0" to JSONObject().apply {
+            put("module", "newalbum.NewAlbumServer")
+            put("method", "get_new_album_info")
+            put("param", JSONObject().apply {
+                put("area", 1)
+                put("sin", 0)
+                put("num", 12)
+            })
+        }))
+        val data = resp.optJSONObject("req_0")?.optJSONObject("data") ?: return emptyList()
+        val array = data.optJSONArray("albums") ?: data.optJSONArray("albumlist") ?: JSONArray()
+        return parseAlbums(array).distinctBy { it.id }
+    }
+
+    fun charts(): List<QqChart> {
+        val resp = musicu(mapOf("req_0" to JSONObject().apply {
+            put("module", "musicToplist.ToplistInfoServer")
+            put("method", "GetAll")
+            put("param", JSONObject())
+        }))
+        val data = resp.optJSONObject("req_0")?.optJSONObject("data")
+            ?: resp.optJSONObject("topList")?.optJSONObject("data")
+            ?: return emptyList()
+        val groups = data.optJSONArray("group") ?: return emptyList()
+        val charts = mutableListOf<QqChart>()
+        for (g in 0 until groups.length()) {
+            val toplist = groups.optJSONObject(g)?.optJSONArray("toplist") ?: continue
+            for (i in 0 until toplist.length()) {
+                val o = toplist.optJSONObject(i) ?: continue
+                val id = o.optInt("topId", o.optInt("topIdNew", 0))
+                val title = o.optString("title").ifBlank { o.optString("musichallTitle") }
+                if (id <= 0 || title.isBlank()) continue
+                val artwork = o.optString("frontPicUrl")
+                    .ifBlank { o.optString("mbFrontPicUrl") }
+                    .ifBlank { o.optString("mbHeadPicUrl") }
+                    .ifBlank { o.optString("headPicUrl") }
+                    .https()
+                charts += QqChart(
+                    id = id,
+                    title = title,
+                    subtitle = o.optString("updateTips").ifBlank { o.optString("titleDetail") },
+                    artwork = artwork,
+                )
+            }
+        }
+        return charts.distinctBy { it.id }.take(10)
+    }
+
+    fun chartSongs(
+        topId: Int,
+        offset: Int,
+        pageSize: Int,
+        parseSongs: (JSONArray) -> List<Song>,
+    ): CloudPage<Song> {
+        val resp = musicu(mapOf("req_0" to JSONObject().apply {
+            put("module", "musicToplist.ToplistInfoServer")
+            put("method", "GetDetail")
+            put("param", JSONObject().apply {
+                put("topId", topId)
+                put("offset", offset)
+                put("num", pageSize)
+                put("period", "")
+            })
+        }))
+        val data = resp.optJSONObject("req_0")?.optJSONObject("data") ?: return CloudPage(emptyList(), offset, false, 0)
+        val array = data.optJSONArray("songInfoList")
+            ?: data.optJSONObject("data")?.optJSONArray("song")
+            ?: data.optJSONArray("songlist")
+            ?: JSONArray()
+        val songs = parseSongs(array).distinctBy { it.key }
+        val nested = data.optJSONObject("data")
+        val total = data.optInt("totalNum", nested?.optInt("totalNum", 0) ?: 0)
+        val nextOffset = offset + songs.size
+        return CloudPage(
+            items = songs,
+            nextOffset = nextOffset,
+            hasMore = songs.isNotEmpty() && (total <= 0 || nextOffset < total),
+            total = total.takeIf { it > 0 },
+        )
     }
 
     fun playlistSongs(id: Long, parseSongs: (JSONArray) -> List<Song>): CloudPage<Song> {
@@ -462,6 +636,8 @@ internal class OfficialQqClient(
             put("param", param)
         }))
     }
+
+    private val qqAlbumMidPattern = Regex("[A-Za-z0-9]{1,32}")
 
     private fun String.https() = if (startsWith("http://")) "https://" + removePrefix("http://") else this
 }

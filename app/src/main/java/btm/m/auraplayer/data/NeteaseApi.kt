@@ -282,6 +282,23 @@ class NeteaseApi(
         }
     }
 
+    /** Artists followed by the current NetEase account. */
+    suspend fun followedArtists(): List<CloudArtist> = withContext(Dispatchers.IO) {
+        val artists = requestBlocking("artist/sublist", mapOf("limit" to "100", "offset" to "0"))
+            .optJSONArray("data") ?: JSONArray()
+        (0 until artists.length()).mapNotNull { index ->
+            val item = artists.optJSONObject(index) ?: return@mapNotNull null
+            val id = item.optLong("id")
+            val name = item.optString("name")
+            if (id <= 0L || name.isBlank()) null else CloudArtist(
+                id = id,
+                name = name,
+                artwork = item.optString("picUrl").replaceFirst("http://", "https://"),
+                provider = PROVIDER_NETEASE,
+            )
+        }
+    }
+
     /** Curated new/discover albums for the NetEase home page. */
     suspend fun discoverAlbums(limit: Int = 16): List<CloudHomeItem> = withContext(Dispatchers.IO) {
         fun parseAlbumHomeItems(response: JSONObject?): List<CloudHomeItem> {

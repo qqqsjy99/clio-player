@@ -8,6 +8,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
@@ -23,6 +24,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import btm.m.auraplayer.ui.navigation.NavigationMaterial
+import btm.m.auraplayer.ui.navigation.headerTabDragModifier
+import btm.m.auraplayer.ui.navigation.rememberHeaderTabMotion
 import com.kyant.backdrop.drawBackdrop
 import com.kyant.backdrop.effects.*
 import com.kyant.backdrop.highlight.Highlight
@@ -37,6 +40,9 @@ internal data class SoftGlassHeaderTabsColors(
     val selectedContent: Color,
     val unselectedContent: Color,
 )
+
+/** Fixed content height keeps the glass capsule from expanding inside scaffold top bars. */
+internal val SoftGlassHeaderTabRowHeight = 44.dp
 
 internal fun resolveSoftGlassHeaderTabsColors(
     surface: Color,
@@ -64,12 +70,14 @@ internal fun SoftGlassHeaderTabs(
     navigationStyle: String = "",
     material: NavigationMaterial? = null,
     surfaceAlpha: Float? = null,
+    pager: PagerState? = null,
     onSelected: (Int) -> Unit,
 ) = SoftGlassHeaderTabs(
     tabs, selected, 1f,
     navigationStyle = navigationStyle,
     material = material,
     surfaceAlpha = surfaceAlpha,
+    pager = pager,
     onSelected = onSelected,
 )
 
@@ -83,15 +91,25 @@ internal fun SoftGlassHeaderTabs(
     navigationStyle: String = "",
     material: NavigationMaterial? = null,
     surfaceAlpha: Float? = null,
+    pager: PagerState? = null,
     onSelected: (Int) -> Unit,
 ) {
+    if (tabs.isEmpty()) return
+    val motion = rememberHeaderTabMotion(selected, tabs.size, pager)
+    val dragModifier = headerTabDragModifier(motion, selected, tabs.size, scrollable, onSelected)
+    val select: (Int) -> Unit = { index ->
+        motion.settle(index)
+        onSelected(index)
+    }
     when (LocalAppUiStyle.current) {
         AppUiStyle.MATERIAL -> {
             MaterialExpressiveSegmentedTabs(
                 tabs = tabs,
                 selected = selected,
                 scrollable = scrollable,
-                onSelected = onSelected,
+                motion = motion,
+                dragModifier = dragModifier,
+                onSelected = select,
             )
             return
         }
@@ -100,7 +118,9 @@ internal fun SoftGlassHeaderTabs(
                 tabs = tabs,
                 selected = selected,
                 scrollable = scrollable,
-                onSelected = onSelected,
+                motion = motion,
+                dragModifier = dragModifier,
+                onSelected = select,
             )
             return
         }
@@ -148,8 +168,12 @@ internal fun SoftGlassHeaderTabs(
     ) else Modifier.background(surfaceTint.copy(alpha = surfaceAlpha ?: 1f), shape)
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val tabsWidth = ((maxWidth - LocalAuraLayout.current.pageMargin * 2).coerceAtLeast(0.dp) * widthScale).coerceAtMost(maxWidth) * finalWidthScale
+        // Height is explicit: this header lives inside a scaffold top bar whose
+        // max height is the whole page. fillMaxSize() here made the glass capsule
+        // grow into a full-page overlay whenever Hyper style was active.
+        val tabRowHeight = SoftGlassHeaderTabRowHeight
         BoxWithConstraints(Modifier.align(Alignment.Center).width(tabsWidth).padding(vertical = 8.dp).clip(shape)) {
-        Box(Modifier.fillMaxSize().drawWithContent {
+        Box(Modifier.fillMaxWidth().height(tabRowHeight).drawWithContent {
             drawContent()
             if (scrollable) {
                 val fade = 32.dp.toPx()
@@ -171,27 +195,21 @@ internal fun SoftGlassHeaderTabs(
                 .then(glass),
         )
         Row(
-            Modifier.fillMaxWidth().height(53.dp * 0.93f * 0.97f * 0.92f).padding(4.dp).then(if (scrollable) Modifier.horizontalScroll(rememberScrollState()) else Modifier),
+            Modifier.fillMaxWidth().height(tabRowHeight).padding(4.dp).then(dragModifier)
+                .then(if (scrollable) Modifier.horizontalScroll(rememberScrollState()) else Modifier),
             horizontalArrangement = Arrangement.spacedBy(0.dp),
         ) {
             tabs.forEachIndexed { index, label ->
-                val active = index == selected
-                val tabBackground by animateColorAsState(
-                    if (active) colors.selectedContainer else Color.Transparent,
-                    tween(220, easing = FastOutSlowInEasing),
-                    label = "tabContainer$index",
-                )
-                val tabTextColor by animateColorAsState(
-                    if (active) colors.selectedContent else colors.unselectedContent,
-                    tween(220, easing = FastOutSlowInEasing),
-                    label = "tabText$index",
-                )
+                val active = index == motion.previewIndex
+                val weight = motion.weight(index)
+                val tabBackground = colors.selectedContainer.copy(alpha = colors.selectedContainer.alpha * weight)
+                val tabTextColor = lerp(colors.unselectedContent, colors.selectedContent, weight)
                 Box(
                     (if (scrollable) Modifier.width(80.dp) else Modifier.weight(1f))
                         .fillMaxHeight()
                         .clip(shape)
                         .background(tabBackground)
-                        .clickable { onSelected(index) },
+                        .clickable { select(index) },
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(

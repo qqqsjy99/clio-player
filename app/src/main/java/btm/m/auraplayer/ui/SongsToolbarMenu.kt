@@ -64,6 +64,9 @@ internal fun songSortLabel(sort: SongSort): String = when (sort) {
     SongSort.DURATION_ASC -> tr("sort_duration_asc", "时长（短→长）")
 }
 
+private val localSongSorts = listOf(SongSort.DEFAULT, SongSort.TITLE_ASC, SongSort.DATE_ADDED) +
+    SongSort.entries.filterNot { it in setOf(SongSort.DEFAULT, SongSort.TITLE_ASC, SongSort.TITLE_DESC, SongSort.DATE_ADDED) }
+
 @Composable
 internal fun SongsToolbarMenu(
     model: AuraViewModel,
@@ -153,15 +156,17 @@ internal fun SongsToolbarMenu(
                         val radius = blur.dp.toPx()
                         renderEffect = if (radius > .01f) BlurEffect(radius, radius, TileMode.Decal) else null
                     }) {
-                        SongSort.entries.forEachIndexed { index, sort ->
+                        localSongSorts.forEachIndexed { index, sort ->
                             key(sort) {
                                 Box(Modifier.fillMaxWidth(), propagateMinConstraints = true) {
                                     DropdownImpl(
-                                        item = DropdownItem(songSortLabel(sort)),
-                                        optionSize = SongSort.entries.size, index = index,
+                                        item = DropdownItem(if (sort == SongSort.DATE_ADDED) {
+                                            tr("sort_added_newest", "添加时间（最新优先）")
+                                        } else songSortLabel(sort)),
+                                        optionSize = localSongSorts.size, index = index,
                                         isSelected = model.songSort.order == sort,
                                         dropdownColors = colors, enabled = menuOpen && sortExpanded,
-                                        isFirst = false, isLast = index == SongSort.entries.lastIndex,
+                                        isFirst = false, isLast = index == localSongSorts.lastIndex,
                                         onSelectedIndexChange = { select { model.sortSongs(sort) } },
                                     )
                                 }

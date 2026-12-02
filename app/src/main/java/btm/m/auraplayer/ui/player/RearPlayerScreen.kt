@@ -359,7 +359,7 @@ fun RearPlayerScreen(
 
             // Controls layer: progress slider + [Prev, Play/Pause, Next] (+ inline volume) + bottom [Lyrics, Favorite, Loop]
             if (controlsAlpha > 0.01f) {
-                val activePlaying = model.playing || model.playbackRequested
+                val playbackRequested = model.playbackRequested
                 var scrubbing by remember { mutableStateOf(false) }
                 var scrubFraction by remember { mutableFloatStateOf(0f) }
                 val safeDuration = model.duration.coerceAtLeast(1L)
@@ -382,7 +382,7 @@ fun RearPlayerScreen(
                         resolvedAppearance.theme == PlayerTheme.MATERIAL && expressiveColors != null -> {
                             MaterialWavyProgressSlider(
                                 value = progressFraction,
-                                playing = activePlaying,
+                                playing = model.playing,
                                 label = tr("seek_position", "播放进度"),
                                 activeColor = expressiveColors.primary,
                                 trackColor = expressiveColors.surfaceContainerHighest.copy(alpha = if (expressiveColors.dark) 0.55f else 0.85f),
@@ -479,7 +479,7 @@ fun RearPlayerScreen(
                                 }
                                 Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
                                     MaterialExpressivePlayPauseButton(
-                                        playing = activePlaying,
+                                        playing = playbackRequested,
                                         label = tr("play_pause", "播放/暂停"),
                                         colors = expressiveColors,
                                         touchHeight = touchSize + 2.dp,
@@ -515,7 +515,7 @@ fun RearPlayerScreen(
                                 }
                                 Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
                                     OneUiPlayerPlayPauseButton(
-                                        playing = activePlaying,
+                                        playing = playbackRequested,
                                         label = tr("play_pause", "播放/暂停"),
                                         colors = oneUiColors,
                                         touchSize = touchSize + 2.dp,
@@ -548,7 +548,7 @@ fun RearPlayerScreen(
                                 }
                                 Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
                                     RearCircleIconButton(
-                                        icon = if (activePlaying) R.drawable.ic_player_pause else R.drawable.ic_player_play,
+                                        icon = if (playbackRequested) R.drawable.ic_player_pause else R.drawable.ic_player_play,
                                         label = tr("play_pause", "播放/暂停"),
                                         tint = ink,
                                         containerColor = ink.copy(alpha = 0.22f),
@@ -1093,7 +1093,7 @@ private fun RearCircleIconButton(
             .size(touchSize)
             .clip(CircleShape)
             .background(containerColor)
-            .clickable(role = Role.Button, onClick = onClick)
+            .playerIconClick(icon, onClick)
             .semantics { contentDescription = label },
         contentAlignment = Alignment.Center,
     ) {

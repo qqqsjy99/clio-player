@@ -1,5 +1,9 @@
 package btm.m.auraplayer.ui
 
+import androidx.compose.foundation.gestures.snapping.SnapPosition
+import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
+import androidx.compose.ui.draw.clipToBounds
+
 import android.widget.Toast
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
@@ -61,7 +65,9 @@ internal fun artistTopSongCardWidth(viewportWidth: Dp, margin: Dp, columnCount: 
     return if (viewportWidth >= 600.dp) {
         ((contentWidth - 12.dp) / 2f).coerceIn(280.dp, 460.dp)
     } else {
-        (contentWidth - 20.dp).coerceAtLeast(ArtistTopSongMinCardWidthDp.dp)
+        // Exactly one column wide on phones: the previous -20dp made the next
+        // column's artwork peek in from the right on every row.
+        contentWidth
     }
 }
 
@@ -98,7 +104,12 @@ internal fun PopularSongStrip(
     val rowHeight = 48.dp * 1.35f * .92f * .93f
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val cardWidth = artistTopSongCardWidth(maxWidth, margin, columnCount)
-        LazyRow(state = scrollState, contentPadding = PaddingValues(horizontal = margin), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        LazyRow(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = margin).clipToBounds(),
+            state = scrollState,
+            flingBehavior = rememberSnapFlingBehavior(scrollState, SnapPosition.Start),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
             items(columnCount) { column ->
                 Column(Modifier.width(cardWidth), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     val indices: IntProgression = if (columnMajor) {
@@ -139,7 +150,7 @@ internal fun PopularSongStrip(
     }
 }
 
-internal fun MusicCollection.isCatalog() = key.startsWith("album:") || key.startsWith("artist:") || key.startsWith("cloud:album:") || key.startsWith("cloud:artist:")
+internal fun MusicCollection.isCatalog() = key.startsWith("album:") || key.startsWith("artist:") || key.startsWith("cloud:album:") || key.startsWith("cloud:artist:") || key.startsWith("cloud:qqalbum:")
 internal fun MusicCollection.isArtist() = key.startsWith("artist:") || key.startsWith("cloud:artist:")
 
 internal enum class ArtistContentMode {
@@ -610,7 +621,13 @@ internal fun CatalogDetailPage(
         cloud?.playlist?.provider == "qq" || collection.key.startsWith("qqalbum:") || tracks.any { it.isQq }
     }
     val isCloudArtist = remember(collection.key) { collection.key.startsWith("cloud:artist:") }
-    val canSyncArtistFollow = artist && isCloudArtist && artistId > 0L && model.cloudEnabled && model.account != null
+    val artistProvider = remember(collection.key, cloud?.playlist?.provider, tracks) {
+        cloud?.playlist?.provider?.takeIf(String::isNotBlank)
+            ?: tracks.firstOrNull()?.provider?.takeIf(String::isNotBlank)
+            ?: PROVIDER_NETEASE
+    }
+    val canSyncArtistFollow = artist && isCloudArtist && artistProvider == PROVIDER_NETEASE &&
+        artistId > 0L && model.cloudEnabled && model.account != null
     val canSyncAlbumFavorite = !artist && !isQqAlbum && (cloud != null || collection.key.startsWith("cloud:album:")) &&
         albumId > 0L && model.cloudEnabled && model.account != null
     LaunchedEffect(canSyncAlbumFavorite, collection.key, albumId, model.account?.userId) {
@@ -753,12 +770,21 @@ internal fun CatalogDetailPage(
                                 artistFavorite = next
                                 favoritePrefs.edit().putBoolean(collection.key, next).apply()
                                 if (canSyncArtistFollow) {
-                                    model.toggleArtistFollow(artistId, next) { succeeded ->
+                                    model.toggleArtistFollow(
+                                        artistId = artistId,
+                                        targetFollow = next,
+                                        artistName = collection.title,
+                                        artistArtwork = collection.artwork,
+                                        provider = artistProvider,
+                                    ) { succeeded ->
                                         if (!succeeded) {
                                             artistFavorite = previous
                                             favoritePrefs.edit().putBoolean(collection.key, previous).apply()
+                                            model.setArtistFavorite(collection.key, artistId, collection.title, collection.artwork, artistProvider, previous)
                                         }
                                     }
+                                } else {
+                                    model.setArtistFavorite(collection.key, artistId, collection.title, collection.artwork, artistProvider, next)
                                 }
                             },
                             modifier = Modifier.size(42.dp).background(heroCardFill, CircleShape),

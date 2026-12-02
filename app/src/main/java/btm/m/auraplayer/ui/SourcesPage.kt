@@ -17,6 +17,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -33,6 +34,7 @@ import btm.m.auraplayer.provider.CustomSourceConfig
 import btm.m.auraplayer.provider.CustomSourceStore
 import btm.m.auraplayer.provider.LxSourceScript
 import btm.m.auraplayer.provider.ProviderDiagnostics
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -57,54 +59,48 @@ fun SourcesPage(model: AuraViewModel, padding: PaddingValues) {
     var enabled by remember { mutableStateOf(store.enabled()) }
     var customs by remember { mutableStateOf(store.load()) }
     var importError by remember { mutableStateOf<String?>(null) }
-    var showTemplate by remember { mutableStateOf(false) }
+    var showImportChooser by rememberSaveable { mutableStateOf(false) }
+    var showTemplate by rememberSaveable { mutableStateOf(false) }
     var pendingDelete by remember { mutableStateOf<CustomSourceConfig?>(null) }
     val lxManager = remember { model.app.providers.lxSources }
     var lxScripts by remember { mutableStateOf(lxManager.scripts()) }
     var lxDetail by remember { mutableStateOf<LxSourceScript?>(null) }
-    var lxImporting by remember { mutableStateOf(false) }
+    var importing by remember { mutableStateOf(false) }
     var diagnostics by remember { mutableStateOf<String?>(null) }
 
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
+    fun launchImport(readName: suspend () -> String) {
+        if (importing) return
+        importing = true
         scope.launch {
-            val result = withContext(Dispatchers.IO) {
-                runCatching { store.import(uri, context.contentResolver) }
-            }
-            result.onSuccess { config ->
-                customs = store.load()
-                model.app.providers.reload()
+            try {
+                val (name, configs, scripts) = withContext(Dispatchers.IO) {
+                    val name = readName()
+                    model.app.providers.reload()
+                    Triple(name, store.load(), lxManager.scripts())
+                }
+                customs = configs
+                lxScripts = scripts
                 Toast.makeText(
                     context,
-                    tr("source_imported", "已导入音源：%s").format(config.name),
+                    tr("source_imported", "已导入音源：%s").format(name),
                     Toast.LENGTH_SHORT,
                 ).show()
-            }.onFailure { error ->
-                importError = error.message ?: tr("source_import_failed", "音源文件无效")
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                importError = error.message ?: tr("source_file_invalid", "音源文件无效")
+            } finally {
+                importing = false
             }
         }
     }
 
+    val jsonPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) launchImport { store.import(uri, context.contentResolver).name }
+    }
+
     val lxPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        scope.launch {
-            lxImporting = true
-            val result = withContext(Dispatchers.IO) {
-                runCatching { lxManager.import(uri, context.contentResolver) }
-            }
-            lxImporting = false
-            result.onSuccess { script ->
-                lxScripts = lxManager.scripts()
-                model.app.providers.reload()
-                Toast.makeText(
-                    context,
-                    tr("lx_imported", "已导入 LX 音源：%s").format(script.name),
-                    Toast.LENGTH_SHORT,
-                ).show()
-            }.onFailure { error ->
-                importError = error.message ?: tr("source_import_failed", "音源文件无效")
-            }
-        }
+        if (uri != null) launchImport { lxManager.import(uri, context.contentResolver).name }
     }
 
     LazyColumn(
@@ -127,14 +123,16 @@ fun SourcesPage(model: AuraViewModel, padding: PaddingValues) {
                 }
             }
         }
-        item("custom_sources") {
-            Group(tr("custom_sources", "自定义音源")) {
-                if (customs.isEmpty()) {
+        item("imported_sources") {
+            Group(tr("imported_sources", "已导入音源")) {
+                Preference(
+                    title = tr("import_source", "导入音源"),
+                    summary = if (importing) tr("source_importing", "正在导入…") else "Clio JSON / LX Music JS",
+                    enabled = !importing,
+                ) { showImportChooser = true }
+                if (customs.isEmpty() && lxScripts.isEmpty()) {
                     Text(
-                        tr(
-                            "custom_sources_empty",
-                            "尚未导入自定义音源。导入 JSON 文件后，它会参与多平台搜索与智能换源。",
-                        ),
+                        tr("imported_sources_empty", "暂无已导入音源"),
                         style = MiuixTheme.textStyles.body2,
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
@@ -143,70 +141,54 @@ fun SourcesPage(model: AuraViewModel, padding: PaddingValues) {
                 customs.forEach { config ->
                     Preference(
                         title = config.name,
-                        summary = tr("custom_source_summary", "%s · 点击删除").format(config.id),
+                        summary = "Clio JSON · ${config.id}",
+                        enabled = !importing,
                     ) { pendingDelete = config }
-                }
-                Preference(
-                    title = tr("import_source", "导入音源文件"),
-                    summary = tr("import_source_summary", "选择 Clio 音源 JSON 文件；不执行文件中的代码"),
-                ) {
-                    picker.launch(arrayOf("application/json"))
-                }
-                Preference(
-                    title = tr("source_format", "查看音源格式"),
-                    summary = tr("source_format_summary", "搜索与直链接口的字段映射说明"),
-                ) { showTemplate = true }
-            }
-        }
-        item("lx_sources") {
-            Group(tr("lx_sources", "LX Music 音源（.js）")) {
-                if (lxScripts.isEmpty()) {
-                    Text(
-                        tr(
-                            "lx_sources_empty",
-                            "尚未导入 LX 音源。导入 .js 脚本后，它会优先为对应平台提供完整播放与下载链接。",
-                        ),
-                        style = MiuixTheme.textStyles.body2,
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
-                    )
                 }
                 lxScripts.forEach { script ->
                     Preference(
                         title = script.name,
-                        summary = lxScriptSummary(script),
+                        summary = "LX Music JS · ${lxScriptSummary(script)}",
+                        enabled = !importing,
                     ) { lxDetail = script }
                 }
-                Preference(
-                    title = tr("import_lx_source", "导入 LX 音源（.js）"),
-                    summary = if (lxImporting) {
-                        tr("lx_source_importing", "正在初始化脚本，请稍候…")
-                    } else {
-                        tr(
-                            "import_lx_source_summary",
-                            "选择 LX Music 音源脚本。脚本在应用内 WebView 中运行，网络请求由应用代发",
-                        )
-                    },
-                    enabled = !lxImporting,
-                ) {
-                    lxPicker.launch(arrayOf("application/javascript", "text/javascript", "text/plain", "*/*"))
-                }
+            }
+        }
+        item("source_tools") {
+            Group(tr("source_tools", "工具")) {
                 Preference(
                     title = tr("source_diagnostics", "音源诊断"),
                     summary = tr("source_diagnostics_summary", "查看最近的换源、播放与下载解析记录"),
                 ) { diagnostics = ProviderDiagnostics.read(context).ifBlank { tr("source_diagnostics_empty", "暂无记录") } }
             }
         }
-        item("sources_note") {
-            Text(
-                tr(
-                    "sources_note",
-                    "自定义音源只发起你配置的 HTTP 请求。接口需要返回 JSON 搜索结果；直链接口返回 URL 文本或包含 url 字段的 JSON。",
-                ),
-                style = MiuixTheme.textStyles.body2,
-                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                modifier = Modifier.padding(horizontal = 8.dp),
-            )
+    }
+
+    WindowDialog(
+        show = showImportChooser,
+        title = tr("import_source", "导入音源"),
+        titleTextAlign = TextAlign.Start,
+        onDismissRequest = { showImportChooser = false },
+    ) {
+        Column(Modifier.fillMaxWidth().heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
+            Preference(
+                title = tr("source_format_clio_json", "Clio 接口（.json）"),
+                summary = tr("source_format_clio_json_summary", "搜索与播放接口配置，不执行脚本"),
+            ) {
+                showImportChooser = false
+                jsonPicker.launch(arrayOf("application/json", "text/plain", "application/octet-stream"))
+            }
+            Preference(title = tr("source_json_template", "查看 JSON 模板")) {
+                showImportChooser = false
+                showTemplate = true
+            }
+            Preference(
+                title = tr("source_format_lx_js", "LX Music（.js）"),
+                summary = tr("source_format_lx_js_summary", "导入时会运行脚本，只选择可信文件"),
+            ) {
+                showImportChooser = false
+                lxPicker.launch(arrayOf("application/javascript", "text/javascript", "text/plain", "*/*"))
+            }
         }
     }
 
@@ -233,9 +215,9 @@ fun SourcesPage(model: AuraViewModel, padding: PaddingValues) {
 
     WindowDialog(
         show = showTemplate,
-        title = tr("source_format", "音源格式"),
+        title = tr("source_json_template", "查看 JSON 模板"),
         titleTextAlign = TextAlign.Start,
-        onDismissRequest = { showTemplate = false },
+        onDismissRequest = { showTemplate = false; showImportChooser = true },
     ) {
         Column(
             Modifier
@@ -258,6 +240,10 @@ fun SourcesPage(model: AuraViewModel, padding: PaddingValues) {
                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                 modifier = Modifier.padding(top = 12.dp),
             )
+            GlassDialogButton(
+                onClick = { showTemplate = false; showImportChooser = true },
+                modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+            ) { Text(tr("done", "完成")) }
         }
     }
 
@@ -358,7 +344,7 @@ fun SourcesPage(model: AuraViewModel, padding: PaddingValues) {
 }
 
 private fun lxScriptSummary(script: LxSourceScript): String {
-    val version = script.version.ifBlank { tr("lx_source_generic", "LX 音源") }
+    val version = script.version
     val platforms = if (script.sourceIds.isEmpty()) {
         ""
     } else {
@@ -378,7 +364,7 @@ private fun lxScriptDetail(script: LxSourceScript): String = buildString {
     append(
         tr(
             "lx_source_detail",
-            "内置平台取不到播放链接时，会按顺序尝试已启用的 LX 音源。",
+            "用于解析所支持平台的播放和下载链接。",
         ),
     )
 }

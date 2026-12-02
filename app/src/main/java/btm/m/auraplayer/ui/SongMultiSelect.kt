@@ -499,6 +499,19 @@ internal fun BatchPlaylistPickerSheet(
     val neteaseCloudSongs = remember(cloudSongs) { cloudSongs.filter { it.netease && it.id > 0L } }
     val isCloudMode = cloudSongs.isNotEmpty() && localSongs.isEmpty()
     val ownedCloudPlaylists = model.cloudPlaylists.filter { it.creatorId == model.account?.userId && it.specialType != 5 }
+    val libraryRevision = model.cloudLibrary.revision
+    val unifiedPlaylists = remember(libraryRevision) { model.cloudLibrary.playlists() }
+
+    fun completeAdd(count: Int) {
+        Toast.makeText(
+            context,
+            if (count > 0) tr("added_to_playlist_count", "已添加到歌单（%d 首）").format(count)
+            else tr("cloud_playlist_already_added", "所选歌曲已在歌单中"),
+            Toast.LENGTH_SHORT,
+        ).show()
+        onCompleted()
+        dismiss()
+    }
 
     val expressive = if (LocalAppUiStyle.current == AppUiStyle.MATERIAL) {
         LocalAuraExpressiveScheme.current?.toPlayerExpressiveColors()
@@ -529,22 +542,19 @@ internal fun BatchPlaylistPickerSheet(
                 .padding(bottom = 12.dp),
         ) {
             if (isCloudMode) {
-                when {
-                    model.account == null -> {
-                        Text(
-                            tr("login_required", "请先登录网易云音乐"),
-                            Modifier.padding(20.dp),
-                            color = foreground,
-                        )
-                    }
-                    neteaseCloudSongs.isEmpty() -> {
-                        Text(
-                            tr("cloud_playlist_add_unsupported", "当前仅支持将网易云音乐收藏到云端歌单"),
-                            Modifier.padding(20.dp),
-                            color = foreground.copy(alpha = .68f),
-                        )
-                    }
-                    else -> {
+                unifiedPlaylists.forEach { playlist ->
+                    BasicComponent(
+                        title = playlist.name,
+                        summary = tr("cloud_library_playlist", "在线歌单"),
+                        enabled = !busy,
+                        onClick = { completeAdd(model.addSongsToCloudLibraryPlaylist(playlist.id, cloudSongs)) },
+                    )
+                }
+                BasicComponent(title = tr("new_cloud_playlist", "新建在线歌单"), enabled = !busy, onClick = {
+                    newPlaylistName = ""
+                    createOpen = true
+                })
+                if (model.account != null && neteaseCloudSongs.size == cloudSongs.size) {
                         ownedCloudPlaylists.forEach { playlist ->
                             BasicComponent(
                                 title = playlist.name,
@@ -588,7 +598,6 @@ internal fun BatchPlaylistPickerSheet(
                                 color = foreground.copy(alpha = .68f),
                             )
                         }
-                    }
                 }
             } else {
                 val localPlaylists = remember(revision) { model.history.playlists() }
@@ -645,7 +654,7 @@ internal fun BatchPlaylistPickerSheet(
 
     WindowDialog(
         createOpen,
-        title = tr("new_playlist", "新建歌单"),
+        title = if (isCloudMode) tr("new_cloud_playlist", "新建在线歌单") else tr("new_playlist", "新建歌单"),
         titleTextAlign = TextAlign.Start,
         onDismissRequest = { createOpen = false },
     ) {
@@ -658,15 +667,10 @@ internal fun BatchPlaylistPickerSheet(
         )
         GlassDialogButton(
             onClick = {
-                model.createLocalPlaylistWithSongs(newPlaylistName, localSongs)
+                if (isCloudMode) model.createCloudLibraryPlaylist(newPlaylistName, cloudSongs)
+                else model.createLocalPlaylistWithSongs(newPlaylistName, localSongs)
                 createOpen = false
-                Toast.makeText(
-                    context,
-                    tr("added_to_playlist_count", "已添加到歌单（%d 首）").format(localSongs.size),
-                    Toast.LENGTH_SHORT,
-                ).show()
-                onCompleted()
-                dismiss()
+                completeAdd(if (isCloudMode) cloudSongs.size else localSongs.size)
             },
             modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
             enabled = newPlaylistName.isNotBlank(),
@@ -688,6 +692,7 @@ internal fun PlaylistToolbarMenu(
     onAddSongs: () -> Unit,
     onEnterMultiSelect: () -> Unit,
     onSelectSort: (SongSort) -> Unit,
+    isUnifiedPlaylist: Boolean = false,
 ) {
     val iconColor = MiuixTheme.colorScheme.onSurface
     var menuOpen by remember { mutableStateOf(false) }
@@ -704,7 +709,7 @@ internal fun PlaylistToolbarMenu(
         dismiss()
     }
     val items = listOf(
-        if (isLocalUserPlaylist) {
+        if (isLocalUserPlaylist || isUnifiedPlaylist) {
             DropdownItem(
                 tr("add_songs", "添加歌曲"),
                 icon = { modifier -> Image(MiuixIcons.Regular.Add, null, modifier.size(22.dp), colorFilter = ColorFilter.tint(iconColor)) },
@@ -768,7 +773,7 @@ internal fun PlaylistToolbarMenu(
                                 when (index) {
                                     0 -> select {
                                         when {
-                                            isLocalUserPlaylist -> onAddSongs()
+                                            isLocalUserPlaylist || isUnifiedPlaylist -> onAddSongs()
                                             cloud != null -> if (!cloud.loading) model.refreshCloudSongs()
                                             isDailyCollection -> model.refreshCloudDailyCollection()
                                             else -> model.refreshLibrary()

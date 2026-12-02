@@ -9,11 +9,14 @@ import btm.m.auraplayer.tags.AudioTagFiles
 import coil3.ImageLoader
 import coil3.decode.DataSource
 import coil3.decode.ImageSource
+import coil3.disk.DiskCache
 import coil3.fetch.FetchResult
 import coil3.fetch.Fetcher
 import coil3.fetch.SourceFetchResult
 import coil3.request.Options
 import okio.Buffer
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import org.jaudiotagger.audio.AudioFileIO
 import java.io.File
 import java.net.URLDecoder
@@ -119,21 +122,50 @@ internal class LocalAudioArtworkFetcher(
     private val context: Context,
     private val rawUri: String,
     private val options: Options,
+    private val diskCache: DiskCache?,
 ) : Fetcher {
     override suspend fun fetch(): FetchResult? {
-        val parsed = LocalAudioArtwork.parse(rawUri) ?: return null
-        val bytes = LocalAudioArtwork.cachedBytes(rawUri)
-            ?: (readEmbeddedArt(parsed.songUri) ?: readAlbumArtFallback(parsed.albumArtUri))
-                ?.also { LocalAudioArtwork.cacheBytes(rawUri, it) }
-            ?: return null
-        if (bytes.isEmpty()) return null
-        val buffer = Buffer().write(bytes)
-        return SourceFetchResult(
-            source = ImageSource(source = buffer, fileSystem = options.fileSystem),
-            mimeType = null,
-            dataSource = DataSource.MEMORY,
-        )
+        LocalAudioArtwork.cachedBytes(rawUri)?.let { return byteResult(it, DataSource.MEMORY) }
+        return withContext(artworkReads) {
+            LocalAudioArtwork.cachedBytes(rawUri)?.let { return@withContext byteResult(it, DataSource.MEMORY) }
+            val parsed = LocalAudioArtwork.parse(rawUri) ?: return@withContext null
+            val key = "${LocalAudioArtwork.SCHEME}/embedded/v1/$rawUri"
+            val stored = runCatching {
+                diskCache?.openSnapshot(key)?.use { snapshot ->
+                    diskCache.fileSystem.read(snapshot.data) { readByteArray() }
+                }
+            }.getOrNull()
+            if (stored != null) {
+                if (stored.isEmpty()) return@withContext null
+                LocalAudioArtwork.cacheBytes(rawUri, stored)
+                return@withContext byteResult(stored, DataSource.DISK)
+            }
+            val embedded = readEmbeddedArt(parsed.songUri)
+            val bytes = embedded ?: readAlbumArtFallback(parsed.albumArtUri) ?: return@withContext null
+            LocalAudioArtwork.cacheBytes(rawUri, bytes)
+            if (embedded != null && embedded.size <= 8 * 1024 * 1024) {
+                runCatching {
+                    diskCache?.openEditor(key)?.let { editor ->
+                        try {
+                            diskCache.fileSystem.write(editor.metadata) { }
+                            diskCache.fileSystem.write(editor.data) { write(bytes) }
+                            editor.commit()
+                        } catch (failure: Exception) {
+                            runCatching { editor.abort() }
+                            throw failure
+                        }
+                    }
+                }
+            }
+            byteResult(bytes, DataSource.DISK)
+        }
     }
+
+    private fun byteResult(bytes: ByteArray, dataSource: DataSource) = SourceFetchResult(
+        source = ImageSource(source = Buffer().write(bytes), fileSystem = options.fileSystem),
+        mimeType = null,
+        dataSource = dataSource,
+    )
 
     private fun readEmbeddedArt(songUriString: String): ByteArray? {
         if (songUriString.isBlank()) return null
@@ -181,7 +213,11 @@ internal class LocalAudioArtworkFetcher(
     class Factory(private val context: Context) : Fetcher.Factory<coil3.Uri> {
         override fun create(data: coil3.Uri, options: Options, imageLoader: ImageLoader): Fetcher? {
             if (data.scheme != LocalAudioArtwork.SCHEME) return null
-            return LocalAudioArtworkFetcher(context.applicationContext, data.toString(), options)
+            return LocalAudioArtworkFetcher(context.applicationContext, data.toString(), options, imageLoader.diskCache)
         }
+    }
+
+    private companion object {
+        val artworkReads = Dispatchers.IO.limitedParallelism(2)
     }
 }

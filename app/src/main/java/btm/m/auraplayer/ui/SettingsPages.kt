@@ -392,10 +392,10 @@ private fun LazyListScope.cloudGeneralItems(model: AuraViewModel) {
     item(key = "cloud_general_display") {
         val value = model.settings.value
         Group(tr("cloud_general_display", "内容与显示")) {
-            val cloudSources = listOf("netease", "qq", "all")
+            val cloudSources = listOf("all", "netease", "qq")
             GlassDropdownPreference(
                 tr("cloud_source", "云端内容显示"),
-                listOf(tr("netease", "网易云音乐"), tr("qq_music", "QQ音乐"), tr("cloud_source_all", "全部显示")),
+                listOf(tr("cloud_general_section", "通用"), tr("netease", "网易云音乐"), tr("qq_music", "QQ音乐")),
                 cloudSources.indexOf(value.cloudSource).coerceAtLeast(0),
                 backdrop = LocalToolbarBackdrop.current,
             ) { index ->
@@ -418,7 +418,12 @@ private fun LazyListScope.cloudGeneralItems(model: AuraViewModel) {
             }
             GlassDropdownPreference(
                 tr("home_content", "首页内容"),
-                listOf(tr("home_content_local", "本地"), tr("netease", "网易云音乐"), tr("qq_music", "QQ音乐")),
+                listOf(
+                    tr("home_content_local", "本地"),
+                    tr("netease", "网易云音乐"),
+                    tr("qq_music", "QQ音乐"),
+                    tr("home_content_split", "分栏显示"),
+                ),
                 homeContentSources.indexOf(value.homeContent).coerceAtLeast(0),
                 backdrop = LocalToolbarBackdrop.current,
             ) { index ->

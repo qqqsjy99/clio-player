@@ -8,11 +8,12 @@ import btm.m.auraplayer.R
 import org.json.JSONArray
 import org.json.JSONObject
 
-internal val homeContentSources = listOf("local", "netease", PROVIDER_QQ)
+internal val homeContentSources = listOf("local", "netease", PROVIDER_QQ, "split")
 
 internal fun normalizeHomeContent(value: String?) = when (value) {
     "cloud", "netease" -> "netease"
     PROVIDER_QQ -> PROVIDER_QQ
+    "split" -> "split"
     else -> "local"
 }
 
@@ -81,6 +82,11 @@ internal val NETEASE_HOME_SECTION_IDS = listOf(
 
 internal val QQ_HOME_SECTION_IDS = listOf(
     "singles",
+    "banners",
+    "new_songs",
+    "hot_playlists",
+    "new_albums",
+    "charts",
     "playlists",
 )
 
@@ -98,7 +104,20 @@ data class HomeSectionLayoutConfig(
         val valid = defaults.toSet()
         val seen = LinkedHashSet<String>(defaults.size)
         order.forEach { if (it in valid) seen.add(it) }
-        defaults.forEach { seen.add(it) }
+        // Put newly introduced sections where they belong in the default order instead of
+        // appending them far below a layout that was saved by an older version.
+        defaults.forEachIndexed { index, sectionId ->
+            if (sectionId in seen) return@forEachIndexed
+            val anchor = defaults.subList(0, index).lastOrNull { it in seen }
+            if (anchor == null) {
+                seen.add(sectionId)
+            } else {
+                val reordered = seen.toMutableList()
+                reordered.add(reordered.indexOf(anchor) + 1, sectionId)
+                seen.clear()
+                seen.addAll(reordered)
+            }
+        }
         val normalizedHidden = hidden.filterTo(LinkedHashSet()) { it in valid }
         val visibleOrder = seen.filter { it !in normalizedHidden }
         val hiddenOrder = seen.filter { it in normalizedHidden }
@@ -176,6 +195,8 @@ data class Appearance(
     val colorSpec: Int = 0,
     val language: String = "zh",
     val homeContent: String = "local",
+    /** Last viewed cloud source in split home mode: "netease" or "qq". */
+    val homeSplitSource: String = "netease",
     val whitelist: Boolean = false,
     val durationFilter: Boolean = false,
     val minimumSeconds: Int = 0,
@@ -308,6 +329,22 @@ class AuraSettings(context: Context) {
             raw = prefs.getString("localBannerStyleConfigs", null),
             legacyGlassTemplate = if (hasLegacyGlassOverrides) legacyGlassTemplate else null,
         )
+        val savedQqLayout = decodeHomeSectionLayout(prefs.getString("qqHomeLayout", null), HomeSectionTarget.QQ)
+        val qqHomeLayout = if (prefs.getInt("qqHomeLayoutRevision", 1) < 2) {
+            // The first 1.0.20 build appended the new QQ sections after the old layout. Move
+            // them into their intended positions once, while keeping later custom ordering.
+            val legacyAppended = listOf(
+                "singles", "playlists", "new_songs", "hot_playlists", "new_albums", "charts",
+            )
+            prefs.edit().putInt("qqHomeLayoutRevision", 2).apply()
+            if (savedQqLayout.order == legacyAppended) {
+                HomeSectionLayoutConfig(defaultHomeSectionOrder(HomeSectionTarget.QQ), savedQqLayout.hidden)
+            } else {
+                savedQqLayout
+            }
+        } else {
+            savedQqLayout
+        }
         return Appearance(
             navigation = prefs.getString("navigation", "hyper_os_floating")!!,
             navigationOffsetDp = prefs.getInt("navigationOffsetDp", 0).coerceIn(NAVIGATION_OFFSET_DP_RANGE),
@@ -325,6 +362,8 @@ class AuraSettings(context: Context) {
             palette = prefs.getInt("palette", 0), colorSpec = prefs.getInt("colorSpec", 0),
             language = prefs.getString("language", "zh")!!,
             homeContent = normalizeHomeContent(prefs.getString("homeContent", null)),
+            homeSplitSource = prefs.getString("homeSplitSource", "netease")!!
+                .takeIf { it in setOf("netease", PROVIDER_QQ) } ?: "netease",
             whitelist = prefs.getBoolean("whitelist", false),
             durationFilter = prefs.getBoolean("durationFilter", false),
             minimumSeconds = prefs.getInt("minimumSeconds", 0).coerceIn(SCAN_MINIMUM_SECONDS_RANGE),
@@ -336,7 +375,8 @@ class AuraSettings(context: Context) {
             ),
             disableAdvancedMaterial = prefs.getBoolean("disableAdvancedMaterial", false),
             adaptIrregularCovers = prefs.getBoolean("adaptIrregularCovers", false),
-            cloudSource = prefs.getString("cloudSource", "all")!!.takeIf { it in setOf("netease", "qq", "all") } ?: "all",
+            cloudSource = prefs.getString("cloudSource", "all")!!
+                .takeIf { it in setOf("all", "netease", PROVIDER_QQ) } ?: "all",
             cloudSearchSource = normalizeCloudSearchSource(
                 prefs.getString("cloudSearchSource", null)
                     ?: appContext.getString(R.string.default_cloud_search_source),
@@ -366,7 +406,7 @@ class AuraSettings(context: Context) {
             neteaseBannerConfig = decodeHomeBannerConfig(prefs.getString("neteaseBannerConfig", null)),
             qqBannerConfig = decodeHomeBannerConfig(prefs.getString("qqBannerConfig", null)),
             neteaseHomeLayout = decodeHomeSectionLayout(prefs.getString("neteaseHomeLayout", null), HomeSectionTarget.NETEASE),
-            qqHomeLayout = decodeHomeSectionLayout(prefs.getString("qqHomeLayout", null), HomeSectionTarget.QQ),
+            qqHomeLayout = qqHomeLayout,
         )
     }
     fun update(transform: (Appearance) -> Appearance) {
@@ -399,6 +439,7 @@ class AuraSettings(context: Context) {
             .putInt("customColor", v.customColor).putInt("palette", v.palette).putInt("colorSpec", v.colorSpec)
             .putString("language", v.language).putBoolean("whitelist", v.whitelist)
             .putString("homeContent", v.homeContent)
+            .putString("homeSplitSource", v.homeSplitSource)
             .putBoolean("durationFilter", v.durationFilter).putInt("minimumSeconds", v.minimumSeconds)
             .putStringSet("blacklist", v.blacklist)
             .putBoolean("filenameBlockEnabled", v.filenameBlockRules.enabled)
@@ -565,10 +606,13 @@ class AuraSettings(context: Context) {
 class LibraryHistory(context: Context) {
     private val prefs = context.getSharedPreferences("aura.library", Context.MODE_PRIVATE)
     var revision by mutableStateOf(0); private set
-    fun favorites(): Set<String> = prefs.getStringSet("favorites", emptySet())!!.toSet()
+    private var favoriteKeys by mutableStateOf(prefs.getStringSet("favorites", emptySet()).orEmpty().toSet())
+    fun favorites(): Set<String> = favoriteKeys
     fun toggle(song: Song) {
-        val old = favorites()
-        prefs.edit().putStringSet("favorites", if (song.key in old) old - song.key else old + song.key).apply()
+        val key = song.key
+        val updated = if (key in favoriteKeys) favoriteKeys - key else favoriteKeys + key
+        prefs.edit().putStringSet("favorites", updated).apply()
+        favoriteKeys = updated
         revision++
     }
     fun favoriteAlbums(): Set<String> = prefs.getStringSet("favorite_albums", emptySet())!!.toSet()

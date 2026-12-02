@@ -31,12 +31,18 @@ enum class SongSort(val key: String) {
 
     fun apply(songs: List<Song>): List<Song> {
         if (songs.size < 2) return songs
+        if (this == DEFAULT || this == TITLE_ASC || this == TITLE_DESC) {
+            val descending = this == TITLE_DESC
+            return songs.sortedWith(
+                Comparator { left, right ->
+                    val byTitle = TitleSortKey.compareTitles(left.title, right.title, descending)
+                    if (byTitle != 0) byTitle else NaturalText.compare(left.key, right.key)
+                },
+            )
+        }
         if (this == COMPOSER || this == ALBUM_ARTIST) {
             val selector: (Song) -> String = if (this == COMPOSER) Song::composer else Song::albumArtist
             return songs.sortedWith(naturalBy(selector).thenBy { it.key })
-        }
-        if (this == TITLE_DESC) {
-            return songs.sortedWith(naturalBy(Song::title).reversed().thenBy { it.key })
         }
         val order = localSort ?: return songs
         val comparator = order.comparator()

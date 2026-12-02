@@ -920,7 +920,12 @@ private fun HyperFloatingNavigationBar(
     val quickTap = navigationEnabled != null
     val view = LocalView.current
     val isLtr = LocalLayoutDirection.current == LayoutDirection.Ltr
-    val dragAnimation = remember(tabCount, quickTap, view, isLtr) {
+    val rootMotion = LocalRootTabMotion.current
+    fun fingerSlot(width: Int, position: Offset): Float {
+        val x = if (isLtr) position.x else width - position.x
+        return x * tabCount / width.coerceAtLeast(1)
+    }
+    val dragAnimation = remember(tabCount, quickTap, view, isLtr, rootMotion) {
         DampedDragAnimation(
             animationScope = animationScope,
             initialValue = initialIndex.toFloat(),
@@ -930,7 +935,8 @@ private fun HyperFloatingNavigationBar(
             // OS4 compresses the floating pill while it is held, then springs back on release.
             pressedScale = 0.9f,
             quickTap = quickTap,
-            onDown = { _, _ -> if (quickTap) view.performLightNavigationTick() },
+            rootMotion = rootMotion,
+            onDown = { size, position -> previewTab(fingerSlot(size.width, position).toInt()) },
             onDragStopped = {
                 val target = targetValue.fastRoundToInt().fastCoerceIn(0, tabCount - 1)
                 animateToValue(target.toFloat())
@@ -946,18 +952,18 @@ private fun HyperFloatingNavigationBar(
             // OS4 restores the pressed scale as soon as the finger is released.
             awaitTargetBeforeRelease = false,
             followFingerImmediately = true,
-            onDragStarted = { size, position ->
-                val slotWidth = size.width.toFloat() / tabCount
-                val x = if (isLtr || !quickTap) position.x else size.width - position.x
-                if (slotWidth > 0f) updateValue((x / slotWidth - .5f).fastCoerceIn(0f, (tabCount - 1).toFloat()))
+            onDragStarted = if (quickTap) null else { size, position ->
+                if (size.width > 0) updateValue(position.x * tabCount / size.width - .5f)
             },
+            onDragPosition = if (quickTap) { size, position -> updateValue(fingerSlot(size.width, position) - .5f) } else null,
             onTap = { size, position ->
                 val slotWidth = size.width.toFloat() / tabCount
                 if (slotWidth > 0f) {
                     val x = if (isLtr || !quickTap) position.x else size.width - position.x
                     val target = (x / slotWidth).toInt().fastCoerceIn(0, tabCount - 1)
-                    selectOnTap(target.toFloat())
-                    currentOnTabSelected(target)
+                    animateToValue(target.toFloat())
+                    if (target != currentSelectedIndex) currentOnTabSelected(target)
+                    if (quickTap) view.performLightNavigationTick()
                 }
             },
             onDragCancelled = { animateToValue(currentSelectedIndex.toFloat()) },
@@ -980,7 +986,7 @@ private fun HyperFloatingNavigationBar(
         }
     }
     LaunchedEffect(dragAnimation, selectedIndex.intValue) {
-        if (!dragAnimation.isDragging) dragAnimation.animateToValue(selectedIndex.intValue.coerceIn(0, tabCount - 1).toFloat())
+        dragAnimation.syncToValue(selectedIndex.intValue.coerceIn(0, tabCount - 1).toFloat())
     }
     val contentColor = if (isDarkTheme) Color.White else Color.Black
     val selectedContentColor = accentColorOverride ?: if (colorOs) Color.Black else if (harmonyFloating) Color(0xFF0088FF) else contentColor
@@ -1147,8 +1153,11 @@ private fun HyperFloatingNavigationBar(
                                 indication = null,
                                 role = Role.Tab,
                             ) {
-                                if (index != selectedIndex.intValue) {
-                                    if (quickTap) dragAnimation.selectOnTap(index.toFloat())
+                                if (navigationEnabled != false && index != selectedIndex.intValue) {
+                                    if (quickTap) {
+                                        view.performLightNavigationTick()
+                                        dragAnimation.animateToValue(index.toFloat())
+                                    }
                                     onTabSelected(index)
                                 }
                             },
@@ -1567,9 +1576,8 @@ private fun LiquidBottomTabs(
 
     BoxWithConstraints(modifier, contentAlignment = Alignment.CenterStart) {
         val density = LocalDensity.current
-        val tabWidth = with(density) {
-            (constraints.maxWidth.toFloat() - 8.dp.toPx()).coerceAtLeast(1f) / tabsCount
-        }
+        val tabInsetPx = with(density) { 4.dp.toPx() }
+        val tabWidth = (constraints.maxWidth.toFloat() - 2 * tabInsetPx).coerceAtLeast(1f) / tabsCount
         val isLtr = LocalLayoutDirection.current == LayoutDirection.Ltr
         val animationScope = rememberCoroutineScope()
         val view = LocalView.current
@@ -1578,11 +1586,12 @@ private fun LiquidBottomTabs(
         val latestOnTabSelected by rememberUpdatedState(onTabSelected)
         val navigationEnabled = LocalMainNavigationEnabled.current
         val quickTap = navigationEnabled != null
+        val rootMotion = LocalRootTabMotion.current
         fun normalizedSlot(width: Int, position: Offset): Float {
             val x = if (isLtr) position.x else width - position.x
-            return x / (width.toFloat() / tabsCount).coerceAtLeast(1f)
+            return (x - tabInsetPx) * tabsCount / (width - 2 * tabInsetPx).coerceAtLeast(1f)
         }
-        val dragAnimation = remember(animationScope, tabsCount, tabWidth, isLtr, view, quickTap) {
+        val dragAnimation = remember(animationScope, tabsCount, tabWidth, tabInsetPx, isLtr, view, quickTap, rootMotion) {
             DampedDragAnimation(
                 animationScope = animationScope,
                 initialValue = selectedTabIndex().toFloat(),
@@ -1591,20 +1600,20 @@ private fun LiquidBottomTabs(
                 initialScale = 1f,
                 pressedScale = 1.08f,
                 quickTap = quickTap,
+                rootMotion = rootMotion,
                 awaitTargetBeforeRelease = false,
                 followFingerImmediately = true,
-                onDown = { _, _ ->
-                    if (quickTap) view.performLightNavigationTick()
+                onDown = { size, position ->
+                    if (quickTap) previewTab(normalizedSlot(size.width, position).toInt())
                     else view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                 },
-                onDragStarted = { size, position ->
-                    if (quickTap) updateValue(normalizedSlot(size.width, position) - .5f)
-                },
+                onDragPosition = if (quickTap) { size, position -> updateValue(normalizedSlot(size.width, position) - .5f) } else null,
                 onTap = { size, position ->
                     if (quickTap) {
                         val target = normalizedSlot(size.width, position).toInt().coerceIn(0, tabsCount - 1)
-                        selectOnTap(target.toFloat())
+                        animateToValue(target.toFloat())
                         if (target != latestSelection) latestOnTabSelected(target)
+                        view.performLightNavigationTick()
                     } else {
                         animateToValue(latestSelection.toFloat())
                     }
@@ -1624,7 +1633,7 @@ private fun LiquidBottomTabs(
             )
         }
         LaunchedEffect(dragAnimation, selected) {
-            dragAnimation.animateToValue(selected.toFloat())
+            dragAnimation.syncToValue(selected.toFloat())
         }
         val interactiveHighlight = remember(animationScope, isLtr, tabWidth) {
             InteractiveHighlight(animationScope) { size, _ ->

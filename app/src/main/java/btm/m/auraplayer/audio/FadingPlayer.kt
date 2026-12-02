@@ -52,9 +52,12 @@ class FadingPlayer(private val delegate: Player, private val store: EffectsStore
                 while (!delegate.isPlaying && delegate.playWhenReady && delegate.playbackState != Player.STATE_ENDED) delay(16)
                 if (!delegate.playWhenReady || delegate.playbackState == Player.STATE_ENDED) return@launch
             }
+            // Pause is a direct transport action: keep a click-free tail, but
+            // never let a long configured fade make the button feel unresponsive.
+            val rampMs = if (playWhenReady) settings.fadeMs else settings.fadeMs.coerceAtMost(120)
             val start = android.os.SystemClock.elapsedRealtime()
             while (true) {
-                val fraction = ((android.os.SystemClock.elapsedRealtime() - start).toFloat() / settings.fadeMs).coerceIn(0f, 1f)
+                val fraction = ((android.os.SystemClock.elapsedRealtime() - start).toFloat() / rampMs.coerceAtLeast(1)).coerceIn(0f, 1f)
                 val eased = .5f - .5f * kotlin.math.cos(fraction * kotlin.math.PI.toFloat())
                 delegate.volume = initial + ((if (playWhenReady) userVolume else 0f) - initial) * eased
                 if (fraction >= 1) break

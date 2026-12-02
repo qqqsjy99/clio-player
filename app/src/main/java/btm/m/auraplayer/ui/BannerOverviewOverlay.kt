@@ -44,6 +44,7 @@ internal data class BannerOverviewRequest(
     val items: List<CloudHomeItem>,
     val initialIndex: Int,
     val sourceBounds: Rect,
+    val aspectRatio: Float,
     val onSelectIndex: (Int) -> Unit,
     val onOpenItem: (CloudHomeItem) -> Unit,
 )
@@ -148,7 +149,6 @@ internal fun BannerOverviewOverlay(
     }
 
     var overlayOrigin by remember { mutableStateOf(Offset.Zero) }
-    val cardHeight = 148.dp
     val cardSpacing = 14.dp
     val horizontalMargin = 28.dp
 
@@ -166,6 +166,7 @@ internal fun BannerOverviewOverlay(
         val viewportW = maxWidth
         val viewportH = maxHeight
         val cardW = (viewportW - horizontalMargin * 2).coerceAtLeast(180.dp)
+        val cardHeight = cardW / request.aspectRatio
         val verticalPad = ((viewportH - cardHeight) / 2).coerceAtLeast(32.dp)
 
         val cardWPx = with(density) { cardW.toPx() }
