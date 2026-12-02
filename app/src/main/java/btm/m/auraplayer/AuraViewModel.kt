@@ -1350,15 +1350,15 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
     }
-    fun deleteDownloadedSong(song: Song, complete: (Boolean) -> Unit) {
-        if (song.cloud || deletingDownload || downloadedSongs.none { it.uri == song.uri }) {
+    fun deleteLocalSong(song: Song, complete: (Boolean) -> Unit) {
+        if (song.cloud || deletingDownload || song.uri.isBlank()) {
             complete(false)
             return
         }
         deletingDownload = true
         viewModelScope.launch {
             val deleted = try {
-                withContext(Dispatchers.IO) { MusicDownloads.deleteDownloadedAudio(app, song.uri) }
+                withContext(Dispatchers.IO) { MusicDownloads.deleteLocalAudio(app, song.uri) }
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {

@@ -72,6 +72,11 @@ class ManualImportStore(context: Context) {
             runCatching {
                 appContext.contentResolver.takePersistableUriPermission(
                     uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+                )
+            }.recoverCatching {
+                appContext.contentResolver.takePersistableUriPermission(
+                    uri,
                     Intent.FLAG_GRANT_READ_URI_PERMISSION,
                 )
             }

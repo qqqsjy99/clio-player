@@ -50,7 +50,7 @@ internal fun SongActionsSheet(model: AuraViewModel, request: SongActionRequest, 
     var audioInfoOpen by remember(song.key) { mutableStateOf(false) }
     var blockConfirmOpen by remember(song.key) { mutableStateOf(false) }
     var deleteConfirmOpen by remember(song.key) { mutableStateOf(false) }
-    val canDeleteDownload = !song.cloud && model.downloadedSongs.any { it.uri == song.uri }
+    val canDeleteLocal = !song.cloud && song.uri.isNotBlank()
     LaunchedEffect(show) {
         if (!show) {
             audioInfoOpen = false
@@ -186,11 +186,11 @@ internal fun SongActionsSheet(model: AuraViewModel, request: SongActionRequest, 
                         icon = MiuixIcons.Regular.Hide,
                         title = tr("block_song", "屏蔽该歌曲"),
                         expressive = expressive,
-                        position = if (canDeleteDownload) SheetItemPosition.TOP else SheetItemPosition.SINGLE,
+                        position = if (canDeleteLocal) SheetItemPosition.TOP else SheetItemPosition.SINGLE,
                         destructive = true,
                         onClick = { blockConfirmOpen = true },
                     )
-                    if (canDeleteDownload) {
+                    if (canDeleteLocal) {
                         SheetActionRow(
                             icon = MiuixIcons.Regular.Delete,
                             title = tr("delete_downloaded_song", "删除该歌曲"),
@@ -268,7 +268,7 @@ internal fun SongActionsSheet(model: AuraViewModel, request: SongActionRequest, 
             ) { Text(tr("cancel", "取消")) }
             GlassDialogButton(
                 onClick = {
-                    model.deleteDownloadedSong(song) { deleted ->
+                    model.deleteLocalSong(song) { deleted ->
                         if (deleted) {
                             deleteConfirmOpen = false
                             dismiss()

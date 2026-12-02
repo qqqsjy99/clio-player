@@ -69,13 +69,12 @@ object MusicDownloads {
         check(completedPreferences(context).edit().putString("${source.key}:$quality", result.toString()).commit())
     }
 
-    internal fun deleteDownloadedAudio(context: Context, songUri: String): Boolean {
+    internal fun deleteLocalAudio(context: Context, songUri: String): Boolean {
         if (songUri.isBlank()) return false
         val completed = completedPreferences(context)
         fun matchingKeys() = completed.all.filterValues { value ->
             value is String && runCatching { JSONObject(value).optString("uri") == songUri }.getOrDefault(false)
         }.keys
-        if (matchingKeys().isEmpty()) return false
 
         val resolver = context.contentResolver
         val uri = Uri.parse(songUri)
@@ -90,7 +89,19 @@ object MusicDownloads {
                 resolver.delete(uri, null, null) > 0
             else -> false
         }
-        if (!deleted) return false
+        if (!deleted) {
+            val alreadyGone = runCatching {
+                uri.scheme == ContentResolver.SCHEME_CONTENT &&
+                    DocumentsContract.isDocumentUri(context, uri) && resolver.query(
+                        uri,
+                        arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID),
+                        null,
+                        null,
+                        null,
+                    )?.use { !it.moveToFirst() } == true
+            }.getOrDefault(false)
+            if (!alreadyGone) return false
+        }
 
         runCatching { deleteSiblingLyrics(context, uri) }
             .onFailure { Log.w("AuraDownload", "Could not delete the lyrics sidecar", it) }
