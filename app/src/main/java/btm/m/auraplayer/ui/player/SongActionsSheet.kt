@@ -1,6 +1,14 @@
 package btm.m.auraplayer.ui.player
 
+import android.app.Activity
+import android.content.Intent
+import android.net.Uri
+import android.provider.DocumentsContract
+import android.provider.MediaStore
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -19,6 +27,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import btm.m.auraplayer.AuraViewModel
 import btm.m.auraplayer.data.*
+import btm.m.auraplayer.download.MusicDownloads
 import btm.m.auraplayer.ui.*
 import com.kyant.backdrop.Backdrop
 import top.yukonga.miuix.kmp.basic.*
@@ -51,6 +60,55 @@ internal fun SongActionsSheet(model: AuraViewModel, request: SongActionRequest, 
     var blockConfirmOpen by remember(song.key) { mutableStateOf(false) }
     var deleteConfirmOpen by remember(song.key) { mutableStateOf(false) }
     val canDeleteLocal = !song.cloud && song.uri.isNotBlank()
+    val deleteFailed: () -> Unit = {
+        Toast.makeText(
+            context,
+            tr("delete_downloaded_song_failed", "无法删除音频文件，请检查文件和文件夹权限后重试。"),
+            Toast.LENGTH_LONG,
+        ).show()
+    }
+    val performDelete: () -> Unit = {
+        model.deleteLocalSong(song) { deleted ->
+            if (deleted) {
+                deleteConfirmOpen = false
+                dismiss()
+            } else {
+                deleteFailed()
+            }
+        }
+    }
+    val mediaStoreDelete = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
+        if (result.resultCode == Activity.RESULT_OK) performDelete()
+    }
+    val folderWriteAccess = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree ->
+        if (tree == null) return@rememberLauncherForActivityResult
+        val expected = song.treeUri()?.let(Uri::parse)
+        val matches = expected != null && runCatching {
+            tree.authority == expected.authority &&
+                DocumentsContract.getTreeDocumentId(tree) == DocumentsContract.getTreeDocumentId(expected)
+        }.getOrDefault(false)
+        if (!matches) {
+            Toast.makeText(
+                context,
+                tr("delete_folder_mismatch", "请选择该歌曲所在的音乐文件夹后再试。"),
+                Toast.LENGTH_LONG,
+            ).show()
+            return@rememberLauncherForActivityResult
+        }
+        val persisted = runCatching {
+            context.contentResolver.takePersistableUriPermission(
+                tree,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+            )
+            true
+        }.getOrDefault(false)
+        if (!persisted) {
+            deleteFailed()
+            return@rememberLauncherForActivityResult
+        }
+        model.saveSelectedFolder(tree)
+        performDelete()
+    }
     LaunchedEffect(show) {
         if (!show) {
             audioInfoOpen = false
@@ -268,12 +326,41 @@ internal fun SongActionsSheet(model: AuraViewModel, request: SongActionRequest, 
             ) { Text(tr("cancel", "取消")) }
             GlassDialogButton(
                 onClick = {
-                    model.deleteLocalSong(song) { deleted ->
-                        if (deleted) {
+                    when (MusicDownloads.deleteAccess(context, song.uri)) {
+                        MusicDownloads.LocalDeleteAccess.DIRECT -> performDelete()
+                        MusicDownloads.LocalDeleteAccess.REQUEST_FOLDER_WRITE -> {
+                            val tree = song.treeUri()?.let(Uri::parse)
+                            if (tree == null) {
+                                deleteFailed()
+                            } else {
+                                deleteConfirmOpen = false
+                                Toast.makeText(
+                                    context,
+                                    tr(
+                                        "delete_folder_write_required",
+                                        "删除本地歌曲需要文件夹写入权限，请在接下来的页面选择该歌曲所在文件夹。",
+                                    ),
+                                    Toast.LENGTH_LONG,
+                                ).show()
+                                folderWriteAccess.launch(
+                                    DocumentsContract.buildDocumentUriUsingTree(
+                                        tree,
+                                        DocumentsContract.getTreeDocumentId(tree),
+                                    ),
+                                )
+                            }
+                        }
+                        MusicDownloads.LocalDeleteAccess.REQUEST_MEDIASTORE_DELETE -> {
                             deleteConfirmOpen = false
-                            dismiss()
-                        } else {
-                            Toast.makeText(context, tr("delete_downloaded_song_failed", "无法删除音频文件，请检查文件和文件夹权限后重试。"), Toast.LENGTH_LONG).show()
+                            runCatching {
+                                val request = MediaStore.createDeleteRequest(
+                                    context.contentResolver,
+                                    listOf(Uri.parse(song.uri)),
+                                )
+                                mediaStoreDelete.launch(
+                                    IntentSenderRequest.Builder(request.intentSender).build(),
+                                )
+                            }.onFailure { deleteFailed() }
                         }
                     }
                 },

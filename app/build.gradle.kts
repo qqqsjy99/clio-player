@@ -42,14 +42,15 @@ android {
             props.getProperty("Pkg.Revision")?.takeIf { it.isNotBlank() }?.let { ndkVersion = it }
         }
     }
+    ndkVersion = "30.0.16248370"
     defaultConfig {
         applicationId = "btm.m.auraplayer"
         manifestPlaceholders["appLabel"] = "Clio Player"
         resValue("string", "default_cloud_search_source", "netease")
         minSdk = 33
         targetSdk = 37
-        versionCode = 1010064
-        versionName = "1.0.22 Clio"
+        versionCode = 1010069
+        versionName = "1.0.27 Clio"
         buildConfigField("String", "CLIO_GITHUB_REPOSITORY", "\"$clioGithubRepository\"")
         buildConfigField("String", "BUILD_DATE", "\"$buildDate\"")
         ndk {

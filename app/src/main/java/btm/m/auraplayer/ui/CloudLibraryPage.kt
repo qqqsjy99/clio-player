@@ -1,12 +1,16 @@
 package btm.m.auraplayer.ui
 
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -29,6 +33,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import btm.m.auraplayer.AuraViewModel
 import btm.m.auraplayer.R
 import btm.m.auraplayer.data.*
@@ -96,7 +101,7 @@ internal fun CloudGeneralPane(model: AuraViewModel, padding: PaddingValues, open
         }
         if (recent.isEmpty()) item("empty_recent") { CloudLibraryEmpty(tr("cloud_library_recent_empty", "还没有播放在线歌曲")) }
         itemsIndexed(recent.take(3), key = { _, song -> "recent:${song.key}" }) { index, song ->
-            CloudLibraryTrack(model, song, onClick = { model.play(recent, index) })
+            CloudLibraryTrack(model, song, recentTrackMotion(), promoted = index == 0) { model.play(recent, index) }
         }
         item("playlist_header") {
             CloudSectionHeader(tr("cloud_library_playlists", "我的在线歌单"), onAll = { openLibrary("playlists") }, onAdd = { creating = true })
@@ -169,7 +174,20 @@ internal fun CloudLibraryPage(model: AuraViewModel, padding: PaddingValues, tab:
     }
 
     key(tab) {
-        LazyColumn(pageContentModifier(), contentPadding = padding, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        val listState = rememberLazyListState()
+        val firstTrackKey = tracksShown.firstOrNull()?.key
+        var previousFirstTrackKey by remember(query) { mutableStateOf(firstTrackKey) }
+        SideEffect {
+            if (recent && firstTrackKey != null && firstTrackKey != previousFirstTrackKey) {
+                val firstVisibleIndex = listState.firstVisibleItemIndex
+                val anchoredTrack = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == firstVisibleIndex }
+                if (firstVisibleIndex > 1 && anchoredTrack?.key == firstTrackKey) {
+                    listState.requestScrollToItem(firstVisibleIndex, listState.firstVisibleItemScrollOffset)
+                }
+            }
+            previousFirstTrackKey = firstTrackKey
+        }
+        LazyColumn(pageContentModifier(), state = listState, contentPadding = padding, verticalArrangement = Arrangement.spacedBy(4.dp)) {
             when (tab) {
                 CloudLibraryRecentTab, CloudLibraryFavoriteTab -> {
                     if (tracks.isNotEmpty() || query.isNotEmpty()) item("filter") {
@@ -190,7 +208,9 @@ internal fun CloudLibraryPage(model: AuraViewModel, padding: PaddingValues, tab:
                         })
                     }
                     itemsIndexed(tracksShown, key = { _, song -> song.key }) { index, song ->
-                        CloudLibraryTrack(model, song, onClick = { model.play(tracksShown, index) })
+                        CloudLibraryTrack(model, song, if (recent) recentTrackMotion() else Modifier, promoted = recent && index == 0) {
+                            model.play(tracksShown, index)
+                        }
                     }
                     if (active && !recent && likedPlaylist != null && likedContent != null &&
                         (likedContent.loading || likedContent.failed || likedContent.hasMore)) item("more_liked") {
@@ -254,58 +274,67 @@ private fun CloudTrackToolbar(
     val colors = MiuixTheme.colorScheme
     val focus = LocalFocusManager.current
     val hint = tr("search_song", "搜索歌曲")
-    val hintColor = colors.onSurfaceVariantSummary
-    val labelStyle = MiuixTheme.textStyles.body2
-    val fieldShape = RoundedCornerShape(14.dp)
-    Column(Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
+    val expressive = if (LocalAppUiStyle.current == AppUiStyle.MATERIAL) rememberActiveExpressiveScheme() else null
+    val ink = expressive?.onSurface ?: colors.onSurface
+    val secondaryInk = expressive?.onSurfaceVariant ?: colors.onSurfaceVariantSummary
+    val surface = expressive?.surfaceContainer ?: colors.surfaceContainer
+    val accent = expressive?.primary ?: colors.primary
+    val actionShape = RoundedCornerShape(14.dp)
+    val labelStyle = MiuixTheme.textStyles.body2.copy(fontWeight = FontWeight.Medium)
+    Column(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         BasicTextField(
             value = query,
             onValueChange = onQueryChange,
-            modifier = Modifier.fillMaxWidth().clip(fieldShape).background(colors.surfaceContainer)
+            modifier = Modifier.fillMaxWidth().clip(actionShape).background(surface)
                 .semantics { contentDescription = hint },
             singleLine = true,
-            textStyle = labelStyle.copy(color = colors.onSurface),
-            cursorBrush = SolidColor(colors.primary),
+            textStyle = labelStyle.copy(color = ink),
+            cursorBrush = SolidColor(accent),
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() }),
             decorationBox = { input ->
                 Row(
-                    Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = 14.dp, end = 4.dp),
+                    Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = 14.dp, end = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Image(MiuixIcons.Regular.Search, null, Modifier.size(18.dp), colorFilter = ColorFilter.tint(hintColor))
-                    Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                        if (query.isEmpty()) Text(hint, color = hintColor, style = labelStyle, maxLines = 1)
+                    Image(MiuixIcons.Regular.Search, null, Modifier.size(18.dp), colorFilter = ColorFilter.tint(secondaryInk))
+                    Box(Modifier.weight(1f).padding(end = if (query.isEmpty()) 12.dp else 0.dp), contentAlignment = Alignment.CenterStart) {
+                        if (query.isEmpty()) Text(hint, color = secondaryInk, style = labelStyle, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         input()
                     }
                     if (query.isNotEmpty()) {
-                        IconButton({ onQueryChange("") }, Modifier.size(44.dp)) {
-                            Image(MiuixIcons.Regular.Close, tr("category_search_clear", "清除"), Modifier.size(17.dp), colorFilter = ColorFilter.tint(hintColor))
+                        IconButton({ onQueryChange("") }, Modifier.size(48.dp)) {
+                            Image(MiuixIcons.Regular.Close, tr("category_search_clear", "清除"), Modifier.size(16.dp), colorFilter = ColorFilter.tint(secondaryInk))
                         }
                     }
                 }
             },
         )
         Row(
-            Modifier.fillMaxWidth().padding(top = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             CloudTrackToolbarAction(
                 tr("play_all", "播放全部"), R.drawable.ic_player_play, canPlay,
-                colors.primaryContainer, colors.onPrimaryContainer, Modifier.weight(1f, fill = false), onPlay,
+                expressive?.primaryContainer ?: colors.primaryContainer,
+                expressive?.onPrimaryContainer ?: colors.onPrimaryContainer,
+                Modifier.weight(1f), onPlay,
             )
             CloudTrackToolbarAction(
                 tr("shuffle", "随机播放"), R.drawable.ic_player_shuffle, canPlay,
-                Color.Transparent, colors.onSurface, Modifier.weight(1f, fill = false), onShuffle,
+                surface, ink, Modifier.weight(1f), onShuffle,
             )
-            Spacer(Modifier.weight(.35f))
             if (onClearHistory != null) {
-                IconButton(onClearHistory, Modifier.size(48.dp), enabled = canPlay) {
+                Box(
+                    Modifier.size(48.dp).clip(actionShape).background(surface)
+                        .clickable(role = Role.Button, onClick = onClearHistory),
+                    contentAlignment = Alignment.Center,
+                ) {
                     Image(
                         MiuixIcons.Regular.Delete, tr("cloud_recent_clear", "清空最近播放"),
-                        Modifier.size(19.dp), colorFilter = ColorFilter.tint(if (canPlay) hintColor else hintColor.copy(alpha = .38f)),
+                        Modifier.size(18.dp), colorFilter = ColorFilter.tint(secondaryInk),
                     )
                 }
             }
@@ -323,21 +352,18 @@ private fun CloudTrackToolbarAction(
     modifier: Modifier,
     onClick: () -> Unit,
 ) {
-    val shape = RoundedCornerShape(12.dp)
+    val shape = RoundedCornerShape(14.dp)
     val ink = if (enabled) content else content.copy(alpha = .38f)
-    Box(
-        modifier.heightIn(min = 48.dp).clip(shape).clickable(enabled = enabled, role = Role.Button, onClick = onClick),
-        contentAlignment = Alignment.Center,
+    Row(
+        modifier.heightIn(min = 48.dp).clip(shape)
+            .background(if (enabled) fill else fill.copy(alpha = .48f * fill.alpha))
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(7.dp, Alignment.CenterHorizontally),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(
-            Modifier.background(if (enabled) fill else fill.copy(alpha = .22f * fill.alpha), shape)
-                .padding(horizontal = 11.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Image(painterResource(iconRes), null, Modifier.size(17.dp), colorFilter = ColorFilter.tint(ink))
-            Text(label, style = MiuixTheme.textStyles.body2, color = ink, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        }
+        Image(painterResource(iconRes), null, Modifier.size(16.dp), colorFilter = ColorFilter.tint(ink))
+        Text(label, style = MiuixTheme.textStyles.body2, color = ink, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -346,10 +372,21 @@ private fun rememberUnifiedFavorites(model: AuraViewModel): List<Song> = remembe
     model.cloudLibrary.revision, model.unifiedLikedContent?.songs, model.cloudLikesReady, model.cloudLikedIds,
 ) { model.cloudLibraryFavorites() }
 
+private fun LazyItemScope.recentTrackMotion(): Modifier = Modifier.animateItem(
+    fadeInSpec = tween(160),
+    placementSpec = tween(270, easing = FastOutSlowInEasing),
+    fadeOutSpec = tween(130),
+)
+
 @Composable
-private fun CloudLibraryTrack(model: AuraViewModel, song: Song, onClick: () -> Unit) {
+private fun CloudLibraryTrack(model: AuraViewModel, song: Song, modifier: Modifier, promoted: Boolean, onClick: () -> Unit) {
     val provider = model.app.providers.providerName(song.provider.ifBlank { PROVIDER_NETEASE })
-    SongRow(song, model, onClick, subtitleOverride = listOf(song.artist, provider).filter(String::isNotBlank).joinToString(" · "))
+    val foreground = if (promoted) {
+        Modifier.zIndex(1f).background(MiuixTheme.colorScheme.surface, RoundedCornerShape(12.dp))
+    } else Modifier
+    Box(modifier.fillMaxWidth().then(foreground)) {
+        SongRow(song, model, onClick, subtitleOverride = listOf(song.artist, provider).filter(String::isNotBlank).joinToString(" · "))
+    }
 }
 
 @Composable

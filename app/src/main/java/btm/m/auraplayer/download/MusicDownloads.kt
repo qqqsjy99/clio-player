@@ -46,6 +46,12 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 
 object MusicDownloads {
+    enum class LocalDeleteAccess {
+        DIRECT,
+        REQUEST_FOLDER_WRITE,
+        REQUEST_MEDIASTORE_DELETE,
+    }
+
     private val nextId = AtomicLong(System.currentTimeMillis() * 1_000L)
     private fun prefs(context: Context) = context.getSharedPreferences("aura.downloads", Context.MODE_PRIVATE)
     internal fun completedPreferences(context: Context) = context.getSharedPreferences("aura.downloaded", Context.MODE_PRIVATE)
@@ -64,6 +70,32 @@ object MusicDownloads {
         }.getOrNull()
     }.distinctBy { it.key }
 
+    fun deleteAccess(context: Context, songUri: String): LocalDeleteAccess {
+        val uri = runCatching { Uri.parse(songUri) }.getOrNull()
+            ?: return LocalDeleteAccess.DIRECT
+        if (uri.scheme != ContentResolver.SCHEME_CONTENT) return LocalDeleteAccess.DIRECT
+        val segments = uri.pathSegments
+        if (uri.authority == MediaStore.AUTHORITY && segments.size == 4 &&
+            segments[1] == "audio" && segments[2] == "media" && segments[3].toLongOrNull() != null
+        ) {
+            return LocalDeleteAccess.REQUEST_MEDIASTORE_DELETE
+        }
+        val tree = runCatching {
+            if (!DocumentsContract.isTreeUri(uri)) return LocalDeleteAccess.DIRECT
+            DocumentsContract.buildTreeDocumentUri(
+                uri.authority ?: return LocalDeleteAccess.DIRECT,
+                DocumentsContract.getTreeDocumentId(uri),
+            )
+        }.getOrNull() ?: return LocalDeleteAccess.DIRECT
+        val writable = context.contentResolver.persistedUriPermissions.any { grant ->
+            grant.isReadPermission && grant.isWritePermission && runCatching {
+                grant.uri.authority == tree.authority &&
+                    DocumentsContract.getTreeDocumentId(grant.uri) == DocumentsContract.getTreeDocumentId(tree)
+            }.getOrDefault(false)
+        }
+        return if (writable) LocalDeleteAccess.DIRECT else LocalDeleteAccess.REQUEST_FOLDER_WRITE
+    }
+
     @Synchronized
     internal fun markDownloaded(context: Context, source: Song, quality: String, result: JSONObject) {
         check(completedPreferences(context).edit().putString("${source.key}:$quality", result.toString()).commit())
@@ -79,27 +111,25 @@ object MusicDownloads {
         val resolver = context.contentResolver
         val uri = Uri.parse(songUri)
         val segments = uri.pathSegments
-        val deleted = when {
-            uri.scheme != "content" -> false
-            DocumentsContract.isDocumentUri(context, uri) ->
-                resolver.getType(uri) != DocumentsContract.Document.MIME_TYPE_DIR &&
-                    DocumentsContract.deleteDocument(resolver, uri)
-            uri.authority == MediaStore.AUTHORITY && segments.size == 4 &&
-                segments[1] == "audio" && segments[2] == "media" && segments[3].toLongOrNull() != null ->
-                resolver.delete(uri, null, null) > 0
-            else -> false
+        val deleted = try {
+            when {
+                uri.scheme != "content" -> false
+                DocumentsContract.isDocumentUri(context, uri) ->
+                    resolver.getType(uri) != DocumentsContract.Document.MIME_TYPE_DIR &&
+                        DocumentsContract.deleteDocument(resolver, uri)
+                uri.authority == MediaStore.AUTHORITY && segments.size == 4 &&
+                    segments[1] == "audio" && segments[2] == "media" && segments[3].toLongOrNull() != null ->
+                    resolver.delete(uri, null, null) > 0
+                else -> false
+            }
+        } catch (missing: java.io.FileNotFoundException) {
+            true
+        } catch (error: Exception) {
+            Log.w("AuraDownload", "Delete call did not complete for $uri", error)
+            false
         }
         if (!deleted) {
-            val alreadyGone = runCatching {
-                uri.scheme == ContentResolver.SCHEME_CONTENT &&
-                    DocumentsContract.isDocumentUri(context, uri) && resolver.query(
-                        uri,
-                        arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID),
-                        null,
-                        null,
-                        null,
-                    )?.use { !it.moveToFirst() } == true
-            }.getOrDefault(false)
+            val alreadyGone = waitUntilGone(context, uri, segments)
             if (!alreadyGone) return false
         }
 
@@ -111,6 +141,50 @@ object MusicDownloads {
             if (!editor.commit()) Log.w("AuraDownload", "Could not persist deletion of completed download record")
         }
         return true
+    }
+
+    /**
+     * After a user-confirmed MediaStore delete request the provider removes the row itself.
+     * A second delete then throws, and some providers remove the row slightly later than the
+     * activity result, so poll briefly and also accept a row whose file is already missing.
+     */
+    private fun waitUntilGone(context: Context, uri: Uri, segments: List<String>): Boolean {
+        val resolver = context.contentResolver
+        repeat(8) { attempt ->
+            val gone = runCatching {
+                if (uri.scheme != ContentResolver.SCHEME_CONTENT) {
+                    false
+                } else if (uri.authority == MediaStore.AUTHORITY && segments.size == 4 &&
+                    segments[1] == "audio" && segments[2] == "media"
+                ) {
+                    resolver.query(
+                        uri,
+                        arrayOf(MediaStore.Audio.Media._ID, MediaStore.Audio.Media.DATA),
+                        null,
+                        null,
+                        null,
+                    )?.use { cursor ->
+                        if (!cursor.moveToFirst()) {
+                            true
+                        } else {
+                            val data = cursor.getString(cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DATA))
+                            !data.isNullOrBlank() && !java.io.File(data).exists()
+                        }
+                    } == true
+                } else {
+                    DocumentsContract.isDocumentUri(context, uri) && (resolver.query(
+                        uri,
+                        arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID),
+                        null,
+                        null,
+                        null,
+                    )?.use { !it.moveToFirst() } == true)
+                }
+            }.getOrDefault(false)
+            if (gone) return true
+            if (attempt < 7) Thread.sleep(100)
+        }
+        return false
     }
 
     private fun deleteSiblingLyrics(context: Context, audioUri: Uri) {

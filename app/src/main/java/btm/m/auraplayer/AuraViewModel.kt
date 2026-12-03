@@ -1299,6 +1299,24 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
     }
     fun next() { controller?.seekToNextMediaItem() }
     fun previous() { controller?.seekToPrevious() }
+    internal data class AdjacentPlaybackTrack(val index: Int, val song: Song)
+
+    internal fun adjacentPlaybackTrack(forward: Boolean): AdjacentPlaybackTrack? {
+        val player = controller ?: return null
+        val command = if (forward) Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM else Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM
+        if (!player.isCommandAvailable(command)) return null
+        val index = if (forward) player.nextMediaItemIndex else player.previousMediaItemIndex
+        if (index !in 0 until player.mediaItemCount || index == player.currentMediaItemIndex) return null
+        return AdjacentPlaybackTrack(index, songFor(player.getMediaItemAt(index)))
+    }
+
+    internal fun skipToAdjacentPlaybackTrack(forward: Boolean, expected: AdjacentPlaybackTrack): Boolean {
+        val player = controller ?: return false
+        val target = adjacentPlaybackTrack(forward) ?: return false
+        if (target.index != expected.index || target.song.key != expected.song.key) return false
+        if (forward) player.seekToNextMediaItem() else player.seekToPreviousMediaItem()
+        return true
+    }
     fun enqueueNext(song: Song) {
         val player = controller ?: run { error = tr("player_connecting", "播放服务正在连接，请稍后重试"); return }
         if (player.mediaItemCount == 0) { play(listOf(song)); return }
@@ -1368,6 +1386,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
                 deletingDownload = false
             }
             if (deleted) {
+                manualImportCount = withContext(Dispatchers.IO) { ManualImportStore(app).removeByUri(song.uri) }
                 refreshDownloadedSongs()
                 songs = songs.filterNot { it.uri == song.uri }
                 updateSortedSongs()

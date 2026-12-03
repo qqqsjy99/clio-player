@@ -115,6 +115,13 @@ class ManualImportStore(context: Context) {
         }
     }
 
+    fun removeByUri(uri: String): Int {
+        val entries = decodeEntries(prefs.getString("items", null))
+        val remaining = entries.filterNot { it.uri == uri }
+        if (remaining.size != entries.size) saveEntries(remaining)
+        return remaining.size
+    }
+
     private fun extractDraft(uri: Uri, nowMs: Long): ManualAudioDraft? {
         val fileName = resolveFileName(uri)
         val retriever = MediaMetadataRetriever()

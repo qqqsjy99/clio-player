@@ -10,6 +10,17 @@ import kotlin.math.abs
 
 internal enum class MiniPlayerDragAxis { TRACK, EXPAND }
 
+internal fun miniTrackDragFraction(distancePx: Float, travelPx: Float): Float =
+    .46f * distancePx / (travelPx.coerceAtLeast(1f) + abs(distancePx))
+
+internal fun miniTrackExitFraction(distancePx: Float, thresholdPx: Float, released: Boolean): Float =
+    if (released && abs(distancePx) > thresholdPx) {
+        if (distancePx < 0f) -1f else 1f
+    } else 0f
+
+internal fun miniTrackIncomingAlpha(fraction: Float): Float =
+    1f - ((1f - abs(fraction)) / (1f - .46f)).coerceIn(0f, 1f)
+
 /** Gesture-only values. Ownership transfers to the expansion animation before reset. */
 @Stable
 internal class MiniPlayerDragState {

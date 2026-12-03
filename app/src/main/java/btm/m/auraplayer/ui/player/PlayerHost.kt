@@ -129,6 +129,10 @@ internal object PlayerNavigationGeometry {
         bottomSpacing + barHeight + if (hasMiniPlayer) (miniGap + miniHeight) * (1f - dock.coerceIn(0f, 1f)) else 0.dp
 }
 
+private val MiniTrackTravel = 58.dp
+
+private data class MiniTrackPreview(val song: Song, val direction: Float)
+
 @Composable
 internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, song: Song?,
                         secondaryProgress: Float = 0f,
@@ -162,7 +166,9 @@ internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, song: Song?,
     var actionsBusy by remember { mutableStateOf(false) }
     var shareOpening by remember { mutableStateOf(false) }
     val lyricShareTransition = LocalLyricShareTransition.current
-    val miniSwipeOffset = remember { Animatable(0f) }
+    val miniTrackOffset = remember { Animatable(0f) }
+    var settlingMiniTrack by remember { mutableStateOf(false) }
+    var miniTrackPreview by remember { mutableStateOf<MiniTrackPreview?>(null) }
     val miniDrag = remember { MiniPlayerDragState() }
     val onLyricsToggle = remember { { lyricsOpen = !lyricsOpen; queueOpen = false } }
     val onQueueToggle = remember { { queueOpen = !queueOpen; lyricsOpen = false } }
@@ -378,11 +384,18 @@ internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, song: Song?,
         val screenCorner = rememberBottomScreenCornerRadius(0.dp)
         val density = LocalDensity.current
         val densityScale = density.density
-        val screenWidthPx = with(density) { screenWidth.toPx() }
+        val miniTrackTravelPx = with(density) { MiniTrackTravel.toPx() }
         val miniThresholdPx = with(density) { 42.dp.toPx() }
         val dock = secondaryProgress.coerceIn(0f, 1f)
         val miniHeight = lerp(metrics.miniHeight, metrics.barHeight, dock)
         val miniWidth = lerp(screenWidth - metrics.outerInset * 2, metrics.bodyWidth(screenWidth), dock)
+        val miniWidthPx = with(density) { miniWidth.toPx() }
+        val miniTrackMotion = remember(miniTrackTravelPx) {
+            derivedStateOf {
+                if (settlingMiniTrack) miniTrackOffset.value
+                else miniTrackDragFraction(miniDrag.horizontalOffset, miniTrackTravelPx)
+            }
+        }
         val miniY = screenHeight - nav - metrics.topInset(dock, hasMiniPlayer = true) - model.settings.value.navigationOffsetDp.dp
         val swipeRange = with(LocalDensity.current) { miniY.toPx().coerceAtLeast(1f) }
         val morphProgress = remember(swipeRange) {
@@ -434,13 +447,13 @@ internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, song: Song?,
                 else -> Modifier.miniPlayerMaterial(backdrop, style, shape, e, playerBaseColor)
             })
             .clip(shape)
-            .playerMiniDragGesture(enabled = !open && !settlingSwipe && !shareOpening && e < .34f,
+            .playerMiniDragGesture(enabled = !open && !settlingSwipe && !settlingMiniTrack && !shareOpening && e < .34f,
                 allowTrackSwipe = appearance.swipeTracks,
                 onStart = { axis ->
                     miniDrag.begin(axis, expansion.value)
                     if (axis == MiniPlayerDragAxis.EXPAND) gesturing = true
                 },
-                onDelta = { miniDrag.update(it, swipeRange, screenWidthPx) },
+                onDelta = { miniDrag.update(it, swipeRange, miniWidthPx) },
                 onEnd = { released ->
                     if (miniDrag.axis == MiniPlayerDragAxis.EXPAND) {
                         val releaseProgress = miniDrag.progress
@@ -459,19 +472,39 @@ internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, song: Song?,
                             }
                         }
                     } else if (miniDrag.axis == MiniPlayerDragAxis.TRACK) {
-                        val offset = miniSwipeOffset.value + miniDrag.horizontalOffset
-                        val changeTrack = released && abs(offset) > miniThresholdPx
-                        val direction = if (offset < 0f) 1 else -1
+                        val dragDistance = miniDrag.horizontalOffset
+                        val start = miniTrackDragFraction(dragDistance, miniTrackTravelPx)
+                        val direction = miniTrackExitFraction(dragDistance, miniThresholdPx, released)
+                        val forward = direction < 0f
+                        val target = if (direction != 0f) model.adjacentPlaybackTrack(forward) else null
+                        val originalTrackKey = model.current?.key
+                        val originalIndex = model.queueIndex
                         scope.launch {
+                            miniTrackOffset.snapTo(start)
+                            settlingMiniTrack = true
+                            miniDrag.reset()
                             try {
-                                miniSwipeOffset.snapTo(offset)
-                                miniDrag.reset()
-                                miniSwipeOffset.animateTo(if (changeTrack) direction * screenWidthPx else 0f,
-                                    tween(180, easing = FastOutSlowInEasing))
-                                if (changeTrack) { if (direction > 0) model.next() else model.previous() }
+                                if (target == null) {
+                                    miniTrackOffset.animateTo(0f, tween(155, easing = LinearOutSlowInEasing))
+                                } else {
+                                    miniTrackPreview = MiniTrackPreview(target.song, direction)
+                                    miniTrackOffset.animateTo(direction, tween(225, easing = FastOutSlowInEasing))
+                                    withFrameNanos { }
+                                    val unchanged = model.current?.key == originalTrackKey && model.queueIndex == originalIndex
+                                    val dispatched = unchanged && model.skipToAdjacentPlaybackTrack(forward, target)
+                                    val arrived = dispatched && withTimeoutOrNull(400L) {
+                                        snapshotFlow { model.current?.key == target.song.key && model.queueIndex == target.index }
+                                            .first { it }
+                                    } == true
+                                    if (arrived) {
+                                        withFrameNanos { }
+                                    } else {
+                                        miniTrackOffset.animateTo(0f, tween(160, easing = FastOutSlowInEasing))
+                                    }
+                                }
                             } finally {
-                                miniDrag.reset()
-                                miniSwipeOffset.snapTo(0f)
+                                miniTrackPreview = null
+                                settlingMiniTrack = false
                             }
                         }
                     }
@@ -497,7 +530,8 @@ internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, song: Song?,
                         oklabPaletteIndex = colorStyle.palette,
                         seed = coverSeed)
                     CompositionLocalProvider(LocalPlayerSurfaceStyle provides surfaceStyle) {
-                    FullPlayer(model, lyricProgress.value, expansion = morphProgress, miniColor = miniColor, miniSwipe = miniSwipeOffset.value + miniDrag.horizontalOffset,
+                    FullPlayer(model, lyricProgress.value, expansion = morphProgress, miniColor = miniColor, miniTrackMotion = miniTrackMotion,
+                        miniTrackPreview = miniTrackPreview.takeIf { e == 0f },
                         miniWidth = miniWidth, miniHeight = miniHeight,
                         miniControlClearance = 110.dp - 50.dp * dock,
                         appearance = appearance, active = open && foreground && !shareActive, controlsUnobscured = !actionsBusy && !lyricMenuOpen && !shareActive,
@@ -639,7 +673,7 @@ private fun FullPlayer(model: AuraViewModel, progress: Float, expansion: State<F
                        spatialTilt: State<Offset>,
                        mixVisual: btm.m.auraplayer.auramix.AuraMixVisualTransition?,
                        shareTransition: LyricShareTransitionState? = null,
-                       miniColor: Color, miniSwipe: Float, miniWidth: Dp, miniHeight: Dp,
+                       miniColor: Color, miniTrackMotion: State<Float>, miniTrackPreview: MiniTrackPreview?, miniWidth: Dp, miniHeight: Dp,
                        miniControlClearance: Dp, onExpand: () -> Unit,
                        swipeEnabled: Boolean, onSwipeStart: () -> Unit, onSwipeDelta: (Float) -> Unit,
                        onSwipeRelease: (Float) -> Unit, onSwipeCancel: () -> Unit,
@@ -700,7 +734,8 @@ private fun FullPlayer(model: AuraViewModel, progress: Float, expansion: State<F
     val shareChromeAlpha = if (shareActive) 1f - lyricShareSmoothStep(0f, .82f, shareP) else 1f
     val shareChromeBlur = if (shareActive) (shareP * 24f).dp else 0.dp
     BoxWithConstraints(Modifier.fillMaxSize()
-        .pointerInput(Unit) {
+        .pointerInput(active) {
+            if (!active) return@pointerInput
             awaitPointerEventScope {
                 while (true) {
                     val event = awaitPointerEvent(PointerEventPass.Initial)
@@ -728,7 +763,8 @@ private fun FullPlayer(model: AuraViewModel, progress: Float, expansion: State<F
             effectiveBottomInset = effectiveBottomInset,
             miniWidth = miniWidth,
             miniHeight = miniHeight,
-            miniSwipe = miniSwipe,
+            miniTrackMotion = miniTrackMotion,
+            miniTrackPreview = miniTrackPreview,
             miniControlClearance = miniControlClearance,
             queueCount = model.queue.size,
             queueBlend = queueBlend,
@@ -907,7 +943,6 @@ private class FullPlayerMetrics(
     val seekY: Dp,
     val titleY: Dp,
     val portraitControlsScale: Float,
-    val fullWidthPx: Float,
     val glassCardRect: FullscreenPlayerCard?,
     val showSmallLandscapeCover: Float,
     val coverflowMetrics: CoverflowMetrics?,
@@ -922,8 +957,8 @@ private class FullPlayerMetrics(
     val miniWidth: Dp,
     val miniHeight: Dp,
     val miniControlClearance: Dp,
-    val miniShift: Float,
-    val miniAlpha: Float,
+    val miniTrackMotion: State<Float>,
+    val miniTrackPreview: MiniTrackPreview?,
     val baseCoverRadius: Dp,
     val spatialCoverAllowed: Boolean,
     val hasCubeOnTitleRow: Boolean,
@@ -982,7 +1017,8 @@ private fun rememberFullPlayerMetrics(
     effectiveBottomInset: Dp,
     miniWidth: Dp,
     miniHeight: Dp,
-    miniSwipe: Float,
+    miniTrackMotion: State<Float>,
+    miniTrackPreview: MiniTrackPreview?,
     miniControlClearance: Dp,
     queueCount: Int,
     queueBlend: Float,
@@ -1094,7 +1130,6 @@ private fun rememberFullPlayerMetrics(
     } else {
         compactScale
     }
-    val fullWidthPx = with(density) { w.toPx() }
     val glassCardRect = when {
         !fullscreen || coverflowActive -> null
         landscapeGeom != null -> FullscreenPlayerCard(
@@ -1156,8 +1191,6 @@ private fun rememberFullPlayerMetrics(
     val miniCoverSize = 44.dp * miniScale
     val miniCoverX = 12.dp * miniScale
     val miniCoverY = (miniHeight - miniCoverSize) / 2
-    val miniShift = miniSwipe / density.density
-    val miniAlpha = (1f - abs(miniSwipe) / fullWidthPx.coerceAtLeast(1f) * .35f).coerceIn(.55f, 1f)
     val baseCoverRadius = when {
         expressive != null -> 28.dp
         oneUi != null -> OneUiCardRadius
@@ -1230,7 +1263,6 @@ private fun rememberFullPlayerMetrics(
         seekY = seekY,
         titleY = titleY,
         portraitControlsScale = portraitControlsScale,
-        fullWidthPx = fullWidthPx,
         glassCardRect = glassCardRect,
         showSmallLandscapeCover = showSmallLandscapeCover,
         coverflowMetrics = coverflowMetrics,
@@ -1245,8 +1277,8 @@ private fun rememberFullPlayerMetrics(
         miniWidth = miniWidth,
         miniHeight = miniHeight,
         miniControlClearance = miniControlClearance,
-        miniShift = miniShift,
-        miniAlpha = miniAlpha,
+        miniTrackMotion = miniTrackMotion,
+        miniTrackPreview = miniTrackPreview,
         baseCoverRadius = baseCoverRadius,
         spatialCoverAllowed = spatialCoverAllowed,
         hasCubeOnTitleRow = spatialCoverAllowed,
@@ -1409,8 +1441,9 @@ private fun FullPlayerArtworkLayer(
                 .offset(immCurX, immCurY)
                 .size(immCurW, immCurH)
                 .graphicsLayer {
-                    translationX = m.miniShift
-                    this.alpha = m.miniAlpha * (1f - m.coverflowReveal) * m.shareChromeAlpha
+                    val motion = if (m.e == 0f) m.miniTrackMotion.value else 0f
+                    translationX = motion * MiniTrackTravel.toPx()
+                    this.alpha = (1f - miniTrackIncomingAlpha(motion)) * (1f - m.coverflowReveal) * m.shareChromeAlpha
                 }
                 .then(if (m.shareChromeBlur > 0.dp) Modifier.blur(m.shareChromeBlur, BlurredEdgeTreatment.Unbounded) else Modifier)
                 .playerTrackSwipe(appearance.swipeTracks && active && m.p < .01f && !m.coverflowActive, model::next, model::previous),
@@ -1450,7 +1483,6 @@ private fun FullPlayerArtworkLayer(
                         .width(scrimWidth)
                         .fillMaxHeight()
                         .graphicsLayer {
-                            translationX = m.miniShift
                             this.alpha = immScrimStrength * m.shareChromeAlpha
                         }
                         .blur(m.shareChromeBlur)
@@ -1472,7 +1504,6 @@ private fun FullPlayerArtworkLayer(
                         .fillMaxWidth()
                         .height(scrimHeight)
                         .graphicsLayer {
-                            translationX = m.miniShift
                             this.alpha = immScrimStrength * m.shareChromeAlpha
                         }
                         .blur(m.shareChromeBlur)
@@ -1513,9 +1544,10 @@ private fun FullPlayerArtworkLayer(
                     transformOrigin = TransformOrigin(0f, 0f)
                     scaleX = sharedScale
                     scaleY = sharedScale
-                    translationX = m.miniShift
+                    val motion = if (m.e == 0f) m.miniTrackMotion.value else 0f
+                    translationX = motion * MiniTrackTravel.toPx()
                     val portraitFullscreenHidden = m.fullscreen && !m.landscape && !m.coverflowActive
-                    this.alpha = m.miniAlpha * (if (portraitFullscreenHidden) 1f - m.e * (1f - m.p) else 1f) * m.coverflowSharedVis * m.shareChromeAlpha
+                    this.alpha = (1f - miniTrackIncomingAlpha(motion)) * (if (portraitFullscreenHidden) 1f - m.e * (1f - m.p) else 1f) * m.coverflowSharedVis * m.shareChromeAlpha
                 }
                 .then(if (m.shareChromeBlur > 0.dp) Modifier.blur(m.shareChromeBlur, BlurredEdgeTreatment.Unbounded) else Modifier)
                 .playerTrackSwipe(appearance.swipeTracks && active && m.p < .01f && !m.fullscreen && !m.coverflowActive, model::next, model::previous),
@@ -1535,7 +1567,24 @@ private fun FullPlayerArtworkLayer(
             motionOverlayAlpha = m.motionOverlayAlpha * m.coverflowSharedVis,
         )
     }
+    m.miniTrackPreview?.let { preview ->
+        Cover(
+            uri = preview.song.artwork,
+            modifier = Modifier.offset(m.miniCoverX, m.miniCoverY).size(m.miniCoverSize)
+                .miniTrackIncomingLayer(m, preview),
+            radius = 13.dp * m.miniScale,
+            placeholderTint = m.activeInk.copy(alpha = .3f),
+            transitionKey = preview.song.key,
+        )
+    }
 }
+
+private fun Modifier.miniTrackIncomingLayer(m: FullPlayerMetrics, preview: MiniTrackPreview): Modifier =
+    graphicsLayer {
+        val progress = abs(m.miniTrackMotion.value).coerceIn(0f, 1f)
+        translationX = -preview.direction * (1f - progress) * MiniTrackTravel.toPx()
+        alpha = miniTrackIncomingAlpha(progress)
+    }.clearAndSetSemantics { }
 
 @Composable
 private fun FullPlayerCoverThemeStageLayer(
@@ -2204,8 +2253,9 @@ private fun FullPlayerMetadataAndActionsLayer(
             .width(textWidth)
             .wrapContentHeight(Alignment.Top, unbounded = true)
             .graphicsLayer {
-                translationX = m.miniShift
-                this.alpha = m.miniAlpha * m.shareChromeAlpha * landscapeMetaChrome * tiledChromeAlpha
+                val motion = if (m.e == 0f) m.miniTrackMotion.value else 0f
+                translationX = motion * MiniTrackTravel.toPx()
+                this.alpha = (1f - miniTrackIncomingAlpha(motion)) * m.shareChromeAlpha * landscapeMetaChrome * tiledChromeAlpha
             }
             .blur(m.shareChromeBlur + if (landscapeGeom != null || m.usesStageDock) ((1f - landscapeMetaChrome) * (if (m.coverflowActive) 6f else 14f)).dp else 0.dp),
     ) {
@@ -2218,7 +2268,7 @@ private fun FullPlayerMetadataAndActionsLayer(
                     transformOrigin = TransformOrigin(0f, 0f)
                     scaleX = textScale
                     scaleY = textScale
-                    this.alpha = m.miniAlpha * if (mixVisual == null) 1f else mixFromAlpha
+                    this.alpha = if (mixVisual == null) 1f else mixFromAlpha
                 }
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
@@ -2255,7 +2305,7 @@ private fun FullPlayerMetadataAndActionsLayer(
                         transformOrigin = TransformOrigin(0f, 0f)
                         scaleX = textScale
                         scaleY = textScale
-                        this.alpha = m.miniAlpha * mixToAlpha
+                        this.alpha = mixToAlpha
                     },
             ) {
                 Text(
@@ -2398,6 +2448,21 @@ private fun FullPlayerMetadataAndActionsLayer(
                     }
                     .blur(m.shareChromeBlur + if (landscapeGeom != null) ((1f - moreVis) * 14f).dp else 0.dp),
             )
+        }
+    }
+    m.miniTrackPreview?.let { preview ->
+        Box(Modifier.offset(miniTextX, miniTextY).width(textWidth).wrapContentHeight(Alignment.Top, unbounded = true)
+            .miniTrackIncomingLayer(m, preview)) {
+            Column(Modifier.fillMaxWidth().graphicsLayer {
+                transformOrigin = TransformOrigin(0f, 0f)
+                scaleX = textScale
+                scaleY = textScale
+            }) {
+                Text(preview.song.title, color = textColor, fontSize = 20.sp * metadataSize,
+                    lineHeight = 25.sp * metadataSize, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(preview.song.artist, color = artistColor, fontSize = 16.sp * metadataSize,
+                    lineHeight = 21.sp * metadataSize, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
         }
     }
 
