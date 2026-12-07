@@ -55,7 +55,7 @@ jobs:
           retention-days: 30
 
   build-mac-catalyst:
-    runs-on: macos-26
+    runs-on: macos-15
     steps:
       - name: Checkout iOS source
         uses: actions/checkout@v4
