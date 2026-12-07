@@ -3,6 +3,14 @@ import Combine
 import Foundation
 import MediaPlayer
 
+struct AudioTrackDetails {
+    let formatName: String
+    let sampleRateHz: Int
+    let channels: Int
+    let bitrateKbps: Int
+    let fileSizeText: String
+}
+
 @MainActor
 final class AudioPlayerManager: ObservableObject {
     @Published var isPlaying: Bool = false
@@ -10,6 +18,7 @@ final class AudioPlayerManager: ObservableObject {
     @Published var durationMs: Int64 = 0
     @Published var volume: Float = 1.0
     @Published var activeQuality: StreamQuality = .lossless
+    @Published var currentTrackDetails: AudioTrackDetails?
 
     private let player = AVPlayer()
     private var playbackRate: Float = 1.0
@@ -17,6 +26,17 @@ final class AudioPlayerManager: ObservableObject {
     private var endObserver: Any?
     private var timeControlObserver: NSKeyValueObservation?
     private var desiredPlayState: Bool = false
+    private var fadeTask: Task<Void, Never>?
+
+    // 音频设置同步参数
+    var fadeEnabled: Bool = true
+    var fadeMs: Double = 260
+    var auraMixAutoCrossfade: Bool = false
+    var mixWithOthers: Bool = false
+    var clippingProtection: Bool = true
+    var eqPreset: EqPreset = .off
+    var soundStyle: String = "均衡"
+    var customEqBands: [Double] = Array(repeating: 0, count: 10)
 
     var onTrackEnded: (() -> Void)?
     var onNextCommand: (() -> Void)?
@@ -34,20 +54,55 @@ final class AudioPlayerManager: ObservableObject {
         timeControlObserver?.invalidate()
     }
 
+    func applyAudioSettings(_ settings: AuraSettings) {
+        fadeEnabled = settings.fadeEnabled
+        fadeMs = settings.fadeMs
+        auraMixAutoCrossfade = settings.auraMixAutoCrossfade
+        clippingProtection = settings.clippingProtection
+        eqPreset = settings.eqPreset
+        soundStyle = settings.soundOverallStyle
+        customEqBands = settings.customEqBands
+
+        if mixWithOthers != settings.audioMixAlwaysPlay {
+            mixWithOthers = settings.audioMixAlwaysPlay
+            configureAudioSession()
+        }
+        applyEffectiveVolume()
+    }
+
     func playURL(_ url: URL, song: Song, quality: StreamQuality, seekMs: Int64 = 0, autoPlay: Bool = true) {
         activeQuality = quality
-        let item = AVPlayerItem(url: url)
+        currentTrackDetails = nil
+        let asset = AVURLAsset(url: url)
+        let item = AVPlayerItem(asset: asset)
         player.replaceCurrentItem(with: item)
-        player.volume = volume
+
+        Task {
+            let details = await Self.inspectAudioAsset(asset, url: url)
+            await MainActor.run {
+                self.currentTrackDetails = details
+            }
+        }
+
         if seekMs > 0 {
             let target = CMTime(value: seekMs, timescale: 1000)
             player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero)
         }
+
         desiredPlayState = autoPlay
         if autoPlay {
-            player.play()
-            player.rate = playbackRate
-            isPlaying = true
+            if fadeEnabled {
+                player.volume = 0.02
+                player.play()
+                player.rate = playbackRate
+                isPlaying = true
+                runFade(to: effectiveTargetVolume(), durationMs: effectiveFadeDurationMs(isAuto: auraMixAutoCrossfade))
+            } else {
+                applyEffectiveVolume()
+                player.play()
+                player.rate = playbackRate
+                isPlaying = true
+            }
         } else {
             player.pause()
             isPlaying = false
@@ -65,19 +120,36 @@ final class AudioPlayerManager: ObservableObject {
 
     func setVolume(_ newVolume: Float) {
         volume = max(0.0, min(1.0, newVolume))
-        player.volume = volume
+        applyEffectiveVolume()
     }
 
     func togglePlayPause() {
         let shouldPlay = !(isPlaying || desiredPlayState)
         desiredPlayState = shouldPlay
         if shouldPlay {
-            player.play()
-            player.rate = playbackRate
-            isPlaying = true
+            if fadeEnabled {
+                player.volume = 0.02
+                player.play()
+                player.rate = playbackRate
+                isPlaying = true
+                runFade(to: effectiveTargetVolume(), durationMs: min(fadeMs, 420))
+            } else {
+                applyEffectiveVolume()
+                player.play()
+                player.rate = playbackRate
+                isPlaying = true
+            }
         } else {
-            player.pause()
-            isPlaying = false
+            if fadeEnabled && fadeMs >= 100 {
+                isPlaying = false
+                runFade(to: 0.0, durationMs: min(fadeMs, 320)) { [weak self] in
+                    self?.player.pause()
+                    self?.applyEffectiveVolume()
+                }
+            } else {
+                player.pause()
+                isPlaying = false
+            }
         }
         updatePlaybackRateInNowPlaying()
     }
@@ -91,6 +163,116 @@ final class AudioPlayerManager: ObservableObject {
                 self?.updatePlaybackRateInNowPlaying()
             }
         }
+    }
+
+    private func effectiveTargetVolume() -> Float {
+        let maxBoost = Self.eqBands(for: eqPreset, custom: customEqBands).max() ?? 0
+        let styleHeadroom: Float = (soundStyle == "经典") ? 0.96 : 1.0
+        let clipFactor: Float = (clippingProtection && maxBoost > 2.0) ? max(0.75, 1.0 - Float(maxBoost) * 0.025) : 1.0
+        return max(0.0, min(1.0, volume * styleHeadroom * clipFactor))
+    }
+
+    private func applyEffectiveVolume() {
+        fadeTask?.cancel()
+        player.volume = effectiveTargetVolume()
+    }
+
+    private func effectiveFadeDurationMs(isAuto: Bool) -> Double {
+        if isAuto {
+            return max(400, min(1800, fadeMs * 1.4))
+        }
+        return max(100, min(3000, fadeMs))
+    }
+
+    private func runFade(to target: Float, durationMs: Double, completion: (() -> Void)? = nil) {
+        fadeTask?.cancel()
+        let startVol = player.volume
+        let steps = max(6, Int(durationMs / 25.0))
+        let stepNs = UInt64(max(12_000_000, (durationMs / Double(steps)) * 1_000_000))
+        fadeTask = Task { [weak self] in
+            for i in 1...steps {
+                if Task.isCancelled { return }
+                let t = Float(i) / Float(steps)
+                let eased = t * t * (3 - 2 * t)
+                self?.player.volume = startVol + (target - startVol) * eased
+                try? await Task.sleep(nanoseconds: stepNs)
+            }
+            if !Task.isCancelled {
+                self?.player.volume = target
+                completion?()
+            }
+        }
+    }
+
+    static func eqBands(for preset: EqPreset, custom: [Double]) -> [Double] {
+        switch preset {
+        case .off: return [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+        case .pure: return [0, 0.5, 0.5, 0, 0, 0.5, 1, 1, 0.5, 0]
+        case .warm: return [2, 3, 2.5, 1, 0, -0.5, -1, -1, 0, 0.5]
+        case .clear: return [-1, -0.5, 0, 1, 2, 2.5, 3, 3.5, 2.5, 2]
+        case .deepBass: return [6, 5, 3.5, 1.5, 0, 0, 0.5, 1, 1.5, 1]
+        case .wideStage: return [1.5, 1, 0, -1, -1, 0.5, 2, 3, 3.5, 2.5]
+        case .jpop: return [2, 2.5, 1, 0, 1.5, 2.5, 3, 2, 2.5, 3]
+        case .vocaloid: return [1, 1.5, 0, -1, 1, 3, 4, 3.5, 2.5, 2]
+        case .anime: return [2.5, 2, 1, 0.5, 1.5, 2.5, 3, 2.5, 2, 2.5]
+        case .edm: return [5, 4.5, 2.5, 0, -1, 0.5, 2, 3.5, 4.5, 4]
+        case .rock: return [4, 3, 1.5, -0.5, -1, 1, 2.5, 3.5, 4, 3.5]
+        case .acoustic: return [1, 1.5, 1, 0.5, 1, 1.5, 2, 2, 1.5, 1]
+        case .classical: return [2, 1.5, 0, 0, 0, 0, 1, 2, 2.5, 3]
+        case .jazz: return [2.5, 2, 1, 1.5, 2, 1, 1, 1.5, 2, 2.5]
+        case .piano: return [1, 1.5, 2, 2.5, 1.5, 1, 1.5, 2, 2, 1.5]
+        case .live: return [3, 2, 0.5, 0, 1, 2, 3, 3.5, 3, 2]
+        case .drum: return [5.5, 4, 1.5, -0.5, 0, 1, 2.5, 3.5, 2, 1]
+        case .bass: return [6.5, 5.5, 4, 2, 0, -1, -1, 0, 0.5, 0.5]
+        case .guitar: return [0, 1, 2, 2.5, 2, 2.5, 3, 2.5, 1.5, 1]
+        case .electricGuitar: return [2, 1.5, 1, 2, 3.5, 4, 3, 2, 1, 0.5]
+        case .smart: return custom.count == 10 ? custom : [1.5, 1.5, 0.5, 0, 0.5, 1, 1.5, 2, 1.5, 1]
+        }
+    }
+
+    private static func inspectAudioAsset(_ asset: AVURLAsset, url: URL) async -> AudioTrackDetails {
+        var format = url.pathExtension.uppercased()
+        if format.isEmpty { format = "STREAM" }
+        var sampleRate = 44100
+        var channels = 2
+        var bitrate = 320
+
+        if let tracks = try? await asset.load(.tracks),
+           let audioTrack = tracks.first(where: { $0.mediaType == .audio }) {
+            if let rate = try? await audioTrack.load(.estimatedDataRate), rate > 0 {
+                bitrate = Int(rate / 1000)
+            }
+            if let descs = try? await audioTrack.load(.formatDescriptions),
+               let first = descs.first,
+               let asbd = CMAudioFormatDescriptionGetStreamBasicDescription(first)?.pointee {
+                sampleRate = Int(asbd.mSampleRate)
+                channels = Int(asbd.mChannelsPerFrame)
+                let subType = CMFormatDescriptionGetMediaSubType(first)
+                switch subType {
+                case kAudioFormatFLAC: format = "FLAC"
+                case kAudioFormatAppleLossless: format = "ALAC"
+                case kAudioFormatMPEGLayer3: format = "MP3"
+                case kAudioFormatMPEG4AAC: format = "AAC"
+                case kAudioFormatLinearPCM: format = "PCM/WAV"
+                default: break
+                }
+            }
+        }
+
+        var sizeText = "在线流媒体"
+        if url.isFileURL,
+           let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
+           let bytes = attrs[.size] as? Int64 {
+            sizeText = String(format: "%.1f MB", Double(bytes) / (1024.0 * 1024.0))
+        }
+
+        return AudioTrackDetails(
+            formatName: format,
+            sampleRateHz: sampleRate,
+            channels: channels,
+            bitrateKbps: bitrate,
+            fileSizeText: sizeText
+        )
     }
 
     func updateNowPlayingInfo(song: Song) {
@@ -129,7 +311,8 @@ final class AudioPlayerManager: ObservableObject {
     private func configureAudioSession() {
         #if !targetEnvironment(macCatalyst)
         let session = AVAudioSession.sharedInstance()
-        try? session.setCategory(.playback, mode: .default)
+        let options: AVAudioSession.CategoryOptions = mixWithOthers ? [.mixWithOthers] : []
+        try? session.setCategory(.playback, mode: .default, options: options)
         try? session.setActive(true)
         #endif
     }
@@ -166,7 +349,6 @@ final class AudioPlayerManager: ObservableObject {
     }
 
     private func observePlayer() {
-        // 50ms 高频采样，保证逐字卡拉OK歌词和进度条丝滑推进
         let interval = CMTime(seconds: 0.05, preferredTimescale: 1000)
         timeObserver = player.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self] time in
             guard let self else { return }
@@ -179,7 +361,6 @@ final class AudioPlayerManager: ObservableObject {
             }
         }
 
-        // KVO 同步真实的 AVPlayer 播放/暂停/缓冲状态，防止按钮卡死
         timeControlObserver = player.observe(\.timeControlStatus, options: [.new]) { [weak self] player, _ in
             Task { @MainActor [weak self] in
                 guard let self else { return }

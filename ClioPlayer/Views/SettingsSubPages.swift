@@ -725,6 +725,41 @@ struct NowPlayingSettingsView: View {
                 }
 
                 ClioSettingsGroup(title: "封面与交互") {
+                    pickerRow("封面主题", selection: Binding(
+                        get: { appState.settings.coverTheme },
+                        set: { v in appState.updateSettings { $0.coverTheme = v } }
+                    )) {
+                        ForEach(CoverThemeStyle.allCases) { st in
+                            Text(st.title).tag(st)
+                        }
+                    }
+                    Divider().padding(.leading, 16)
+                    pickerRow("切歌时的封面动画", selection: Binding(
+                        get: { appState.settings.coverAnimation },
+                        set: { v in appState.updateSettings { $0.coverAnimation = v } }
+                    )) {
+                        ForEach(CoverAnimationStyle.allCases) { st in
+                            Text(st.title).tag(st)
+                        }
+                    }
+                    Divider().padding(.leading, 16)
+                    switchRow(
+                        title: "沉浸式封面",
+                        summary: "全高铺开封面并柔化边缘融入背景，还原沉浸视觉",
+                        isOn: Binding(
+                            get: { appState.settings.immersiveCover },
+                            set: { v in appState.updateSettings { $0.immersiveCover = v } }
+                        )
+                    )
+                    Divider().padding(.leading, 16)
+                    switchRow(
+                        title: "横屏自动进入 Coverflow",
+                        isOn: Binding(
+                            get: { appState.settings.landscapeAutoCoverflow },
+                            set: { v in appState.updateSettings { $0.landscapeAutoCoverflow = v } }
+                        )
+                    )
+                    Divider().padding(.leading, 16)
                     sliderRow(
                         title: "封面圆角",
                         valueText: "\(Int(appState.settings.coverCornerRadius)) pt",
@@ -781,6 +816,27 @@ struct NowPlayingSettingsView: View {
                     )
                     Divider().padding(.leading, 16)
                     switchRow(
+                        title: "歌词自动沉浸",
+                        summary: "进入歌词页无操作一段时间后自动隐藏顶部与底部控件",
+                        isOn: Binding(
+                            get: { appState.settings.lyricAutoImmerse },
+                            set: { v in appState.updateSettings { $0.lyricAutoImmerse = v } }
+                        )
+                    )
+                    if appState.settings.lyricAutoImmerse {
+                        Divider().padding(.leading, 16)
+                        sliderRow(
+                            title: "沉浸等待时间",
+                            valueText: "\(Int(appState.settings.lyricAutoImmerseSeconds)) 秒",
+                            value: Binding(
+                                get: { appState.settings.lyricAutoImmerseSeconds },
+                                set: { v in appState.updateSettings { $0.lyricAutoImmerseSeconds = v } }
+                            ),
+                            range: 2...20
+                        )
+                    }
+                    Divider().padding(.leading, 16)
+                    switchRow(
                         title: "显示歌词翻译",
                         isOn: Binding(
                             get: { appState.settings.showLyricTranslation },
@@ -826,13 +882,43 @@ struct NowPlayingSettingsView: View {
     }
 }
 
-// MARK: - 音效（20 种内置精细预设 + 声音整体风格）
+// MARK: - 音效（20 种内置精细预设 + 10 段频率响应曲线 + 自定义均衡器）
 struct AudioEffectsSettingsView: View {
     @EnvironmentObject var appState: AppState
+    private let freqLabels = ["31", "62", "125", "250", "500", "1k", "2k", "4k", "8k", "16k"]
+
+    private var activeBands: [Double] {
+        AudioPlayerManager.eqBands(for: appState.settings.eqPreset, custom: appState.settings.customEqBands)
+    }
 
     var body: some View {
         ScrollView {
             VStack(spacing: 18) {
+                // 频率响应曲线实时预览
+                ClioSettingsGroup(title: "频率响应预览") {
+                    HStack(alignment: .bottom, spacing: 8) {
+                        ForEach(0..<10, id: \.self) { idx in
+                            let val = activeBands[idx]
+                            let norm = max(0.08, min(1.0, (val + 6.0) / 14.0))
+                            VStack(spacing: 4) {
+                                Text(String(format: "%+.0f", val))
+                                    .font(.system(size: 9).monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                    .fill(appState.effectiveAccentColor.gradient)
+                                    .frame(height: 86 * norm)
+                                Text(freqLabels[idx])
+                                    .font(.system(size: 9))
+                                    .foregroundStyle(.secondary)
+                            }
+                            .frame(maxWidth: .infinity)
+                        }
+                    }
+                    .frame(height: 126, alignment: .bottom)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 14)
+                }
+
                 ClioSettingsGroup(title: "均衡器与风格") {
                     pickerRow("内置音效预设", selection: Binding(
                         get: { appState.settings.eqPreset },
@@ -850,6 +936,31 @@ struct AudioEffectsSettingsView: View {
                         Text("经典").tag("经典")
                         Text("均衡").tag("均衡")
                         Text("原声").tag("原声")
+                    }
+                }
+
+                if appState.settings.eqPreset == .smart {
+                    ClioSettingsGroup(title: "自定义 10 段均衡器 (dB)") {
+                        ForEach(0..<10, id: \.self) { idx in
+                            sliderRow(
+                                title: "\(freqLabels[idx]) Hz",
+                                valueText: String(format: "%+.1f dB", appState.settings.customEqBands[idx]),
+                                value: Binding(
+                                    get: {
+                                        appState.settings.customEqBands.indices.contains(idx)
+                                            ? appState.settings.customEqBands[idx] : 0
+                                    },
+                                    set: { val in
+                                        appState.updateSettings { s in
+                                            if s.customEqBands.count != 10 { s.customEqBands = Array(repeating: 0, count: 10) }
+                                            s.customEqBands[idx] = val
+                                        }
+                                    }
+                                ),
+                                range: -6...8
+                            )
+                            if idx < 9 { Divider().padding(.leading, 16) }
+                        }
                     }
                 }
             }
@@ -1070,6 +1181,9 @@ struct ArtistAlbumSettingsView: View {
 // MARK: - 大模型翻译
 struct LlmTranslationSettingsView: View {
     @EnvironmentObject var appState: AppState
+    @State private var fetchedModels: [String] = []
+    @State private var isFetchingModels = false
+    @State private var statusMessage: String?
 
     var body: some View {
         ScrollView {
@@ -1115,11 +1229,48 @@ struct LlmTranslationSettingsView: View {
                         get: { appState.settings.llmModel },
                         set: { v in appState.updateSettings { $0.llmModel = v } }
                     ))
+                    if !fetchedModels.isEmpty {
+                        Divider().padding(.leading, 16)
+                        pickerRow("快速选择模型", selection: Binding(
+                            get: { appState.settings.llmModel },
+                            set: { v in appState.updateSettings { $0.llmModel = v } }
+                        )) {
+                            ForEach(fetchedModels, id: \.self) { m in
+                                Text(m).tag(m)
+                            }
+                        }
+                    }
                     Divider().padding(.leading, 16)
                     textFieldRow("系统提示词", text: Binding(
                         get: { appState.settings.llmSystemPrompt },
                         set: { v in appState.updateSettings { $0.llmSystemPrompt = v } }
                     ))
+                }
+
+                ClioSettingsGroup(title: "工具与缓存") {
+                    ClioSettingsRow(
+                        title: isFetchingModels ? "正在拉取模型列表…" : "在线拉取可用模型列表",
+                        showChevron: false
+                    ) {
+                        guard !isFetchingModels else { return }
+                        isFetchingModels = true
+                        Task {
+                            let models = await LlmTranslator.shared.fetchModels(
+                                baseUrl: appState.settings.llmBaseUrl,
+                                apiKey: appState.settings.llmApiKey
+                            )
+                            fetchedModels = models
+                            isFetchingModels = false
+                            statusMessage = models.isEmpty ? "未能拉取到模型列表，请检查 Base URL 与 API Key" : "已拉取 \(models.count) 个可用模型"
+                        }
+                    }
+                    Divider().padding(.leading, 16)
+                    ClioSettingsRow(title: "清空翻译缓存", showChevron: false) {
+                        Task {
+                            await LlmTranslator.shared.clearCache()
+                            statusMessage = "已清空大模型翻译缓存"
+                        }
+                    }
                 }
             }
             .padding(.horizontal, 18)
@@ -1128,6 +1279,11 @@ struct LlmTranslationSettingsView: View {
         .background(Color(.systemGroupedBackground))
         .navigationTitle("大模型翻译")
         .navigationBarTitleDisplayMode(.inline)
+        .alert("提示", isPresented: Binding(get: { statusMessage != nil }, set: { if !$0 { statusMessage = nil } })) {
+            Button("确定", role: .cancel) { statusMessage = nil }
+        } message: {
+            Text(statusMessage ?? "")
+        }
     }
 }
 

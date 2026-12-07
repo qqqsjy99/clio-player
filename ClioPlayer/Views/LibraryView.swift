@@ -18,6 +18,10 @@ struct LibraryView: View {
     @State private var showNewPlaylistAlert = false
     @State private var newPlaylistName = ""
     @State private var actionSong: Song?
+    @State private var isMultiSelect = false
+    @State private var selectedSongIds = Set<String>()
+    @State private var renameTargetPlaylist: UserPlaylist?
+    @State private var renameText = ""
     @Namespace private var libNamespace
 
     private let tabs = ["歌曲", "专辑", "艺术家", "歌单"]
@@ -90,19 +94,32 @@ struct LibraryView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Menu {
-                        ForEach(LocalSortOrder.allCases) { order in
-                            Button {
-                                sortOrder = order
-                            } label: {
-                                HStack {
-                                    Text(order.rawValue)
-                                    if sortOrder == order { Image(systemName: "checkmark") }
+                    HStack(spacing: 12) {
+                        Menu {
+                            ForEach(LocalSortOrder.allCases) { order in
+                                Button {
+                                    sortOrder = order
+                                } label: {
+                                    HStack {
+                                        Text(order.rawValue)
+                                        if sortOrder == order { Image(systemName: "checkmark") }
+                                    }
                                 }
                             }
+                        } label: {
+                            Image(systemName: "arrow.up.arrow.down")
                         }
-                    } label: {
-                        Image(systemName: "arrow.up.arrow.down")
+
+                        if !sortedSongs.isEmpty {
+                            Button {
+                                withAnimation(ClioSpring.snappy) {
+                                    isMultiSelect.toggle()
+                                    selectedSongIds.removeAll()
+                                }
+                            } label: {
+                                Image(systemName: isMultiSelect ? "checkmark.circle.fill" : "checkmark.circle")
+                            }
+                        }
                     }
                 }
 
@@ -145,90 +162,163 @@ struct LibraryView: View {
         }
     }
 
-    // MARK: - 歌曲分栏
+    // MARK: - 歌曲分栏（支持多选批量操作 + A-Z 索引）
     private var songsTab: some View {
-        ScrollView {
-            LazyVStack(spacing: 12) {
-                if sortedSongs.isEmpty {
-                    emptyLocalView
-                } else {
-                    HStack(spacing: 12) {
-                        Button {
-                            appState.play(songs: sortedSongs, startIndex: 0)
-                        } label: {
-                            Label("全部播放 (\(sortedSongs.count))", systemImage: "play.fill")
-                                .frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(.borderedProminent)
-
-                        Button {
-                            appState.play(songs: sortedSongs.shuffled(), startIndex: 0)
-                        } label: {
-                            Label("随机播放", systemImage: "shuffle")
-                                .frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(.bordered)
-                    }
-                    .padding(.horizontal, 18)
-
-                    VStack(spacing: 0) {
-                        ForEach(Array(sortedSongs.enumerated()), id: \.element.id) { idx, song in
-                            HStack(spacing: 12) {
-                                Button {
-                                    appState.play(songs: sortedSongs, startIndex: idx)
-                                } label: {
-                                    HStack(spacing: 12) {
-                                        CoverArtworkView(urlString: song.artworkURL, size: 46, cornerRadius: 11)
-                                        VStack(alignment: .leading, spacing: 2) {
-                                            Text(song.title)
-                                                .font(.body.weight(.medium))
-                                                .foregroundStyle(.primary)
-                                                .lineLimit(1)
-                                            Text("\(song.artist) · \(song.durationText)")
-                                                .font(.caption)
-                                                .foregroundStyle(.secondary)
-                                                .lineLimit(1)
-                                        }
-                                        Spacer()
+        ScrollViewReader { proxy in
+            ZStack(alignment: .trailing) {
+                ScrollView {
+                    LazyVStack(spacing: 12) {
+                        if sortedSongs.isEmpty {
+                            emptyLocalView
+                        } else {
+                            if isMultiSelect {
+                                HStack(spacing: 10) {
+                                    Button("全选") {
+                                        selectedSongIds = Set(sortedSongs.map(\.id))
                                     }
-                                    .contentShape(Rectangle())
+                                    .buttonStyle(.bordered)
+                                    Button("加入队列 (\(selectedSongIds.count))") {
+                                        for s in sortedSongs where selectedSongIds.contains(s.id) {
+                                            appState.addToQueue(song: s)
+                                        }
+                                        isMultiSelect = false
+                                        selectedSongIds.removeAll()
+                                    }
+                                    .buttonStyle(.borderedProminent)
+                                    .disabled(selectedSongIds.isEmpty)
+                                    Button("删除", role: .destructive) {
+                                        for s in sortedSongs where selectedSongIds.contains(s.id) {
+                                            appState.deleteLocalSong(s)
+                                        }
+                                        isMultiSelect = false
+                                        selectedSongIds.removeAll()
+                                    }
+                                    .buttonStyle(.bordered)
+                                    .disabled(selectedSongIds.isEmpty)
                                 }
-                                .buttonStyle(.plain)
+                                .padding(.horizontal, 18)
+                            } else {
+                                HStack(spacing: 12) {
+                                    Button {
+                                        appState.play(songs: sortedSongs, startIndex: 0)
+                                    } label: {
+                                        Label("全部播放 (\(sortedSongs.count))", systemImage: "play.fill")
+                                            .frame(maxWidth: .infinity)
+                                    }
+                                    .buttonStyle(.borderedProminent)
 
-                                Button {
-                                    actionSong = song
-                                } label: {
-                                    Image(systemName: "ellipsis")
-                                        .foregroundStyle(.secondary)
-                                        .frame(width: 30, height: 30)
+                                    Button {
+                                        appState.play(songs: sortedSongs.shuffled(), startIndex: 0)
+                                    } label: {
+                                        Label("随机播放", systemImage: "shuffle")
+                                            .frame(maxWidth: .infinity)
+                                    }
+                                    .buttonStyle(.bordered)
                                 }
-                                .buttonStyle(.plain)
+                                .padding(.horizontal, 18)
                             }
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 10)
-                            .contextMenu {
-                                Button {
-                                    actionSong = song
-                                } label: {
-                                    Label("歌曲操作", systemImage: "ellipsis.circle")
+
+                            VStack(spacing: 0) {
+                                ForEach(Array(sortedSongs.enumerated()), id: \.element.id) { idx, song in
+                                    let isSelected = selectedSongIds.contains(song.id)
+                                    HStack(spacing: 12) {
+                                        if isMultiSelect {
+                                            Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                                                .foregroundStyle(isSelected ? appState.effectiveAccentColor : .secondary)
+                                        }
+
+                                        Button {
+                                            if isMultiSelect {
+                                                if isSelected { selectedSongIds.remove(song.id) }
+                                                else { selectedSongIds.insert(song.id) }
+                                            } else {
+                                                appState.play(songs: sortedSongs, startIndex: idx)
+                                            }
+                                        } label: {
+                                            HStack(spacing: 12) {
+                                                CoverArtworkView(urlString: song.artworkURL, size: 46, cornerRadius: 11)
+                                                VStack(alignment: .leading, spacing: 2) {
+                                                    Text(song.title)
+                                                        .font(.body.weight(.medium))
+                                                        .foregroundStyle(.primary)
+                                                        .lineLimit(1)
+                                                    Text("\(song.artist) · \(song.durationText)")
+                                                        .font(.caption)
+                                                        .foregroundStyle(.secondary)
+                                                        .lineLimit(1)
+                                                }
+                                                Spacer()
+                                            }
+                                            .contentShape(Rectangle())
+                                        }
+                                        .buttonStyle(.plain)
+
+                                        if !isMultiSelect {
+                                            Button {
+                                                actionSong = song
+                                            } label: {
+                                                Image(systemName: "ellipsis")
+                                                    .foregroundStyle(.secondary)
+                                                    .frame(width: 30, height: 30)
+                                            }
+                                            .buttonStyle(.plain)
+                                        }
+                                    }
+                                    .padding(.horizontal, 14)
+                                    .padding(.vertical, 10)
+                                    .id(song.id)
+                                    .contextMenu {
+                                        Button {
+                                            actionSong = song
+                                        } label: {
+                                            Label("歌曲操作", systemImage: "ellipsis.circle")
+                                        }
+                                        Button(role: .destructive) {
+                                            appState.deleteLocalSong(song)
+                                        } label: {
+                                            Label("删除本地文件", systemImage: "trash")
+                                        }
+                                    }
+                                    if idx < sortedSongs.count - 1 {
+                                        Divider().padding(.leading, 70)
+                                    }
                                 }
-                                Button(role: .destructive) {
-                                    appState.deleteLocalSong(song)
-                                } label: {
-                                    Label("删除本地文件", systemImage: "trash")
-                                }
                             }
-                            if idx < sortedSongs.count - 1 {
-                                Divider().padding(.leading, 70)
-                            }
+                            .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                            .padding(.horizontal, 18)
                         }
                     }
-                    .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-                    .padding(.horizontal, 18)
+                    .padding(.top, 8)
+                    .padding(.bottom, appState.currentSong != nil ? 156 : 96)
+                }
+
+                // A-Z 快速索引条（按歌名排序且歌曲数 >= 6 时出现）
+                if sortOrder == .title && sortedSongs.count >= 6 {
+                    let letters = ["A", "D", "G", "J", "M", "P", "S", "W", "Z"]
+                    VStack(spacing: 2) {
+                        ForEach(letters, id: \.self) { ch in
+                            Button {
+                                ClioHaptics.selection()
+                                if let target = sortedSongs.first(where: { $0.title.uppercased().hasPrefix(ch) }) ?? sortedSongs.first {
+                                    withAnimation(.easeOut(duration: 0.2)) {
+                                        proxy.scrollTo(target.id, anchor: .top)
+                                    }
+                                }
+                            } label: {
+                                Text(ch)
+                                    .font(.system(size: 10, weight: .bold))
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: 18, height: 16)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.vertical, 6)
+                    .padding(.horizontal, 2)
+                    .background(.ultraThinMaterial, in: Capsule())
+                    .padding(.trailing, 4)
                 }
             }
-            .padding(.top, 8)
-            .padding(.bottom, appState.currentSong != nil ? 156 : 96)
         }
     }
 

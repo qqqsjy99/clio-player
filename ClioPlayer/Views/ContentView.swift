@@ -86,19 +86,27 @@ struct ContentView: View {
 }
 
 struct CoverArtworkView: View {
+    @EnvironmentObject private var appState: AppState
     let urlString: String
     let size: CGFloat
     var cornerRadius: CGFloat = 12
 
     var body: some View {
+        let keepAspect = appState.settings.adaptIrregularCovers
         Group {
             if let url = URL(string: urlString), !urlString.isEmpty {
                 AsyncImage(url: url) { phase in
                     switch phase {
                     case .success(let image):
-                        image
-                            .resizable()
-                            .scaledToFill()
+                        if keepAspect {
+                            image
+                                .resizable()
+                                .scaledToFit()
+                        } else {
+                            image
+                                .resizable()
+                                .scaledToFill()
+                        }
                     default:
                         placeholder
                     }
@@ -108,6 +116,7 @@ struct CoverArtworkView: View {
             }
         }
         .frame(width: size, height: size)
+        .background(keepAspect ? Color.black.opacity(0.08) : Color.clear)
         .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
     }
 

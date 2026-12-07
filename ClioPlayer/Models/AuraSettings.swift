@@ -264,6 +264,48 @@ enum LyricThemeStyle: String, Codable, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
+enum CoverThemeStyle: String, Codable, CaseIterable, Identifiable {
+    case square = "square"
+    case coverflow = "coverflow"
+    case tiled = "tiled"
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .square: return "方形"
+        case .coverflow: return "Coverflow"
+        case .tiled: return "平铺"
+        }
+    }
+}
+
+enum CoverAnimationStyle: String, Codable, CaseIterable, Identifiable {
+    case `default` = "default"
+    case card = "card"
+    case blur = "blur"
+    case cover = "cover"
+    case page = "page"
+    case stack = "stack"
+    case verticalFlip = "vertical_flip"
+    case horizontalFlip = "horizontal_flip"
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .default: return "默认"
+        case .card: return "卡片"
+        case .blur: return "模糊"
+        case .cover: return "覆盖"
+        case .page: return "翻页"
+        case .stack: return "堆叠"
+        case .verticalFlip: return "垂直翻转"
+        case .horizontalFlip: return "水平翻转"
+        }
+    }
+}
+
 enum EqPreset: String, Codable, CaseIterable, Identifiable {
     case off = "关闭"
     case pure = "原声本真"
@@ -407,9 +449,15 @@ struct AuraSettings: Codable, Equatable {
 
     // 正在播放界面 & 歌词
     var playerBackground: PlayerBackgroundStyle = .fluid
+    var playerColorTheme: AppThemeMode = .dark
     var playerBlurAmount: Double = 1.0
     var glowProgressStyle: GlowProgressStyle = .hyper
     var playerEffect: PlayerEffectStyle = .none
+    var coverTheme: CoverThemeStyle = .square
+    var coverAnimation: CoverAnimationStyle = .card
+    var immersiveCover: Bool = false
+    var appleMusicAnimatedCover: Bool = true
+    var landscapeAutoCoverflow: Bool = false
     var showAudioInfoBadge: Bool = true
     var showVolumeControl: Bool = false
     var swipeCoverToSwitch: Bool = true
@@ -422,9 +470,15 @@ struct AuraSettings: Codable, Equatable {
     var lyricAutoImmerseSeconds: Double = 6
     var lyricFontSize: Double = 22
     var lyricTranslationScale: Double = 0.72
+    var lyricCopyMode: String = "双语"
+
+    // 主题自定义颜色（Hex）
+    var customAccentHex: String = "#2979FF"
+    var themePaletteStyle: String = "丰富表现"
 
     // 音效 & 音频
     var eqPreset: EqPreset = .off
+    var customEqBands: [Double] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
     var soundOverallStyle: String = "均衡"
     var fadeEnabled: Bool = true
     var auraMixAutoCrossfade: Bool = false
@@ -451,7 +505,7 @@ struct AuraSettings: Codable, Equatable {
         }
     }
 
-    static let storageKey = "clio.aura.settings.v2"
+    static let storageKey = "clio.aura.settings.v3"
 
     static func load() -> AuraSettings {
         guard let data = UserDefaults.standard.data(forKey: storageKey),

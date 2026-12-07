@@ -97,24 +97,30 @@ final class CloudMusicService {
 
     // MARK: - Search
 
-    func search(query: String, scope: SearchScope, cookieNetease: String, cookieQq: String) async -> [Song] {
+    func search(
+        query: String,
+        scope: SearchScope,
+        cookieNetease: String,
+        cookieQq: String,
+        enabledSources: (netease: Bool, qq: Bool, kuwo: Bool, kugou: Bool) = (true, true, true, true)
+    ) async -> [Song] {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return [] }
 
         switch scope {
         case .netease:
-            return await searchNetease(query: trimmed, cookie: cookieNetease, limit: 25)
+            return enabledSources.netease ? await searchNetease(query: trimmed, cookie: cookieNetease, limit: 25) : []
         case .qq:
-            return await searchQq(query: trimmed, cookie: cookieQq, limit: 25)
+            return enabledSources.qq ? await searchQq(query: trimmed, cookie: cookieQq, limit: 25) : []
         case .kuwo:
-            return await searchKuwo(query: trimmed, limit: 25)
+            return enabledSources.kuwo ? await searchKuwo(query: trimmed, limit: 25) : []
         case .kugou:
-            return await searchKugou(query: trimmed, limit: 25)
+            return enabledSources.kugou ? await searchKugou(query: trimmed, limit: 25) : []
         case .all:
-            async let ne = searchNetease(query: trimmed, cookie: cookieNetease, limit: 8)
-            async let qq = searchQq(query: trimmed, cookie: cookieQq, limit: 8)
-            async let kw = searchKuwo(query: trimmed, limit: 8)
-            async let kg = searchKugou(query: trimmed, limit: 8)
+            async let ne = enabledSources.netease ? searchNetease(query: trimmed, cookie: cookieNetease, limit: 8) : []
+            async let qq = enabledSources.qq ? searchQq(query: trimmed, cookie: cookieQq, limit: 8) : []
+            async let kw = enabledSources.kuwo ? searchKuwo(query: trimmed, limit: 8) : []
+            async let kg = enabledSources.kugou ? searchKugou(query: trimmed, limit: 8) : []
             let results = await [ne, qq, kw, kg]
             return results.flatMap { $0 }
         }
@@ -651,6 +657,32 @@ final class CloudMusicService {
             }
         }
         return nil
+    }
+
+    func scrobbleNeteasePlay(song: Song, cookie: String) async {
+        guard song.provider == .netease, !cookie.isEmpty,
+              let url = URL(string: "https://music.163.com/api/feedback/weblog") else { return }
+        let logs: [[String: Any]] = [[
+            "action": "play",
+            "json": [
+                "type": "song",
+                "wifi": 0,
+                "download": 0,
+                "id": Int64(song.trackId) ?? 0,
+                "time": max(1, Int(song.durationMs / 1000)),
+                "end": "playend"
+            ]
+        ]]
+        guard let logData = try? JSONSerialization.data(withJSONObject: logs),
+              let logStr = String(data: logData, encoding: .utf8),
+              let encodedLogs = logStr.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) else { return }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.httpBody = "logs=\(encodedLogs)".data(using: .utf8)
+        req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        req.setValue("https://music.163.com/", forHTTPHeaderField: "Referer")
+        req.setValue(cookie, forHTTPHeaderField: "Cookie")
+        _ = try? await session.data(for: req)
     }
 
     private func isPlayableAudioURL(_ urlString: String) async -> Bool {

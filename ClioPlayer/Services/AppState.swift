@@ -1,5 +1,6 @@
 import Combine
 import Foundation
+import Network
 import SwiftUI
 
 @MainActor
@@ -8,8 +9,10 @@ final class AppState: ObservableObject {
     @Published var settings: AuraSettings = AuraSettings.load()
     @Published var sleepRemainingSeconds: Int = 0
     @Published var dynamicAccentColor: Color = AccentThemeColor.ocean.color
+    @Published var isCellularNetwork: Bool = false
     private var sleepTimerTask: Task<Void, Never>?
     private var audioCancellable: AnyCancellable?
+    private let pathMonitor = NWPathMonitor()
 
     var effectiveAccentColor: Color {
         if settings.accentColor == .cover && settings.colorExtractionMode != .off {
@@ -83,6 +86,15 @@ final class AppState: ObservableObject {
             searchScope = scope
         }
         audio.setPlaybackRate(Float(settings.playbackSpeed))
+        audio.applyAudioSettings(settings)
+
+        pathMonitor.pathUpdateHandler = { [weak self] path in
+            let cellular = path.usesInterfaceType(.cellular)
+            Task { @MainActor in
+                self?.isCellularNetwork = cellular
+            }
+        }
+        pathMonitor.start(queue: DispatchQueue(label: "clio.network.monitor"))
 
         // 关键修复：将子 ObservableObject (audio) 的变更实时转发给 AppState，
         // 保证 isPlaying 和 currentTimeMs 每 50ms 驱动播放按钮、进度条和逐字歌词刷新！
@@ -107,6 +119,7 @@ final class AppState: ObservableObject {
         settings = next
         next.save()
         audio.setPlaybackRate(Float(next.playbackSpeed))
+        audio.applyAudioSettings(next)
         if let scope = SearchScope(rawValue: next.cloudDefaultSearchScope) {
             searchScope = scope
         }
@@ -376,6 +389,12 @@ final class AppState: ObservableObject {
             return
         }
         isSearching = true
+        let sources = (
+            netease: settings.enableNeteaseSource,
+            qq: settings.enableQqSource,
+            kuwo: settings.enableKuwoSource,
+            kugou: settings.enableKugouSource
+        )
         searchTask = Task {
             try? await Task.sleep(nanoseconds: 280_000_000)
             guard !Task.isCancelled else { return }
@@ -383,10 +402,11 @@ final class AppState: ObservableObject {
                 query: query,
                 scope: searchScope,
                 cookieNetease: neteaseCookie,
-                cookieQq: qqCookie
+                cookieQq: qqCookie,
+                enabledSources: sources
             )
             guard !Task.isCancelled else { return }
-            searchResults = hits
+            searchResults = hits.filter { !blockedSongIds.contains($0.id) }
             isSearching = false
         }
     }
@@ -409,12 +429,19 @@ final class AppState: ObservableObject {
         playTask?.cancel()
         isResolvingStream = true
 
+        let requestedQ: StreamQuality = {
+            if isCellularNetwork && !settings.cellularFollowDefault {
+                return settings.cellularQuality
+            }
+            return song.provider == .qq ? settings.qqQuality : preferredQuality
+        }()
+
         playTask = Task {
             async let lyricTask = CloudMusicService.shared.fetchLyrics(for: song)
             async let paletteTask = ArtworkPaletteCache.shared.palette(for: song.artworkURL)
             let resolved = await CloudMusicService.shared.resolvePlayableStream(
                 for: song,
-                requestedQuality: preferredQuality,
+                requestedQuality: requestedQ,
                 neteaseCookie: neteaseCookie
             )
             guard !Task.isCancelled else { return }
@@ -429,7 +456,10 @@ final class AppState: ObservableObject {
             if let primary = palette.first, currentSong?.id == song.id {
                 dynamicAccentColor = primary
             }
-            let fetchedLyrics = await lyricTask
+            var fetchedLyrics = await lyricTask
+            if settings.llmEnabled && !settings.llmApiKey.isEmpty && !fetchedLyrics.isEmpty {
+                fetchedLyrics = await LlmTranslator.shared.translateLyrics(fetchedLyrics, songId: song.id, settings: settings)
+            }
             if !Task.isCancelled, currentSong?.id == song.id {
                 lyrics = fetchedLyrics
             }
@@ -467,12 +497,26 @@ final class AppState: ObservableObject {
     }
 
     private func handleTrackEnded() {
+        if settings.scrobbleNetease, let song = currentSong, song.provider == .netease {
+            let cookie = neteaseCookie
+            Task { await CloudMusicService.shared.scrobbleNeteasePlay(song: song, cookie: cookie) }
+        }
         if repeatMode == .one {
             audio.seek(toMs: 0)
             audio.togglePlayPause()
             if !audio.isPlaying { audio.togglePlayPause() }
         } else {
             playNext()
+        }
+    }
+
+    func translateCurrentLyricsWithLlm() async {
+        guard let song = currentSong, !lyrics.isEmpty else { return }
+        var temp = settings
+        temp.llmEnabled = true
+        let translated = await LlmTranslator.shared.translateLyrics(lyrics, songId: song.id, settings: temp)
+        if currentSong?.id == song.id {
+            lyrics = translated
         }
     }
 

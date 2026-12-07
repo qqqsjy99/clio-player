@@ -22,17 +22,25 @@ private struct PlayerContentStage: View {
     @State private var showLyrics = false
     @State private var showQueue = false
     @State private var showActions = false
+    @State private var showLyricShare = false
     @State private var isScrubbing = false
     @State private var scrubTimeMs: Double = 0
     @State private var dismissDragY: CGFloat = 0
     @State private var coverDragX: CGFloat = 0
     @State private var copiedLyricTip: String?
+    @State private var controlsHiddenByImmerse = false
+    @State private var autoImmerseTask: Task<Void, Never>?
+    @State private var isTranslatingLlm = false
 
     var body: some View {
         let settings = appState.settings
 
         GeometryReader { geo in
             let isWide = geo.size.width > 680
+            let effectiveCoverTheme: CoverThemeStyle = (isWide && settings.landscapeAutoCoverflow)
+                ? .coverflow
+                : settings.coverTheme
+            let useImmersiveCover = settings.immersiveCover && !isWide && !showLyrics && effectiveCoverTheme == .square
 
             ZStack {
                 playerBackgroundView(
@@ -48,58 +56,82 @@ private struct PlayerContentStage: View {
                         .allowsHitTesting(false)
                 }
 
-                VStack(spacing: 12) {
-                    topBar(song: song, settings: settings, isWide: isWide)
+                if useImmersiveCover {
+                    // MARK: - 沉浸式大封面模式（1:1 还原 APK immersiveCover：全宽铺顶、底缘柔融背景）
+                    immersiveCoverLayout(geo: geo, settings: settings)
+                } else {
+                    VStack(spacing: 12) {
+                        if !controlsHiddenByImmerse {
+                            topBar(song: song, settings: settings, isWide: isWide)
+                                .transition(.opacity.combined(with: .move(edge: .top)))
+                        }
 
-                    if isWide {
-                        // Mac / iPad 宽屏自适应双栏：左封面控制区 + 右全高逐字歌词
-                        HStack(spacing: 32) {
-                            VStack(spacing: 16) {
-                                Spacer(minLength: 4)
-                                coverSwipeStage(song: song, settings: settings, size: min(320, geo.size.height * 0.44), isWide: true)
-                                titleRow(song: song)
-                                progressSection(song: song, settings: settings)
-                                transportControls(settings: settings)
-                                if settings.showVolumeControl {
-                                    volumeBar
+                        if isWide {
+                            HStack(spacing: 32) {
+                                VStack(spacing: 16) {
+                                    Spacer(minLength: 4)
+                                    coverStageRouter(
+                                        theme: effectiveCoverTheme,
+                                        song: song,
+                                        settings: settings,
+                                        size: min(320, geo.size.height * 0.44),
+                                        isWide: true
+                                    )
+                                    titleRow(song: song)
+                                    progressSection(song: song, settings: settings)
+                                    transportControls(settings: settings)
+                                    if settings.showVolumeControl {
+                                        volumeBar
+                                    }
+                                    bottomToolbar(isWide: true)
                                 }
-                                bottomToolbar(isWide: true)
-                            }
-                            .frame(maxWidth: 440)
+                                .frame(maxWidth: 450)
 
-                            lyricsStage(settings: settings)
-                                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        }
-                        .padding(.horizontal, 28)
-                        .padding(.bottom, 12)
-                    } else {
-                        // iPhone 竖屏单栏：封面 ↔ 逐字歌词切换
-                        ZStack(alignment: .bottomLeading) {
-                            if showLyrics {
                                 lyricsStage(settings: settings)
-                                    .transition(.opacity.combined(with: .scale(scale: 0.96)))
-                            } else {
-                                coverSwipeStage(
-                                    song: song,
-                                    settings: settings,
-                                    size: min(300, geo.size.width - 64),
-                                    isWide: false
-                                )
-                                .transition(.opacity.combined(with: .scale(scale: 0.94)))
+                                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            }
+                            .padding(.horizontal, 28)
+                            .padding(.bottom, 12)
+                        } else {
+                            ZStack(alignment: .bottomLeading) {
+                                if showLyrics {
+                                    lyricsStage(settings: settings)
+                                        .transition(.opacity.combined(with: .scale(scale: 0.96)))
+                                } else {
+                                    coverStageRouter(
+                                        theme: effectiveCoverTheme,
+                                        song: song,
+                                        settings: settings,
+                                        size: min(300, geo.size.width - 64),
+                                        isWide: false
+                                    )
+                                }
+                            }
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                            if !controlsHiddenByImmerse {
+                                VStack(spacing: 12) {
+                                    titleRow(song: song)
+                                    progressSection(song: song, settings: settings)
+                                    transportControls(settings: settings)
+                                    if settings.showVolumeControl {
+                                        volumeBar
+                                    }
+                                    bottomToolbar(isWide: false)
+                                }
+                                .transition(.opacity.combined(with: .move(edge: .bottom)))
                             }
                         }
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-                        titleRow(song: song)
-                        progressSection(song: song, settings: settings)
-                        transportControls(settings: settings)
-                        if settings.showVolumeControl {
-                            volumeBar
-                        }
-                        bottomToolbar(isWide: false)
                     }
+                    .offset(y: max(0, dismissDragY))
                 }
-                .offset(y: max(0, dismissDragY))
+            }
+            .contentShape(Rectangle())
+            .onTapGesture {
+                if controlsHiddenByImmerse {
+                    withAnimation(ClioSpring.snappy) { controlsHiddenByImmerse = false }
+                    scheduleAutoImmerse()
+                }
             }
         }
         .gesture(
@@ -121,15 +153,24 @@ private struct PlayerContentStage: View {
             if appState.settings.keepScreenOnLyrics {
                 UIApplication.shared.isIdleTimerDisabled = open
             }
+            if open {
+                scheduleAutoImmerse()
+            } else {
+                autoImmerseTask?.cancel()
+                controlsHiddenByImmerse = false
+            }
         }
         .onDisappear {
             UIApplication.shared.isIdleTimerDisabled = false
+            autoImmerseTask?.cancel()
         }
-        .sheet(isPresented: $showQueue) {
-            queueSheet
-        }
+        .sheet(isPresented: $showQueue) { queueSheet }
         .sheet(isPresented: $showActions) {
             PlayerActionsSheet(song: song)
+                .environmentObject(appState)
+        }
+        .sheet(isPresented: $showLyricShare) {
+            LyricShareSheet(song: song, lyrics: appState.lyrics, accent: appState.effectiveAccentColor)
                 .environmentObject(appState)
         }
         .alert("已复制歌词", isPresented: Binding(
@@ -139,6 +180,141 @@ private struct PlayerContentStage: View {
             Button("确定", role: .cancel) { copiedLyricTip = nil }
         } message: {
             Text(copiedLyricTip ?? "")
+        }
+    }
+
+    private func scheduleAutoImmerse() {
+        autoImmerseTask?.cancel()
+        guard appState.settings.lyricAutoImmerse && showLyrics else { return }
+        let delayNs = UInt64(max(2.0, appState.settings.lyricAutoImmerseSeconds) * 1_000_000_000)
+        autoImmerseTask = Task {
+            try? await Task.sleep(nanoseconds: delayNs)
+            guard !Task.isCancelled, showLyrics else { return }
+            await MainActor.run {
+                withAnimation(ClioSpring.snappy) {
+                    controlsHiddenByImmerse = true
+                }
+            }
+        }
+    }
+
+    // MARK: - 沉浸式大封面全屏布局
+    private func immersiveCoverLayout(geo: GeometryProxy, settings: AuraSettings) -> some View {
+        ZStack(alignment: .top) {
+            // 顶部全宽大封面 + 底部边缘渐隐遮罩
+            CoverArtworkView(urlString: song.artworkURL, size: geo.size.width, cornerRadius: 0)
+                .frame(width: geo.size.width, height: geo.size.height * 0.58)
+                .clipped()
+                .mask(
+                    LinearGradient(
+                        stops: [
+                            .init(color: .white, location: 0.0),
+                            .init(color: .white, location: 0.68),
+                            .init(color: .clear, location: 1.0)
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                )
+                .ignoresSafeArea(edges: .top)
+                .onTapGesture {
+                    withAnimation(ClioSpring.snappy) { showLyrics = true }
+                }
+
+            VStack(spacing: 12) {
+                topBar(song: song, settings: settings, isWide: false)
+                Spacer()
+                titleRow(song: song)
+                progressSection(song: song, settings: settings)
+                transportControls(settings: settings)
+                if settings.showVolumeControl {
+                    volumeBar
+                }
+                bottomToolbar(isWide: false)
+            }
+        }
+        .offset(y: max(0, dismissDragY))
+    }
+
+    // MARK: - 封面舞台路由（方形 / Coverflow 3D / 平铺墙）
+    @ViewBuilder
+    private func coverStageRouter(
+        theme: CoverThemeStyle,
+        song: Song,
+        settings: AuraSettings,
+        size: CGFloat,
+        isWide: Bool
+    ) -> some View {
+        switch theme {
+        case .square:
+            coverSwipeStage(song: song, settings: settings, size: size, isWide: isWide)
+        case .coverflow:
+            coverflowStage(size: size)
+        case .tiled:
+            tiledWallStage()
+        }
+    }
+
+    // MARK: - 3D Coverflow 封面舞台
+    private func coverflowStage(size: CGFloat) -> some View {
+        let items = appState.queue.isEmpty ? [song] : appState.queue
+        return ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: -28) {
+                ForEach(Array(items.enumerated()), id: \.element.id) { idx, item in
+                    let isCurrent = idx == appState.currentIndex || (appState.queue.isEmpty && item.id == song.id)
+                    Button {
+                        if !isCurrent {
+                            appState.playAt(index: idx)
+                        }
+                    } label: {
+                        CoverArtworkView(
+                            urlString: item.artworkURL,
+                            size: isCurrent ? size * 0.88 : size * 0.68,
+                            cornerRadius: CGFloat(appState.settings.coverCornerRadius)
+                        )
+                        .rotation3DEffect(
+                            .degrees(idx < appState.currentIndex ? 26 : (idx > appState.currentIndex ? -26 : 0)),
+                            axis: (x: 0, y: 1, z: 0),
+                            perspective: 0.55
+                        )
+                        .scaleEffect(isCurrent ? 1.0 : 0.86)
+                        .opacity(isCurrent ? 1.0 : 0.72)
+                        .shadow(color: .black.opacity(isCurrent ? 0.42 : 0.22), radius: isCurrent ? 22 : 10, y: 10)
+                        .animation(ClioSpring.bouncy, value: appState.currentIndex)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 42)
+            .padding(.vertical, 20)
+        }
+    }
+
+    // MARK: - 平铺封面墙舞台
+    private func tiledWallStage() -> some View {
+        let items = appState.queue.isEmpty ? [song] : Array(appState.queue.prefix(18))
+        return ScrollView {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 94), spacing: 10)], spacing: 10) {
+                ForEach(Array(items.enumerated()), id: \.element.id) { idx, item in
+                    let isCurrent = idx == appState.currentIndex || (appState.queue.isEmpty && item.id == song.id)
+                    Button {
+                        appState.playAt(index: idx)
+                    } label: {
+                        CoverArtworkView(urlString: item.artworkURL, size: 96, cornerRadius: 16)
+                            .overlay {
+                                if isCurrent {
+                                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                        .strokeBorder(Color.white, lineWidth: 2.5)
+                                }
+                            }
+                            .scaleEffect(isCurrent ? 1.04 : 0.96)
+                            .animation(ClioSpring.snappy, value: appState.currentIndex)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 22)
+            .padding(.vertical, 10)
         }
     }
 
@@ -204,7 +380,7 @@ private struct PlayerContentStage: View {
         }
     }
 
-    // MARK: - 封面左右滑切歌舞台
+    // MARK: - 封面左右滑切歌 + 8 种切歌过渡动画
     private func coverSwipeStage(song: Song, settings: AuraSettings, size: CGFloat, isWide: Bool) -> some View {
         let previewForward = coverDragX < -15
         let adjacent = coverDragX == 0 ? nil : appState.adjacentSong(forward: previewForward)
@@ -227,6 +403,8 @@ private struct PlayerContentStage: View {
                 size: size,
                 cornerRadius: CGFloat(settings.coverCornerRadius)
             )
+            .id(song.id)
+            .transition(coverTransition(for: settings.coverAnimation))
             .scaleEffect(audio.isPlaying ? (1.0 - swipeProgress * 0.08) : 0.92)
             .rotationEffect(.degrees(Double(coverDragX) * 0.025))
             .offset(x: coverDragX * 0.75)
@@ -237,6 +415,7 @@ private struct PlayerContentStage: View {
                 y: 14
             )
             .animation(ClioSpring.bouncy, value: audio.isPlaying)
+            .animation(ClioSpring.playerExpand, value: song.id)
         }
         .frame(maxWidth: .infinity, maxHeight: isWide ? size + 24 : .infinity)
         .contentShape(Rectangle())
@@ -269,6 +448,35 @@ private struct PlayerContentStage: View {
         )
     }
 
+    private func coverTransition(for anim: CoverAnimationStyle) -> AnyTransition {
+        switch anim {
+        case .default:
+            return .opacity
+        case .card, .cover:
+            return .asymmetric(
+                insertion: .move(edge: .trailing).combined(with: .opacity),
+                removal: .move(edge: .leading).combined(with: .opacity)
+            )
+        case .blur:
+            return .opacity.combined(with: .scale(scale: 0.90))
+        case .page, .horizontalFlip:
+            return .asymmetric(
+                insertion: .scale(scale: 0.85, anchor: .leading).combined(with: .opacity),
+                removal: .scale(scale: 0.85, anchor: .trailing).combined(with: .opacity)
+            )
+        case .stack:
+            return .asymmetric(
+                insertion: .scale(scale: 0.88).combined(with: .opacity),
+                removal: .move(edge: .top).combined(with: .opacity)
+            )
+        case .verticalFlip:
+            return .asymmetric(
+                insertion: .move(edge: .bottom).combined(with: .opacity),
+                removal: .move(edge: .top).combined(with: .opacity)
+            )
+        }
+    }
+
     // MARK: - 逐字歌词舞台 + 左下角悬浮玻璃歌词选项菜单
     private func lyricsStage(settings: AuraSettings) -> some View {
         ZStack(alignment: .bottomLeading) {
@@ -280,68 +488,91 @@ private struct PlayerContentStage: View {
                 baseFontSize: settings.lyricFontSize,
                 translationScale: settings.lyricTranslationScale,
                 lyricTheme: settings.lyricTheme,
-                onSeek: { ms in audio.seek(toMs: ms) },
+                onSeek: { ms in
+                    audio.seek(toMs: ms)
+                    scheduleAutoImmerse()
+                },
                 onCopy: { text in
                     UIPasteboard.general.string = text
                     copiedLyricTip = text
                 }
             )
 
-            Menu {
-                Button {
-                    appState.updateSettings { $0.showLyricTranslation.toggle() }
-                } label: {
-                    Label(
-                        settings.showLyricTranslation ? "隐藏歌词翻译" : "显示歌词翻译",
-                        systemImage: "character.book.closed"
-                    )
-                }
-                Button {
-                    appState.updateSettings { $0.immersiveLyrics.toggle() }
-                } label: {
-                    Label(
-                        settings.immersiveLyrics ? "关闭沉浸柔焦" : "开启沉浸柔焦",
-                        systemImage: "sparkles"
-                    )
-                }
-                Menu("歌词字号") {
-                    ForEach([(16.0, "极小"), (19.0, "小"), (22.0, "常规"), (26.0, "大"), (30.0, "极大")], id: \.0) { size, label in
-                        Button {
-                            appState.updateSettings { $0.lyricFontSize = size }
-                        } label: {
-                            HStack {
-                                Text(label)
-                                if abs(settings.lyricFontSize - size) < 1.0 {
-                                    Image(systemName: "checkmark")
+            if !controlsHiddenByImmerse {
+                Menu {
+                    Button {
+                        appState.updateSettings { $0.showLyricTranslation.toggle() }
+                    } label: {
+                        Label(
+                            settings.showLyricTranslation ? "隐藏歌词翻译" : "显示歌词翻译",
+                            systemImage: "character.book.closed"
+                        )
+                    }
+                    Button {
+                        appState.updateSettings { $0.immersiveLyrics.toggle() }
+                    } label: {
+                        Label(
+                            settings.immersiveLyrics ? "关闭沉浸柔焦" : "开启沉浸柔焦",
+                            systemImage: "sparkles"
+                        )
+                    }
+                    Button {
+                        isTranslatingLlm = true
+                        Task {
+                            await appState.translateCurrentLyricsWithLlm()
+                            isTranslatingLlm = false
+                        }
+                    } label: {
+                        Label(
+                            isTranslatingLlm ? "大模型翻译中…" : "用大模型翻译当前歌词",
+                            systemImage: "wand.and.stars"
+                        )
+                    }
+                    Button {
+                        showLyricShare = true
+                    } label: {
+                        Label("生成歌词分享卡片", systemImage: "square.and.arrow.up")
+                    }
+                    Menu("歌词字号") {
+                        ForEach([(16.0, "极小"), (19.0, "小"), (22.0, "常规"), (26.0, "大"), (30.0, "极大")], id: \.0) { size, label in
+                            Button {
+                                appState.updateSettings { $0.lyricFontSize = size }
+                            } label: {
+                                HStack {
+                                    Text(label)
+                                    if abs(settings.lyricFontSize - size) < 1.0 {
+                                        Image(systemName: "checkmark")
+                                    }
                                 }
                             }
                         }
                     }
-                }
-                Menu("歌词主题") {
-                    ForEach(LyricThemeStyle.allCases) { theme in
-                        Button {
-                            appState.updateSettings { $0.lyricTheme = theme }
-                        } label: {
-                            HStack {
-                                Text(theme.rawValue)
-                                if settings.lyricTheme == theme {
-                                    Image(systemName: "checkmark")
+                    Menu("歌词主题") {
+                        ForEach(LyricThemeStyle.allCases) { theme in
+                            Button {
+                                appState.updateSettings { $0.lyricTheme = theme }
+                            } label: {
+                                HStack {
+                                    Text(theme.rawValue)
+                                    if settings.lyricTheme == theme {
+                                        Image(systemName: "checkmark")
+                                    }
                                 }
                             }
                         }
                     }
+                } label: {
+                    Image(systemName: "slider.horizontal.3")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.white.opacity(0.92))
+                        .frame(width: 38, height: 38)
+                        .background(Color.white.opacity(0.16), in: Circle())
+                        .overlay(Circle().strokeBorder(Color.white.opacity(0.38), lineWidth: 0.7))
                 }
-            } label: {
-                Image(systemName: "slider.horizontal.3")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.white.opacity(0.92))
-                    .frame(width: 38, height: 38)
-                    .background(Color.white.opacity(0.16), in: Circle())
-                    .overlay(Circle().strokeBorder(Color.white.opacity(0.38), lineWidth: 0.7))
+                .padding(.leading, 20)
+                .padding(.bottom, 10)
+                .transition(.opacity)
             }
-            .padding(.leading, 20)
-            .padding(.bottom, 10)
         }
     }
 
@@ -355,7 +586,7 @@ private struct PlayerContentStage: View {
                     .lineLimit(1)
                 Text(song.artist)
                     .font(.subheadline)
-                    .foregroundStyle(.white.opacity(0.76))
+                    .foregroundStyle(.white.opacity(0.78))
                     .lineLimit(1)
             }
             Spacer()
@@ -376,27 +607,28 @@ private struct PlayerContentStage: View {
         .padding(.horizontal, 26)
     }
 
-    // MARK: - 无圆点胶囊炫光进度条 + 音质胶囊
+    // MARK: - 炫光进度条（区分 Hyper / One / 不开启）+ 音质胶囊
     private func progressSection(song: Song, settings: AuraSettings) -> some View {
         let totalMs = max(1.0, Double(max(audio.durationMs, song.durationMs)))
         let currentMs = isScrubbing ? scrubTimeMs : Double(audio.currentTimeMs)
         let ratio = max(0, min(1, currentMs / totalMs))
-        let hasGlow = settings.glowProgressStyle != .off
+        let glowStyle = settings.glowProgressStyle
 
         return VStack(spacing: 8) {
             GeometryReader { geo in
-                let barHeight: CGFloat = isScrubbing ? 10 : (settings.interfaceStyle == .material ? 7 : 5)
+                let baseHeight: CGFloat = glowStyle == .one ? 8 : (settings.interfaceStyle == .material ? 7 : 5)
+                let barHeight: CGFloat = isScrubbing ? baseHeight + 4 : baseHeight
                 ZStack(alignment: .leading) {
                     Capsule()
                         .fill(Color.white.opacity(0.22))
                         .frame(height: barHeight)
 
                     Capsule()
-                        .fill(Color.white.opacity(0.95))
+                        .fill(glowStyle == .one ? appState.effectiveAccentColor : Color.white.opacity(0.95))
                         .frame(width: max(barHeight, geo.size.width * ratio), height: barHeight)
                         .shadow(
-                            color: hasGlow ? Color.white.opacity(0.75) : .clear,
-                            radius: hasGlow ? (isScrubbing ? 11 : 6) : 0
+                            color: glowStyle == .off ? .clear : (glowStyle == .one ? appState.effectiveAccentColor.opacity(0.85) : Color.white.opacity(0.75)),
+                            radius: glowStyle == .off ? 0 : (isScrubbing ? 12 : 7)
                         )
                 }
                 .frame(maxHeight: .infinity, alignment: .center)
@@ -455,7 +687,7 @@ private struct PlayerContentStage: View {
         .padding(.horizontal, 26)
     }
 
-    // MARK: - 主播放控制区（响应 Hyper / Material / One 界面风格）
+    // MARK: - 主播放控制区
     private func transportControls(settings: AuraSettings) -> some View {
         let isMaterial = settings.interfaceStyle == .material
         let playCorner: CGFloat = isMaterial ? (audio.isPlaying ? 20 : 34) : 34
@@ -508,7 +740,7 @@ private struct PlayerContentStage: View {
         .padding(.vertical, 2)
     }
 
-    // MARK: - 可选音量滑块（对应设置：显示音量控件）
+    // MARK: - 可选音量滑块
     private var volumeBar: some View {
         HStack(spacing: 12) {
             Image(systemName: "speaker.fill")
@@ -529,7 +761,7 @@ private struct PlayerContentStage: View {
         .padding(.horizontal, 28)
     }
 
-    // MARK: - 底部工具栏（歌词 / 循环模式 / 队列）
+    // MARK: - 底部工具栏
     private func bottomToolbar(isWide: Bool) -> some View {
         HStack {
             if !isWide {
@@ -654,21 +886,41 @@ private struct PlayerContentStage: View {
                     Color.black.opacity(style == .fullscreen ? 0.44 : 0.36)
                 }
                 .ignoresSafeArea()
-            case .solid, .material, .one:
+            case .solid:
                 LinearGradient(
                     colors: [
-                        style == .material ? Color(red: 0.16, green: 0.18, blue: 0.28) : Color(red: 0.10, green: 0.12, blue: 0.18),
-                        Color(red: 0.05, green: 0.06, blue: 0.10)
+                        appState.effectiveAccentColor.opacity(0.45),
+                        Color(red: 0.06, green: 0.07, blue: 0.10)
                     ],
                     startPoint: .top,
                     endPoint: .bottom
                 )
                 .ignoresSafeArea()
+            case .material:
+                LinearGradient(
+                    colors: [
+                        appState.effectiveAccentColor.opacity(0.32),
+                        Color(red: 0.12, green: 0.14, blue: 0.22)
+                    ],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+                .ignoresSafeArea()
+            case .one:
+                Color(red: 0.06, green: 0.06, blue: 0.08)
+                    .ignoresSafeArea()
             }
 
             if showLyrics && lyricTheme != .blur {
                 lyricTheme.overlayGradient
                     .ignoresSafeArea()
+                if lyricTheme == .tokyo3d {
+                    TokyoSkylineSilhouette()
+                        .allowsHitTesting(false)
+                } else if lyricTheme == .deepStar || lyricTheme == .starMoon {
+                    StarfieldOverlay()
+                        .allowsHitTesting(false)
+                }
             }
         }
     }
@@ -703,19 +955,59 @@ private extension LyricThemeStyle {
         case .blur:
             colors = [.clear, .clear]
         case .deepStar:
-            colors = [Color(red: 0.04, green: 0.08, blue: 0.24).opacity(0.45), Color.black.opacity(0.35)]
+            colors = [Color(red: 0.04, green: 0.08, blue: 0.24).opacity(0.55), Color.black.opacity(0.45)]
         case .afterglow:
-            colors = [Color(red: 0.42, green: 0.16, blue: 0.20).opacity(0.38), Color(red: 0.14, green: 0.08, blue: 0.18).opacity(0.42)]
+            colors = [Color(red: 0.48, green: 0.18, blue: 0.22).opacity(0.42), Color(red: 0.14, green: 0.08, blue: 0.18).opacity(0.46)]
         case .neonCity:
-            colors = [Color(red: 0.28, green: 0.06, blue: 0.34).opacity(0.42), Color(red: 0.04, green: 0.16, blue: 0.28).opacity(0.45)]
+            colors = [Color(red: 0.30, green: 0.06, blue: 0.36).opacity(0.46), Color(red: 0.04, green: 0.16, blue: 0.30).opacity(0.48)]
         case .tokyo3d:
-            colors = [Color(red: 0.04, green: 0.14, blue: 0.26).opacity(0.46), Color(red: 0.16, green: 0.06, blue: 0.24).opacity(0.42)]
+            colors = [Color(red: 0.04, green: 0.14, blue: 0.28).opacity(0.54), Color(red: 0.16, green: 0.06, blue: 0.24).opacity(0.48)]
         case .limeSoda:
-            colors = [Color(red: 0.06, green: 0.22, blue: 0.16).opacity(0.40), Color.black.opacity(0.32)]
+            colors = [Color(red: 0.06, green: 0.24, blue: 0.16).opacity(0.44), Color.black.opacity(0.36)]
         default:
-            colors = [highlightColor.opacity(0.16), Color.black.opacity(0.32)]
+            colors = [highlightColor.opacity(0.20), Color.black.opacity(0.38)]
         }
         return LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing)
+    }
+}
+
+/// 3D 东京歌词主题底部城市天际线轮廓
+struct TokyoSkylineSilhouette: View {
+    var body: some View {
+        GeometryReader { geo in
+            VStack {
+                Spacer()
+                Canvas { ctx, size in
+                    let heights: [CGFloat] = [55, 95, 70, 140, 82, 118, 65, 165, 90, 112, 74, 130, 62]
+                    let w = size.width / CGFloat(heights.count)
+                    for (i, h) in heights.enumerated() {
+                        let rect = CGRect(x: CGFloat(i) * w + 2, y: size.height - h, width: w - 4, height: h)
+                        ctx.fill(Path(rect), with: .color(Color.black.opacity(0.42)))
+                    }
+                }
+                .frame(height: min(190, geo.size.height * 0.28))
+            }
+        }
+        .ignoresSafeArea()
+    }
+}
+
+/// 星海闪烁背景粒子
+struct StarfieldOverlay: View {
+    var body: some View {
+        TimelineView(.animation) { timeline in
+            Canvas { ctx, size in
+                let t = timeline.date.timeIntervalSinceReferenceDate
+                for i in 0..<38 {
+                    let seed = Double(i) * 2.319
+                    let x = (seed.truncatingRemainder(dividingBy: 1.0)) * size.width
+                    let y = ((seed * 1.7).truncatingRemainder(dividingBy: 1.0)) * size.height
+                    let alpha = 0.2 + 0.55 * abs(sin(t * 1.3 + seed * 5.0))
+                    ctx.fill(Path(ellipseIn: CGRect(x: x, y: y, width: 2.2, height: 2.2)), with: .color(.white.opacity(alpha)))
+                }
+            }
+        }
+        .ignoresSafeArea()
     }
 }
 
@@ -756,7 +1048,94 @@ struct WeatherParticleOverlay: View {
     }
 }
 
-// MARK: - 播放器更多操作表单
+// MARK: - 歌词分享海报弹窗
+struct LyricShareSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let song: Song
+    let lyrics: [LyricLine]
+    let accent: Color
+    @State private var selectedIds = Set<UUID>()
+    @State private var copiedTip = false
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 16) {
+                // 实时海报卡片预览
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack(spacing: 12) {
+                        CoverArtworkView(urlString: song.artworkURL, size: 48, cornerRadius: 10)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(song.title).font(.headline).foregroundStyle(.white).lineLimit(1)
+                            Text(song.artist).font(.caption).foregroundStyle(.white.opacity(0.8)).lineLimit(1)
+                        }
+                        Spacer()
+                    }
+                    Divider().overlay(Color.white.opacity(0.2))
+                    let picked = lyrics.filter { selectedIds.contains($0.id) }
+                    if picked.isEmpty {
+                        Text("点击下方歌词行以添加到海报卡片")
+                            .font(.subheadline)
+                            .foregroundStyle(.white.opacity(0.75))
+                    } else {
+                        ForEach(picked.prefix(6)) { line in
+                            Text(line.text)
+                                .font(.body.weight(.semibold))
+                                .foregroundStyle(.white)
+                        }
+                    }
+                }
+                .padding(18)
+                .background(
+                    LinearGradient(
+                        colors: [accent.opacity(0.88), Color(red: 0.12, green: 0.14, blue: 0.22)],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    ),
+                    in: RoundedRectangle(cornerRadius: 22, style: .continuous)
+                )
+                .padding(.horizontal, 18)
+
+                List {
+                    ForEach(lyrics) { line in
+                        let checked = selectedIds.contains(line.id)
+                        Button {
+                            if checked { selectedIds.remove(line.id) }
+                            else if selectedIds.count < 6 { selectedIds.insert(line.id) }
+                        } label: {
+                            HStack {
+                                Text(line.text)
+                                    .foregroundStyle(.primary)
+                                Spacer()
+                                Image(systemName: checked ? "checkmark.circle.fill" : "circle")
+                                    .foregroundStyle(checked ? accent : .secondary)
+                            }
+                        }
+                    }
+                }
+            }
+            .navigationTitle("歌词分享卡片")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("关闭") { dismiss() }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("复制文案") {
+                        let picked = lyrics.filter { selectedIds.contains($0.id) }.map(\.text).joined(separator: "\n")
+                        UIPasteboard.general.string = "\(picked)\n—— \(song.title) · \(song.artist)"
+                        copiedTip = true
+                    }
+                    .disabled(selectedIds.isEmpty)
+                }
+            }
+            .alert("已复制歌词卡片文案", isPresented: $copiedTip) {
+                Button("确定", role: .cancel) {}
+            }
+        }
+    }
+}
+
+// MARK: - 播放器更多操作表单（含真实音轨详细信息）
 struct PlayerActionsSheet: View {
     @EnvironmentObject var appState: AppState
     @Environment(\.dismiss) private var dismiss
@@ -858,13 +1237,19 @@ struct PlayerActionsSheet: View {
             .alert("音频详细信息", isPresented: $showAudioInfo) {
                 Button("确定", role: .cancel) {}
             } message: {
+                let d = appState.audio.currentTrackDetails
                 Text("""
                 曲目：\(song.title)
                 艺人：\(song.artist)
                 专辑：\(song.album.isEmpty ? "未知专辑" : song.album)
                 时长：\(song.durationText)
                 平台：\(song.provider.displayName)
-                当前音质：\(appState.audio.activeQuality.displayName) (\(appState.audio.activeQuality.badgeText))
+                音质：\(appState.audio.activeQuality.displayName) (\(appState.audio.activeQuality.badgeText))
+                编码格式：\(d?.formatName ?? "STREAM")
+                采样率：\(d.map { "\($0.sampleRateHz) Hz" } ?? "44100 Hz")
+                声道数：\(d.map { "\($0.channels) 声道" } ?? "2 声道")
+                比特率：\(d.map { "\($0.bitrateKbps) kbps" } ?? "动态码率")
+                文件体积：\(d?.fileSizeText ?? "在线流媒体")
                 """)
             }
         }
@@ -950,7 +1335,6 @@ struct ImmersiveLyricsView: View {
         }
     }
 
-    /// 逐字卡拉OK渲染：有 YRC words 时按毫秒逐字点亮，无 YRC 时当前行整体高亮
     private func renderedLineText(line: LyricLine, isActive: Bool) -> Text {
         let size = CGFloat(isActive ? baseFontSize + 2 : max(14, baseFontSize - 2))
         let weight: Font.Weight = isActive ? .bold : .semibold
