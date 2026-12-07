@@ -48,3 +48,44 @@ jobs:
           name: ClioPlayer-1.0.28-unsigned-ipa
           path: ClioPlayer-1.0.28-unsigned.ipa
           retention-days: 30
+
+  build-mac-catalyst:
+    runs-on: macos-15
+    steps:
+      - name: Checkout iOS source
+        uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: |
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Build Mac Catalyst app
+        run: |
+          xcodebuild \
+            -project ClioPlayer.xcodeproj \
+            -scheme ClioPlayer \
+            -configuration Release \
+            -destination 'generic/platform=macOS,variant=Mac Catalyst' \
+            -derivedDataPath build_mac \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            clean build
+
+      - name: Package Mac Catalyst app
+        run: |
+          cd build_mac/Build/Products/Release-maccatalyst
+          codesign --force --deep --sign - ClioPlayer.app
+          zip -qry "${{ github.workspace }}/ClioPlayer-1.0.28-Mac.zip" ClioPlayer.app
+
+      - name: Upload Mac app artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ClioPlayer-1.0.28-mac-app
+          path: ClioPlayer-1.0.28-Mac.zip
+          retention-days: 30
