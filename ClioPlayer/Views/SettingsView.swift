@@ -8,270 +8,11 @@ struct SettingsView: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 18) {
-                    // MARK: - 外观
-                    ClioSettingsGroup(title: "外观") {
-                        NavigationLink {
-                            ThemeSettingsView()
-                        } label: {
-                            ClioSettingsRow(
-                                title: "主题与颜色",
-                                trailingText: "\(appState.settings.interfaceStyle.title) · \(appState.settings.themeMode.title)"
-                            )
-                        }
-                        .buttonStyle(.plain)
-
-                        Divider().padding(.leading, 16)
-                        pickerRow("底部导航栏样式", selection: Binding(
-                            get: { appState.settings.navigationStyle },
-                            set: { v in appState.updateSettings { $0.navigationStyle = v } }
-                        )) {
-                            ForEach(NavigationBarStyle.allCases) { style in
-                                Text(style.title).tag(style)
-                            }
-                        }
-
-                        if appState.settings.navigationStyle.isFloating {
-                            Divider().padding(.leading, 16)
-                            NavigationLink {
-                                NavigationMaterialSettingsView()
-                            } label: {
-                                ClioSettingsRow(
-                                    title: "材质参数调整",
-                                    summary: "调整悬浮导航栏透明度、圆角、高光与折射"
-                                )
-                            }
-                            .buttonStyle(.plain)
-
-                            Divider().padding(.leading, 16)
-                            sliderRow(
-                                title: "底部导航栏垂直偏移",
-                                valueText: "\(Int(appState.settings.navigationOffsetPt)) pt",
-                                value: Binding(
-                                    get: { appState.settings.navigationOffsetPt },
-                                    set: { v in appState.updateSettings { $0.navigationOffsetPt = v } }
-                                ),
-                                range: -8...32
-                            )
-                        }
-
-                        Divider().padding(.leading, 16)
-                        pickerRow("底部导航栏标签", selection: Binding(
-                            get: { appState.settings.navigationLabels },
-                            set: { v in appState.updateSettings { $0.navigationLabels = v } }
-                        )) {
-                            ForEach(NavigationLabelMode.allCases) { mode in
-                                Text(mode.title).tag(mode)
-                            }
-                        }
-
-                        Divider().padding(.leading, 16)
-                        switchRow(
-                            title: "预测性返回手势",
-                            summary: "在支持页面中启用平滑缩放返回过渡",
-                            isOn: Binding(
-                                get: { appState.settings.predictiveBack },
-                                set: { v in appState.updateSettings { $0.predictiveBack = v } }
-                            )
-                        )
-
-                        if appState.settings.predictiveBack {
-                            Divider().padding(.leading, 16)
-                            sliderRow(
-                                title: "最大返回进度",
-                                valueText: "\(Int(appState.settings.maxBackProgress * 100))%",
-                                value: Binding(
-                                    get: { appState.settings.maxBackProgress },
-                                    set: { v in appState.updateSettings { $0.maxBackProgress = v } }
-                                ),
-                                range: 0.5...1.0
-                            )
-                        }
-
-                        Divider().padding(.leading, 16)
-                        switchRow(
-                            title: "适配不规则封面",
-                            summary: "自动裁切并适配非 1:1 比例的专辑封面",
-                            isOn: Binding(
-                                get: { appState.settings.adaptIrregularCovers },
-                                set: { v in appState.updateSettings { $0.adaptIrregularCovers = v } }
-                            )
-                        )
-                    }
-
-                    // MARK: - 功能
-                    ClioSettingsGroup(title: "功能") {
-                        switchRow(
-                            title: "彻底关闭云端功能",
-                            summary: "隐藏云端入口，仅作为纯粹的本地音乐播放器使用",
-                            isOn: Binding(
-                                get: { appState.settings.cloudDisabled },
-                                set: { v in appState.updateSettings { $0.cloudDisabled = v } }
-                            )
-                        )
-
-                        if !appState.settings.cloudDisabled {
-                            Divider().padding(.leading, 16)
-                            NavigationLink {
-                                CloudSettingsView()
-                            } label: {
-                                ClioSettingsRow(
-                                    title: "云端设置",
-                                    summary: "账号登录、首页内容、音质缓存与板块排序"
-                                )
-                            }
-                            .buttonStyle(.plain)
-
-                            Divider().padding(.leading, 16)
-                            NavigationLink {
-                                SourcesSettingsView()
-                            } label: {
-                                ClioSettingsRow(
-                                    title: "音源",
-                                    summary: "管理自定义 LX Music (.js) 音源脚本",
-                                    trailingText: appState.lxScriptName.isEmpty ? "未导入" : appState.lxScriptName
-                                )
-                            }
-                            .buttonStyle(.plain)
-                        }
-
-                        Divider().padding(.leading, 16)
-                        NavigationLink {
-                            LocalSettingsView()
-                        } label: {
-                            ClioSettingsRow(
-                                title: "本地设置",
-                                summary: "通过系统文件导入本地音频与管理曲库",
-                                trailingText: "\(appState.localSongs.count) 首"
-                            )
-                        }
-                        .buttonStyle(.plain)
-
-                        Divider().padding(.leading, 16)
-                        pickerRow("语言", selection: Binding(
-                            get: { appState.settings.language },
-                            set: { v in appState.updateSettings { $0.language = v } }
-                        )) {
-                            Text("简体中文").tag("zh")
-                            Text("English").tag("en")
-                            Text("日本語").tag("ja")
-                        }
-
-                        Divider().padding(.leading, 16)
-                        NavigationLink {
-                            ArtistAlbumSettingsView()
-                        } label: {
-                            ClioSettingsRow(
-                                title: "艺人 / 专辑",
-                                trailingText: appState.settings.artistSeparator
-                            )
-                        }
-                        .buttonStyle(.plain)
-
-                        Divider().padding(.leading, 16)
-                        NavigationLink {
-                            LlmTranslationSettingsView()
-                        } label: {
-                            ClioSettingsRow(
-                                title: "大模型翻译",
-                                trailingText: appState.settings.llmEnabled ? "已开启" : "未开启"
-                            )
-                        }
-                        .buttonStyle(.plain)
-                    }
-
-                    // MARK: - 播放
-                    ClioSettingsGroup(title: "播放") {
-                        NavigationLink {
-                            NowPlayingSettingsView()
-                        } label: {
-                            ClioSettingsRow(
-                                title: "正在播放界面",
-                                trailingText: appState.settings.playerBackground.title
-                            )
-                        }
-                        .buttonStyle(.plain)
-
-                        Divider().padding(.leading, 16)
-                        NavigationLink {
-                            AudioEffectsSettingsView()
-                        } label: {
-                            ClioSettingsRow(
-                                title: "音效",
-                                trailingText: appState.settings.eqPreset.rawValue
-                            )
-                        }
-                        .buttonStyle(.plain)
-
-                        Divider().padding(.leading, 16)
-                        NavigationLink {
-                            AudioSettingsView()
-                        } label: {
-                            ClioSettingsRow(
-                                title: "音频",
-                                trailingText: String(format: "%.2gx", appState.settings.playbackSpeed)
-                            )
-                        }
-                        .buttonStyle(.plain)
-
-                        Divider().padding(.leading, 16)
-                        HStack {
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text("定时关闭")
-                                    .font(.body)
-                                if let remaining = appState.sleepRemainingSeconds, remaining > 0 {
-                                    Text("剩余 \(remaining / 60) 分 \(remaining % 60) 秒")
-                                        .font(.caption)
-                                        .foregroundStyle(Color.accentColor)
-                                }
-                            }
-                            Spacer()
-                            Menu {
-                                Button("关闭") { appState.setSleepTimer(minutes: nil) }
-                                Button("15 分钟") { appState.setSleepTimer(minutes: 15) }
-                                Button("30 分钟") { appState.setSleepTimer(minutes: 30) }
-                                Button("45 分钟") { appState.setSleepTimer(minutes: 45) }
-                                Button("60 分钟") { appState.setSleepTimer(minutes: 60) }
-                                Button("90 分钟") { appState.setSleepTimer(minutes: 90) }
-                            } label: {
-                                HStack(spacing: 4) {
-                                    Text(appState.sleepRemainingSeconds == nil ? "未开启" : "已开启")
-                                        .font(.subheadline)
-                                        .foregroundStyle(.secondary)
-                                    Image(systemName: "chevron.up.chevron.down")
-                                        .font(.caption2)
-                                        .foregroundStyle(.tertiary)
-                                }
-                            }
-                        }
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 12)
-                    }
-
-                    // MARK: - 信息
-                    ClioSettingsGroup(title: "信息") {
-                        NavigationLink {
-                            AboutView()
-                        } label: {
-                            ClioSettingsRow(
-                                title: "关于",
-                                trailingText: "v1.0.28"
-                            )
-                        }
-                        .buttonStyle(.plain)
-                    }
-
-                    // MARK: - 独立赞赏卡片（与 APK 位置 1:1 对齐）
-                    ClioSettingsGroup(title: "赞赏") {
-                        NavigationLink {
-                            DonateView()
-                        } label: {
-                            ClioSettingsRow(
-                                title: "赞赏作者",
-                                summary: "请作者喝杯咖啡"
-                            )
-                        }
-                        .buttonStyle(.plain)
-                    }
+                    appearanceSection
+                    featuresSection
+                    playbackSection
+                    infoSection
+                    donateSection
                 }
                 .padding(.horizontal, 18)
                 .padding(.vertical, 16)
@@ -284,6 +25,286 @@ struct SettingsView: View {
                     Button("完成") { dismiss() }
                 }
             }
+        }
+    }
+
+    // MARK: - 外观
+    private var appearanceSection: some View {
+        ClioSettingsGroup(title: "外观") {
+            NavigationLink {
+                ThemeSettingsView()
+            } label: {
+                ClioSettingsRow(
+                    title: "主题与颜色",
+                    trailingText: "\(appState.settings.interfaceStyle.title) · \(appState.settings.themeMode.title)"
+                )
+            }
+            .buttonStyle(.plain)
+
+            Divider().padding(.leading, 16)
+            pickerRow("底部导航栏样式", selection: Binding(
+                get: { appState.settings.navigationStyle },
+                set: { v in appState.updateSettings { $0.navigationStyle = v } }
+            )) {
+                ForEach(NavigationBarStyle.allCases) { style in
+                    Text(style.title).tag(style)
+                }
+            }
+
+            if appState.settings.navigationStyle.isFloating {
+                Divider().padding(.leading, 16)
+                NavigationLink {
+                    NavigationMaterialSettingsView()
+                } label: {
+                    ClioSettingsRow(
+                        title: "材质参数调整",
+                        summary: "调整悬浮导航栏透明度、圆角、高光与折射"
+                    )
+                }
+                .buttonStyle(.plain)
+
+                Divider().padding(.leading, 16)
+                sliderRow(
+                    title: "底部导航栏垂直偏移",
+                    valueText: "\(Int(appState.settings.navigationOffsetPt)) pt",
+                    value: Binding(
+                        get: { appState.settings.navigationOffsetPt },
+                        set: { v in appState.updateSettings { $0.navigationOffsetPt = v } }
+                    ),
+                    range: -8...32
+                )
+            }
+
+            Divider().padding(.leading, 16)
+            pickerRow("底部导航栏标签", selection: Binding(
+                get: { appState.settings.navigationLabels },
+                set: { v in appState.updateSettings { $0.navigationLabels = v } }
+            )) {
+                ForEach(NavigationLabelMode.allCases) { mode in
+                    Text(mode.title).tag(mode)
+                }
+            }
+
+            Divider().padding(.leading, 16)
+            switchRow(
+                title: "预测性返回手势",
+                summary: "在支持页面中启用平滑缩放返回过渡",
+                isOn: Binding(
+                    get: { appState.settings.predictiveBack },
+                    set: { v in appState.updateSettings { $0.predictiveBack = v } }
+                )
+            )
+
+            if appState.settings.predictiveBack {
+                Divider().padding(.leading, 16)
+                sliderRow(
+                    title: "最大返回进度",
+                    valueText: "\(Int(appState.settings.maxBackProgress * 100))%",
+                    value: Binding(
+                        get: { appState.settings.maxBackProgress },
+                        set: { v in appState.updateSettings { $0.maxBackProgress = v } }
+                    ),
+                    range: 0.5...1.0
+                )
+            }
+
+            Divider().padding(.leading, 16)
+            switchRow(
+                title: "适配不规则封面",
+                summary: "自动裁切并适配非 1:1 比例的专辑封面",
+                isOn: Binding(
+                    get: { appState.settings.adaptIrregularCovers },
+                    set: { v in appState.updateSettings { $0.adaptIrregularCovers = v } }
+                )
+            )
+        }
+    }
+
+    // MARK: - 功能
+    private var featuresSection: some View {
+        ClioSettingsGroup(title: "功能") {
+            switchRow(
+                title: "彻底关闭云端功能",
+                summary: "隐藏云端入口，仅作为纯粹的本地音乐播放器使用",
+                isOn: Binding(
+                    get: { appState.settings.cloudDisabled },
+                    set: { v in appState.updateSettings { $0.cloudDisabled = v } }
+                )
+            )
+
+            if !appState.settings.cloudDisabled {
+                Divider().padding(.leading, 16)
+                NavigationLink {
+                    CloudSettingsView()
+                } label: {
+                    ClioSettingsRow(
+                        title: "云端设置",
+                        summary: "账号登录、首页内容、音质缓存与板块排序"
+                    )
+                }
+                .buttonStyle(.plain)
+
+                Divider().padding(.leading, 16)
+                NavigationLink {
+                    SourcesSettingsView()
+                } label: {
+                    ClioSettingsRow(
+                        title: "音源",
+                        summary: "管理自定义 LX Music (.js) 音源脚本",
+                        trailingText: appState.lxScriptName.isEmpty ? "未导入" : appState.lxScriptName
+                    )
+                }
+                .buttonStyle(.plain)
+            }
+
+            Divider().padding(.leading, 16)
+            NavigationLink {
+                LocalSettingsView()
+            } label: {
+                ClioSettingsRow(
+                    title: "本地设置",
+                    summary: "通过系统文件导入本地音频与管理曲库",
+                    trailingText: "\(appState.localSongs.count) 首"
+                )
+            }
+            .buttonStyle(.plain)
+
+            Divider().padding(.leading, 16)
+            pickerRow("语言", selection: Binding(
+                get: { appState.settings.language },
+                set: { v in appState.updateSettings { $0.language = v } }
+            )) {
+                Text("简体中文").tag("zh")
+                Text("English").tag("en")
+                Text("日本語").tag("ja")
+            }
+
+            Divider().padding(.leading, 16)
+            NavigationLink {
+                ArtistAlbumSettingsView()
+            } label: {
+                ClioSettingsRow(
+                    title: "艺人 / 专辑",
+                    trailingText: appState.settings.artistSeparator
+                )
+            }
+            .buttonStyle(.plain)
+
+            Divider().padding(.leading, 16)
+            NavigationLink {
+                LlmTranslationSettingsView()
+            } label: {
+                ClioSettingsRow(
+                    title: "大模型翻译",
+                    trailingText: appState.settings.llmEnabled ? "已开启" : "未开启"
+                )
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    // MARK: - 播放
+    private var playbackSection: some View {
+        ClioSettingsGroup(title: "播放") {
+            NavigationLink {
+                NowPlayingSettingsView()
+            } label: {
+                ClioSettingsRow(
+                    title: "正在播放界面",
+                    trailingText: appState.settings.playerBackground.title
+                )
+            }
+            .buttonStyle(.plain)
+
+            Divider().padding(.leading, 16)
+            NavigationLink {
+                AudioEffectsSettingsView()
+            } label: {
+                ClioSettingsRow(
+                    title: "音效",
+                    trailingText: appState.settings.eqPreset.rawValue
+                )
+            }
+            .buttonStyle(.plain)
+
+            Divider().padding(.leading, 16)
+            NavigationLink {
+                AudioSettingsView()
+            } label: {
+                ClioSettingsRow(
+                    title: "音频",
+                    trailingText: String(format: "%.2gx", appState.settings.playbackSpeed)
+                )
+            }
+            .buttonStyle(.plain)
+
+            Divider().padding(.leading, 16)
+            sleepTimerRow
+        }
+    }
+
+    private var sleepTimerRow: some View {
+        let remaining = appState.sleepRemainingSeconds
+        return HStack {
+            VStack(alignment: .leading, spacing: 3) {
+                Text("定时关闭")
+                    .font(.body)
+                if remaining > 0 {
+                    Text("剩余 \(remaining / 60) 分 \(remaining % 60) 秒")
+                        .font(.caption)
+                        .foregroundStyle(Color.accentColor)
+                }
+            }
+            Spacer()
+            Menu {
+                Button("关闭") { appState.setSleepTimer(minutes: 0) }
+                Button("15 分钟") { appState.setSleepTimer(minutes: 15) }
+                Button("30 分钟") { appState.setSleepTimer(minutes: 30) }
+                Button("45 分钟") { appState.setSleepTimer(minutes: 45) }
+                Button("60 分钟") { appState.setSleepTimer(minutes: 60) }
+                Button("90 分钟") { appState.setSleepTimer(minutes: 90) }
+            } label: {
+                HStack(spacing: 4) {
+                    Text(remaining > 0 ? "已开启" : "未开启")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                    Image(systemName: "chevron.up.chevron.down")
+                        .font(.caption2)
+                        .foregroundStyle(.tertiary)
+                }
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+    }
+
+    // MARK: - 信息
+    private var infoSection: some View {
+        ClioSettingsGroup(title: "信息") {
+            NavigationLink {
+                AboutView()
+            } label: {
+                ClioSettingsRow(
+                    title: "关于",
+                    trailingText: "v1.0.28"
+                )
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    // MARK: - 独立赞赏卡片（与 APK 位置 1:1 对齐）
+    private var donateSection: some View {
+        ClioSettingsGroup(title: "赞赏") {
+            NavigationLink {
+                DonateView()
+            } label: {
+                ClioSettingsRow(
+                    title: "赞赏作者",
+                    summary: "请作者喝杯咖啡"
+                )
+            }
+            .buttonStyle(.plain)
         }
     }
 }
@@ -304,7 +325,6 @@ struct AboutView: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 18) {
-                // 品牌头卡
                 VStack(spacing: 10) {
                     ZStack {
                         RoundedRectangle(cornerRadius: 24, style: .continuous)
@@ -331,7 +351,6 @@ struct AboutView: View {
                 }
                 .padding(.top, 16)
 
-                // 项目与反馈
                 ClioSettingsGroup(title: "反馈与支持") {
                     Link(destination: URL(string: "https://github.com/qqqsjy99/clio-player")!) {
                         ClioSettingsRow(
@@ -357,7 +376,6 @@ struct AboutView: View {
                     ) { openMailClient() }
                 }
 
-                // 法律与开源协议（1:1 还原 Android AboutPage）
                 ClioSettingsGroup(title: "协议与声明") {
                     NavigationLink {
                         LegalDocumentView(

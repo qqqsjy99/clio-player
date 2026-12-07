@@ -45,8 +45,8 @@ struct PlayerView: View {
                                         .font(.caption2.weight(.semibold))
                                         .foregroundStyle(.white.opacity(0.72))
                                 }
-                                if let remaining = appState.sleepRemainingSeconds, remaining > 0 {
-                                    Text("· \(remaining / 60)m")
+                                if appState.sleepRemainingSeconds > 0 {
+                                    Text("· \(appState.sleepRemainingSeconds / 60)m")
                                         .font(.caption2.weight(.semibold))
                                         .foregroundStyle(.white.opacity(0.72))
                                 }
