@@ -23,27 +23,28 @@ struct ClioFloatingBottomBar: View {
                             selectedTab = tab.id
                         }
                     } label: {
-                        ZStack {
+                        VStack(spacing: 2) {
+                            Image(systemName: tab.icon)
+                                .font(.system(size: 18, weight: isSelected ? .semibold : .regular))
+                            Text(tab.label)
+                                .font(.system(size: 10, weight: isSelected ? .semibold : .medium))
+                        }
+                        .foregroundStyle(isSelected ? .primary : .secondary)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 48)
+                        .background {
                             if isSelected {
                                 Capsule()
                                     .fill(Color.primary.opacity(0.11))
                                     .matchedGeometryEffect(id: "active-tab-pill", in: tabNamespace)
                             }
-                            VStack(spacing: 2) {
-                                Image(systemName: tab.icon)
-                                    .font(.system(size: 18, weight: isSelected ? .semibold : .regular))
-                                Text(tab.label)
-                                    .font(.system(size: 10, weight: isSelected ? .semibold : .medium))
-                            }
-                            .foregroundStyle(isSelected ? .primary : .secondary)
-                            .frame(maxWidth: .infinity)
-                            .frame(height: 48)
                         }
                     }
                     .buttonStyle(ClioPressScaleButtonStyle(scale: 0.94))
                 }
             }
             .padding(5)
+            .frame(height: 58)
             .clioGlass(Capsule(), shadowRadius: 16, tintOpacity: 0.14)
 
             // 右侧：独立悬浮圆形搜索 / 关闭按钮
@@ -61,6 +62,7 @@ struct ClioFloatingBottomBar: View {
             }
             .buttonStyle(ClioPressScaleButtonStyle(scale: 0.90))
         }
+        .frame(maxWidth: 420)
         .padding(.horizontal, 18)
     }
 }
@@ -150,6 +152,7 @@ struct ClioMiniPlayerBar: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
         .clioGlass(RoundedRectangle(cornerRadius: 26, style: .continuous), shadowRadius: 16, tintOpacity: 0.16)
+        .frame(maxWidth: 420)
         .padding(.horizontal, 18)
         .contentShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
         .onTapGesture(perform: onExpand)
