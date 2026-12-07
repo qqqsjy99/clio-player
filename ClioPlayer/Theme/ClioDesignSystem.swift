@@ -9,7 +9,7 @@ enum ClioSpring {
 }
 
 /// 液态玻璃质感修饰器（贴合 Clio HyperOS / Liquid Glass 风格）
-struct ClioGlassModifier<S: Shape>: ViewModifier {
+struct ClioGlassModifier<S: InsettableShape>: ViewModifier {
     let shape: S
     var shadowRadius: CGFloat = 14
     var tintOpacity: Double = 0.08
@@ -41,7 +41,7 @@ struct ClioGlassModifier<S: Shape>: ViewModifier {
 }
 
 extension View {
-    func clioGlass<S: Shape>(_ shape: S, shadowRadius: CGFloat = 14, tintOpacity: Double = 0.08) -> some View {
+    func clioGlass<S: InsettableShape>(_ shape: S, shadowRadius: CGFloat = 14, tintOpacity: Double = 0.08) -> some View {
         modifier(ClioGlassModifier(shape: shape, shadowRadius: shadowRadius, tintOpacity: tintOpacity))
     }
 }
