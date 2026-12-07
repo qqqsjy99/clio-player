@@ -8,52 +8,17 @@ struct ContentView: View {
     @State private var showFullPlayer = false
 
     var body: some View {
-        let isFloating = appState.settings.navigationStyle.isFloating
-        let bottomPad: CGFloat = isFloating ? max(0, 10 + CGFloat(appState.settings.navigationOffsetPt)) : 0
-
-        ZStack(alignment: .bottom) {
-            // 主页面容器（不使用系统原生 TabView，彻底还原 Clio 沉浸全屏 + 悬浮底栏）
-            Group {
-                switch selectedTab {
-                case 0:
-                    HomeView(onOpenSettings: { showSettings = true })
-                case 1:
-                    if appState.settings.cloudDisabled {
-                        LibraryView()
-                    } else {
-                        CloudHubView()
-                    }
-                default:
-                    LibraryView()
-                }
+        Group {
+            #if compiler(>=6.2)
+            if #available(iOS 26.0, macCatalyst 26.0, *),
+               appState.settings.navigationStyle == .liquidGlass && !appState.settings.disableAdvancedMaterial {
+                appleMusicNativeLiquidTabView
+            } else {
+                legacyFloatingLayout
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .blur(radius: searchOpen ? 10 : 0)
-            .scaleEffect(searchOpen ? 0.97 : 1.0)
-            .animation(ClioSpring.snappy, value: searchOpen)
-
-            // 全局悬浮毛玻璃搜索层
-            if searchOpen {
-                HomeSearchOverlayView(isPresented: $searchOpen)
-                    .transition(.opacity.combined(with: .scale(scale: 0.98)))
-                    .zIndex(2)
-            }
-
-            // 底部悬浮组件：液态玻璃迷你播放器 + 悬浮三栏胶囊导航 + 搜索圆钮
-            VStack(spacing: isFloating ? 10 : 6) {
-                if let song = appState.currentSong {
-                    ClioMiniPlayerBar(song: song) {
-                        withAnimation(ClioSpring.playerExpand) {
-                            showFullPlayer = true
-                        }
-                    }
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-                }
-
-                ClioFloatingBottomBar(selectedTab: $selectedTab, searchOpen: $searchOpen)
-            }
-            .padding(.bottom, bottomPad)
-            .zIndex(3)
+            #else
+            legacyFloatingLayout
+            #endif
         }
         .tint(appState.effectiveAccentColor)
         .preferredColorScheme(appState.settings.themeMode.colorScheme)
@@ -82,6 +47,139 @@ struct ContentView: View {
         } message: {
             Text(appState.playbackError ?? "")
         }
+    }
+
+    // MARK: - 100% 苹果自带音乐 (Apple Music) 原生液态玻璃底栏架构
+    #if compiler(>=6.2)
+    @available(iOS 26.0, macCatalyst 26.0, *)
+    private var appleMusicNativeLiquidTabView: some View {
+        TabView(selection: $selectedTab) {
+            Tab("首页", systemImage: "house.fill", value: 0) {
+                HomeView(onOpenSettings: { showSettings = true })
+            }
+
+            if !appState.settings.cloudDisabled {
+                Tab("云端", systemImage: "square.grid.2x2.fill", value: 1) {
+                    CloudHubView()
+                }
+            }
+
+            Tab("本地", systemImage: "music.note.list", value: 2) {
+                LibraryView()
+            }
+
+            Tab("搜索", systemImage: "magnifyingglass", value: 3, role: .search) {
+                NativeSearchTabView()
+            }
+        }
+        .tabBarMinimizeBehavior(.onScrollDown)
+        .tabViewBottomAccessory {
+            if let song = appState.currentSong {
+                NativeAppleMusicAccessoryBar(song: song, audio: appState.audio) {
+                    showFullPlayer = true
+                }
+                .environmentObject(appState)
+            }
+        }
+    }
+    #endif
+
+    // MARK: - HyperOS / HarmonyOS / Material / One 或低版本系统悬浮底栏
+    private var legacyFloatingLayout: some View {
+        let isFloating = appState.settings.navigationStyle.isFloating
+        let bottomPad: CGFloat = isFloating ? max(0, 10 + CGFloat(appState.settings.navigationOffsetPt)) : 0
+
+        return ZStack(alignment: .bottom) {
+            Group {
+                switch selectedTab {
+                case 0:
+                    HomeView(onOpenSettings: { showSettings = true })
+                case 1:
+                    if appState.settings.cloudDisabled {
+                        LibraryView()
+                    } else {
+                        CloudHubView()
+                    }
+                default:
+                    LibraryView()
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .blur(radius: searchOpen ? 10 : 0)
+            .scaleEffect(searchOpen ? 0.97 : 1.0)
+            .animation(ClioSpring.snappy, value: searchOpen)
+
+            if searchOpen {
+                HomeSearchOverlayView(isPresented: $searchOpen)
+                    .transition(.opacity.combined(with: .scale(scale: 0.98)))
+                    .zIndex(2)
+            }
+
+            VStack(spacing: isFloating ? 10 : 6) {
+                if let song = appState.currentSong {
+                    ClioMiniPlayerBar(song: song) {
+                        withAnimation(ClioSpring.playerExpand) {
+                            showFullPlayer = true
+                        }
+                    }
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+
+                ClioFloatingBottomBar(selectedTab: $selectedTab, searchOpen: $searchOpen)
+            }
+            .padding(.bottom, bottomPad)
+            .zIndex(3)
+        }
+    }
+}
+
+/// 苹果自带音乐同款 `.tabViewBottomAccessory` 原生迷你播放器配件
+private struct NativeAppleMusicAccessoryBar: View {
+    @EnvironmentObject var appState: AppState
+    let song: Song
+    @ObservedObject var audio: AudioPlayerManager
+    let onExpand: () -> Void
+
+    var body: some View {
+        HStack(spacing: 12) {
+            HStack(spacing: 10) {
+                CoverArtworkView(urlString: song.artworkURL, size: 36, cornerRadius: 8)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(song.title)
+                        .font(.subheadline.weight(.semibold))
+                        .lineLimit(1)
+                    Text(song.artist)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 4)
+            }
+            .contentShape(Rectangle())
+            .onTapGesture(perform: onExpand)
+
+            HStack(spacing: 14) {
+                Button {
+                    audio.togglePlayPause()
+                } label: {
+                    Image(systemName: audio.isPlaying ? "pause.fill" : "play.fill")
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(.primary)
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    appState.playNext()
+                } label: {
+                    Image(systemName: "forward.fill")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 6)
     }
 }
 

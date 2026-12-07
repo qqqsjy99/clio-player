@@ -219,3 +219,107 @@ struct HomeSearchOverlayView: View {
         .buttonStyle(.plain)
     }
 }
+
+/// 配合苹果原生 `Tab(role: .search)` 的独立搜索页（1:1 适配 Apple Music 原生 Liquid Glass 搜索流）
+struct NativeSearchTabView: View {
+    @EnvironmentObject var appState: AppState
+    @State private var actionSong: Song?
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 10) {
+                // 本地 / 云端切换
+                Picker("范围", selection: $appState.searchIsCloud) {
+                    Text("云端").tag(true)
+                    Text("本地").tag(false)
+                }
+                .pickerStyle(.segmented)
+                .padding(.horizontal, 18)
+                .onChange(of: appState.searchIsCloud) { _ in
+                    appState.performSearch()
+                }
+
+                if appState.searchIsCloud {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach([SearchScope.netease, .qq, .kuwo, .kugou, .all]) { scope in
+                                let selected = appState.searchScope == scope
+                                Button {
+                                    appState.searchScope = scope
+                                    appState.performSearch()
+                                } label: {
+                                    Text(scope.title)
+                                        .font(.caption.weight(selected ? .semibold : .medium))
+                                        .padding(.horizontal, 12)
+                                        .padding(.vertical, 6)
+                                        .background(
+                                            selected ? appState.effectiveAccentColor.opacity(0.18) : Color.secondary.opacity(0.12),
+                                            in: Capsule()
+                                        )
+                                        .foregroundStyle(selected ? appState.effectiveAccentColor : .primary)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(.horizontal, 18)
+                    }
+                }
+
+                if appState.isSearching {
+                    Spacer()
+                    ProgressView("搜索中…")
+                    Spacer()
+                } else if appState.searchResults.isEmpty {
+                    Spacer()
+                    Text(appState.searchQuery.isEmpty ? "输入歌名或歌手开始搜索" : "没有找到匹配歌曲")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                } else {
+                    List {
+                        ForEach(Array(appState.searchResults.enumerated()), id: \.element.id) { idx, song in
+                            HStack(spacing: 12) {
+                                Button {
+                                    appState.play(songs: appState.searchResults, startIndex: idx)
+                                } label: {
+                                    HStack(spacing: 12) {
+                                        CoverArtworkView(urlString: song.artworkURL, size: 46, cornerRadius: 11)
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(song.title).font(.body.weight(.medium)).lineLimit(1)
+                                            Text("\(song.artist) · \(song.provider.displayName)")
+                                                .font(.caption)
+                                                .foregroundStyle(.secondary)
+                                                .lineLimit(1)
+                                        }
+                                        Spacer()
+                                    }
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+
+                                Button {
+                                    actionSong = song
+                                } label: {
+                                    Image(systemName: "ellipsis")
+                                        .foregroundStyle(.secondary)
+                                        .frame(width: 30, height: 30)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                    .listStyle(.plain)
+                }
+            }
+            .navigationTitle("搜索")
+            .searchable(text: $appState.searchQuery, prompt: "搜索歌曲、歌手")
+            .onChange(of: appState.searchQuery) { _ in
+                appState.performSearch()
+            }
+            .sheet(item: $actionSong) { song in
+                SongActionsSheet(song: song)
+                    .environmentObject(appState)
+            }
+        }
+    }
+}
