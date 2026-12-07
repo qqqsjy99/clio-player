@@ -96,7 +96,8 @@ struct HomeView: View {
     // MARK: - 顶部个性化头图（支持 6 种横幅样式 & 真实账号资料）
     private var homeProfileHeader: some View {
         let bannerStyle = appState.settings.homeBannerStyle
-        let accent = appState.settings.accentColor.color
+        let accent = appState.effectiveAccentColor
+        let metrics = ClioStyleMetrics.forStyle(appState.settings.interfaceStyle)
         let isLocal = appState.settings.cloudDisabled || appState.settings.homeContent == .local
         let displayName = isLocal
             ? appState.settings.localNickname
@@ -160,7 +161,7 @@ struct HomeView: View {
             .padding(16)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background {
-                bannerBackground(style: bannerStyle, accent: accent)
+                bannerBackground(style: bannerStyle, accent: accent, corner: metrics.cardCorner)
             }
             .padding(.horizontal, (bannerStyle == .immersive || bannerStyle == .immersiveGlass) ? 0 : 18)
 
@@ -179,12 +180,12 @@ struct HomeView: View {
     }
 
     @ViewBuilder
-    private func bannerBackground(style: HomeBannerStyle, accent: Color) -> some View {
+    private func bannerBackground(style: HomeBannerStyle, accent: Color, corner: CGFloat) -> some View {
         switch style {
         case .hidden:
             Color.clear
         case .roundedCard:
-            RoundedRectangle(cornerRadius: 24, style: .continuous)
+            RoundedRectangle(cornerRadius: corner, style: .continuous)
                 .fill(Color(.secondarySystemGroupedBackground))
         case .immersive:
             LinearGradient(
@@ -203,14 +204,14 @@ struct HomeView: View {
                     )
                 )
         case .frostedPoster:
-            RoundedRectangle(cornerRadius: 24, style: .continuous)
+            RoundedRectangle(cornerRadius: corner, style: .continuous)
                 .fill(.thinMaterial)
                 .overlay(
-                    RoundedRectangle(cornerRadius: 24, style: .continuous)
+                    RoundedRectangle(cornerRadius: corner, style: .continuous)
                         .strokeBorder(Color.white.opacity(0.32), lineWidth: 0.8)
                 )
         case .fluidGlow:
-            RoundedRectangle(cornerRadius: 24, style: .continuous)
+            RoundedRectangle(cornerRadius: corner, style: .continuous)
                 .fill(
                     LinearGradient(
                         colors: [

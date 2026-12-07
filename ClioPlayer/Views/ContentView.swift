@@ -55,7 +55,7 @@ struct ContentView: View {
             .padding(.bottom, bottomPad)
             .zIndex(3)
         }
-        .tint(appState.settings.accentColor.color)
+        .tint(appState.effectiveAccentColor)
         .preferredColorScheme(appState.settings.themeMode.colorScheme)
         .onChange(of: appState.settings.cloudDisabled) { disabled in
             if disabled && selectedTab == 1 {
@@ -65,13 +65,13 @@ struct ContentView: View {
         .fullScreenCover(isPresented: $showFullPlayer) {
             PlayerView()
                 .environmentObject(appState)
-                .tint(appState.settings.accentColor.color)
+                .tint(appState.effectiveAccentColor)
                 .preferredColorScheme(appState.settings.themeMode.colorScheme)
         }
         .sheet(isPresented: $showSettings) {
             SettingsView()
                 .environmentObject(appState)
-                .tint(appState.settings.accentColor.color)
+                .tint(appState.effectiveAccentColor)
                 .preferredColorScheme(appState.settings.themeMode.colorScheme)
         }
         .alert("播放提示", isPresented: Binding(

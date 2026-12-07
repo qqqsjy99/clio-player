@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import SwiftUI
 
@@ -6,7 +7,16 @@ final class AppState: ObservableObject {
     @Published var audio = AudioPlayerManager()
     @Published var settings: AuraSettings = AuraSettings.load()
     @Published var sleepRemainingSeconds: Int = 0
+    @Published var dynamicAccentColor: Color = AccentThemeColor.ocean.color
     private var sleepTimerTask: Task<Void, Never>?
+    private var audioCancellable: AnyCancellable?
+
+    var effectiveAccentColor: Color {
+        if settings.accentColor == .cover && settings.colorExtractionMode != .off {
+            return dynamicAccentColor
+        }
+        return settings.accentColor.color
+    }
 
     // Home & Cloud
     @Published var recommendedPlaylists: [CloudPlaylist] = []
@@ -73,6 +83,12 @@ final class AppState: ObservableObject {
             searchScope = scope
         }
         audio.setPlaybackRate(Float(settings.playbackSpeed))
+
+        // 关键修复：将子 ObservableObject (audio) 的变更实时转发给 AppState，
+        // 保证 isPlaying 和 currentTimeMs 每 50ms 驱动播放按钮、进度条和逐字歌词刷新！
+        audioCancellable = audio.objectWillChange.sink { [weak self] _ in
+            self?.objectWillChange.send()
+        }
 
         audio.onTrackEnded = { [weak self] in
             self?.handleTrackEnded()
@@ -395,6 +411,7 @@ final class AppState: ObservableObject {
 
         playTask = Task {
             async let lyricTask = CloudMusicService.shared.fetchLyrics(for: song)
+            async let paletteTask = ArtworkPaletteCache.shared.palette(for: song.artworkURL)
             let resolved = await CloudMusicService.shared.resolvePlayableStream(
                 for: song,
                 requestedQuality: preferredQuality,
@@ -407,6 +424,10 @@ final class AppState: ObservableObject {
                 recordRecent(song)
             } else {
                 playbackError = "暂无可用音源，请导入 LX 音源脚本或检查网络"
+            }
+            let palette = await paletteTask
+            if let primary = palette.first, currentSong?.id == song.id {
+                dynamicAccentColor = primary
             }
             let fetchedLyrics = await lyricTask
             if !Task.isCancelled, currentSong?.id == song.id {

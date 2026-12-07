@@ -164,11 +164,19 @@ struct UserPlaylist: Identifiable, Codable, Hashable {
     var createdAt: Date = Date()
 }
 
+struct LyricWord: Hashable {
+    let startMs: Int64
+    let durationMs: Int64
+    let text: String
+}
+
 struct LyricLine: Identifiable, Hashable {
     let id = UUID()
     let timeMs: Int64
+    let durationMs: Int64
     let text: String
     let translation: String?
+    let words: [LyricWord]
 }
 
 enum RepeatMode: Int, Codable {

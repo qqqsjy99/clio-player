@@ -394,11 +394,11 @@ final class CloudMusicService {
         return body.httpsURL
     }
 
-    // MARK: - Lyrics
+    // MARK: - Lyrics (支持 YRC 逐字歌词 + LRC 逐行 + 翻译)
 
     func fetchLyrics(for song: Song) async -> [LyricLine] {
         guard song.provider == .netease,
-              let url = URL(string: "https://music.163.com/api/song/lyric?id=\(song.trackId)&lv=1&tv=1") else {
+              let url = URL(string: "https://music.163.com/api/song/lyric?id=\(song.trackId)&lv=1&tv=1&yv=1") else {
             return []
         }
         var req = URLRequest(url: url)
@@ -407,12 +407,56 @@ final class CloudMusicService {
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return [] }
         let lrcText = (json["lrc"] as? [String: Any])?["lyric"] as? String ?? ""
         let tlyricText = (json["tlyric"] as? [String: Any])?["lyric"] as? String ?? ""
+        let yrcText = (json["yrc"] as? [String: Any])?["lyric"] as? String ?? ""
+        if !yrcText.isEmpty {
+            let yrcLines = parseYRC(yrcText, translation: tlyricText)
+            if !yrcLines.isEmpty { return yrcLines }
+        }
         return parseLRC(lrcText, translation: tlyricText)
+    }
+
+    private func parseYRC(_ yrc: String, translation: String) -> [LyricLine] {
+        let transMap = parseLRCMap(translation)
+        var lines: [LyricLine] = []
+        let lineRegex = try? NSRegularExpression(pattern: #"^\[(\d+),(\d+)\](.*)$"#)
+        let wordRegex = try? NSRegularExpression(pattern: #"\((\d+),(\d+),\d+\)([^(\r\n]*)"#)
+
+        for rawLine in yrc.components(separatedBy: .newlines) {
+            let ns = rawLine as NSString
+            guard let m = lineRegex?.firstMatch(in: rawLine, range: NSRange(location: 0, length: ns.length)) else { continue }
+            let startMs = Int64(ns.substring(with: m.range(at: 1))) ?? 0
+            let durMs = Int64(ns.substring(with: m.range(at: 2))) ?? 0
+            let body = ns.substring(with: m.range(at: 3))
+            let bodyNs = body as NSString
+
+            var words: [LyricWord] = []
+            var fullText = ""
+            if let matches = wordRegex?.matches(in: body, range: NSRange(location: 0, length: bodyNs.length)) {
+                for wm in matches {
+                    let wStart = Int64(bodyNs.substring(with: wm.range(at: 1))) ?? startMs
+                    let wDur = max(40, Int64(bodyNs.substring(with: wm.range(at: 2))) ?? 200)
+                    let wText = bodyNs.substring(with: wm.range(at: 3))
+                    words.append(LyricWord(startMs: wStart, durationMs: wDur, text: wText))
+                    fullText += wText
+                }
+            }
+            let cleaned = fullText.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !cleaned.isEmpty else { continue }
+            let trans = closestTranslation(for: startMs, in: transMap)
+            lines.append(LyricLine(timeMs: startMs, durationMs: durMs, text: cleaned, translation: trans, words: words))
+        }
+        return lines.sorted { $0.timeMs < $1.timeMs }
+    }
+
+    private func closestTranslation(for timeMs: Int64, in map: [Int64: String]) -> String? {
+        if let exact = map[timeMs] { return exact }
+        return map.min(by: { abs($0.key - timeMs) < abs($1.key - timeMs) })
+            .flatMap { abs($0.key - timeMs) <= 450 ? $0.value : nil }
     }
 
     private func parseLRC(_ lrc: String, translation: String) -> [LyricLine] {
         let transMap = parseLRCMap(translation)
-        var lines: [LyricLine] = []
+        var rawLines: [(Int64, String, String?)] = []
         let pattern = #"\[(\d{2}):(\d{2})(?:\.(\d{2,3}))?\](.*)"#
         let regex = try? NSRegularExpression(pattern: pattern)
         for rawLine in lrc.components(separatedBy: .newlines) {
@@ -426,10 +470,15 @@ final class CloudMusicService {
             let timeMs = (min * 60 + sec) * 1000 + ms
             let text = ns.substring(with: match.range(at: 4)).trimmingCharacters(in: .whitespaces)
             if !text.isEmpty {
-                lines.append(LyricLine(timeMs: timeMs, text: text, translation: transMap[timeMs]))
+                rawLines.append((timeMs, text, closestTranslation(for: timeMs, in: transMap)))
             }
         }
-        return lines.sorted { $0.timeMs < $1.timeMs }
+        rawLines.sort { $0.0 < $1.0 }
+        return rawLines.enumerated().map { idx, item in
+            let nextTime = idx + 1 < rawLines.count ? rawLines[idx + 1].0 : (item.0 + 4000)
+            let dur = max(600, nextTime - item.0)
+            return LyricLine(timeMs: item.0, durationMs: dur, text: item.1, translation: item.2, words: [])
+        }
     }
 
     private func parseLRCMap(_ lrc: String) -> [Int64: String] {
