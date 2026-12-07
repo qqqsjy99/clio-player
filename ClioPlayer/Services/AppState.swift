@@ -8,14 +8,23 @@ final class AppState: ObservableObject {
     // Home & Cloud
     @Published var recommendedPlaylists: [CloudPlaylist] = []
     @Published var recommendedSongs: [Song] = []
+    @Published var recentSongs: [Song] = []
+    @Published var cloudCharts: [CloudPlaylist] = [
+        CloudPlaylist(id: "netease:19723756", title: "飙升榜", subtitle: "每天更新", artworkURL: "", provider: .netease, trackCount: 100),
+        CloudPlaylist(id: "netease:3779629", title: "新歌榜", subtitle: "每天更新", artworkURL: "", provider: .netease, trackCount: 100),
+        CloudPlaylist(id: "netease:2884035", title: "原创榜", subtitle: "每周四更新", artworkURL: "", provider: .netease, trackCount: 100),
+        CloudPlaylist(id: "netease:3778678", title: "热歌榜", subtitle: "每周四更新", artworkURL: "", provider: .netease, trackCount: 200)
+    ]
     @Published var isLoadingHome: Bool = false
 
     // Local Library & Favorites
     @Published var localSongs: [Song] = []
     @Published var favoriteIds: Set<String> = []
+    @Published var favoriteSongs: [Song] = []
 
     // Search
     @Published var searchQuery: String = ""
+    @Published var searchIsCloud: Bool = true
     @Published var searchScope: SearchScope = .all
     @Published var searchResults: [Song] = []
     @Published var isSearching: Bool = false
@@ -67,8 +76,49 @@ final class AppState: ObservableObject {
         LxSourceEngine.shared.loadSavedScriptIfPresent()
         lxScriptName = LxSourceEngine.shared.scriptName
         localSongs = LocalLibraryManager.shared.loadSongs()
+        loadRecentAndFavorites()
         loadHomeSnapshot()
         await refreshHome()
+    }
+
+    func adjacentSong(forward: Bool) -> Song? {
+        guard queue.count > 1, currentIndex >= 0 else { return nil }
+        let idx = forward
+            ? (currentIndex + 1) % queue.count
+            : (currentIndex - 1 + queue.count) % queue.count
+        return queue[idx]
+    }
+
+    private func recentFileURL() -> URL {
+        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("recent_songs.json")
+    }
+
+    private func favoritesFileURL() -> URL {
+        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("favorite_songs.json")
+    }
+
+    private func loadRecentAndFavorites() {
+        if let data = try? Data(contentsOf: recentFileURL()),
+           let list = try? JSONDecoder().decode([Song].self, from: data) {
+            recentSongs = list
+        }
+        if let data = try? Data(contentsOf: favoritesFileURL()),
+           let list = try? JSONDecoder().decode([Song].self, from: data) {
+            favoriteSongs = list
+            favoriteIds = Set(list.map(\.id))
+        }
+    }
+
+    private func recordRecent(_ song: Song) {
+        var next = recentSongs.filter { $0.id != song.id }
+        next.insert(song, at: 0)
+        if next.count > 30 { next = Array(next.prefix(30)) }
+        recentSongs = next
+        if let data = try? JSONEncoder().encode(next) {
+            try? data.write(to: recentFileURL(), options: .atomic)
+        }
     }
 
     // MARK: - Home Snapshot + Refresh
@@ -111,6 +161,16 @@ final class AppState: ObservableObject {
         let query = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         if query.isEmpty {
             searchResults = []
+            isSearching = false
+            return
+        }
+        if !searchIsCloud {
+            let lower = query.lowercased()
+            searchResults = localSongs.filter {
+                $0.title.lowercased().contains(lower) ||
+                $0.artist.lowercased().contains(lower) ||
+                $0.album.lowercased().contains(lower)
+            }
             isSearching = false
             return
         }
@@ -159,6 +219,7 @@ final class AppState: ObservableObject {
             isResolvingStream = false
             if let resolved {
                 audio.playURL(resolved.url, song: song, quality: resolved.actualQuality, seekMs: seekMs, autoPlay: autoPlay)
+                recordRecent(song)
             } else {
                 playbackError = "暂无可用音源，请导入 LX 音源脚本或检查网络"
             }
@@ -218,10 +279,15 @@ final class AppState: ObservableObject {
     func toggleFavorite(_ song: Song) {
         if favoriteIds.contains(song.id) {
             favoriteIds.remove(song.id)
+            favoriteSongs.removeAll { $0.id == song.id }
         } else {
             favoriteIds.insert(song.id)
+            favoriteSongs.insert(song, at: 0)
         }
         UserDefaults.standard.set(Array(favoriteIds), forKey: "clio.favorites")
+        if let data = try? JSONEncoder().encode(favoriteSongs) {
+            try? data.write(to: favoritesFileURL(), options: .atomic)
+        }
     }
 
     func importLocalFiles(_ urls: [URL]) async {

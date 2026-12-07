@@ -3,45 +3,57 @@ import SwiftUI
 struct ContentView: View {
     @EnvironmentObject var appState: AppState
     @State private var selectedTab = 0
+    @State private var searchOpen = false
+    @State private var showSettings = false
     @State private var showFullPlayer = false
 
     var body: some View {
         ZStack(alignment: .bottom) {
-            TabView(selection: $selectedTab) {
-                HomeView()
-                    .tabItem {
-                        Label("首页", systemImage: "house.fill")
-                    }
-                    .tag(0)
+            // 主页面容器（不使用系统原生 TabView，彻底还原 Clio 沉浸全屏 + 悬浮底栏）
+            Group {
+                switch selectedTab {
+                case 0:
+                    HomeView(onOpenSettings: { showSettings = true })
+                case 1:
+                    CloudHubView()
+                default:
+                    LibraryView()
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .blur(radius: searchOpen ? 10 : 0)
+            .scaleEffect(searchOpen ? 0.97 : 1.0)
+            .animation(ClioSpring.snappy, value: searchOpen)
 
-                LibraryView()
-                    .tabItem {
-                        Label("曲库", systemImage: "music.note.list")
-                    }
-                    .tag(1)
-
-                SearchView()
-                    .tabItem {
-                        Label("搜索", systemImage: "magnifyingglass")
-                    }
-                    .tag(2)
-
-                SettingsView()
-                    .tabItem {
-                        Label("设置", systemImage: "gearshape.fill")
-                    }
-                    .tag(3)
+            // 全局悬浮毛玻璃搜索层
+            if searchOpen {
+                HomeSearchOverlayView(isPresented: $searchOpen)
+                    .transition(.opacity.combined(with: .scale(scale: 0.98)))
+                    .zIndex(2)
             }
 
-            if let song = appState.currentSong {
-                MiniPlayerBar(song: song, onTap: { showFullPlayer = true })
-                    .padding(.bottom, 54)
-                    .padding(.horizontal, 12)
+            // 底部悬浮组件：液态玻璃迷你播放器 + 悬浮三栏胶囊导航 + 搜索圆钮
+            VStack(spacing: 10) {
+                if let song = appState.currentSong {
+                    ClioMiniPlayerBar(song: song) {
+                        withAnimation(ClioSpring.playerExpand) {
+                            showFullPlayer = true
+                        }
+                    }
                     .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+
+                ClioFloatingBottomBar(selectedTab: $selectedTab, searchOpen: $searchOpen)
             }
+            .padding(.bottom, 10)
+            .zIndex(3)
         }
-        .sheet(isPresented: $showFullPlayer) {
+        .fullScreenCover(isPresented: $showFullPlayer) {
             PlayerView()
+                .environmentObject(appState)
+        }
+        .sheet(isPresented: $showSettings) {
+            SettingsView()
                 .environmentObject(appState)
         }
         .alert("播放提示", isPresented: Binding(
@@ -52,68 +64,6 @@ struct ContentView: View {
         } message: {
             Text(appState.playbackError ?? "")
         }
-    }
-}
-
-struct MiniPlayerBar: View {
-    @EnvironmentObject var appState: AppState
-    let song: Song
-    let onTap: () -> Void
-    @State private var dragOffsetX: CGFloat = 0
-
-    var body: some View {
-        HStack(spacing: 12) {
-            CoverArtworkView(urlString: song.artworkURL, size: 42, cornerRadius: 10)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(song.title)
-                    .font(.subheadline.weight(.semibold))
-                    .lineLimit(1)
-                Text(song.artist)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-            Spacer()
-            Button {
-                appState.audio.togglePlayPause()
-            } label: {
-                Image(systemName: appState.audio.isPlaying ? "pause.fill" : "play.fill")
-                    .font(.title3)
-                    .frame(width: 34, height: 34)
-            }
-            .buttonStyle(.plain)
-
-            Button {
-                appState.playNext()
-            } label: {
-                Image(systemName: "forward.fill")
-                    .font(.body)
-                    .frame(width: 30, height: 30)
-            }
-            .buttonStyle(.plain)
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .shadow(color: .black.opacity(0.12), radius: 10, y: 4)
-        .offset(x: dragOffsetX * 0.35)
-        .onTapGesture(perform: onTap)
-        .gesture(
-            DragGesture(minimumDistance: 16)
-                .onChanged { value in
-                    dragOffsetX = value.translation.width
-                }
-                .onEnded { value in
-                    if value.translation.width < -55 {
-                        appState.playNext()
-                    } else if value.translation.width > 55 {
-                        appState.playPrevious()
-                    }
-                    withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
-                        dragOffsetX = 0
-                    }
-                }
-        )
     }
 }
 
@@ -150,9 +100,11 @@ struct CoverArtworkView: View {
                 startPoint: .topLeading,
                 endPoint: .bottomTrailing
             )
-            Image(systemName: "music.note")
-                .font(.system(size: size * 0.36))
-                .foregroundStyle(.secondary)
+            if urlString.isEmpty {
+                Image(systemName: "music.note")
+                    .font(.system(size: size * 0.36))
+                    .foregroundStyle(.secondary)
+            }
         }
     }
 }

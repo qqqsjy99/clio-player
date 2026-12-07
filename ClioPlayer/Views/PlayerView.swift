@@ -8,81 +8,111 @@ struct PlayerView: View {
     @State private var showQueue = false
     @State private var isScrubbing = false
     @State private var scrubTimeMs: Double = 0
+    @State private var dismissDragY: CGFloat = 0
 
     var body: some View {
         if let song = appState.currentSong {
             ZStack {
-                LinearGradient(
-                    colors: [Color.accentColor.opacity(0.28), Color(.systemBackground)],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-                .ignoresSafeArea()
+                // 封面取色动态流体光晕背景（1:1 还原 APK 流体背景）
+                FluidArtworkBackground(artworkURL: song.artworkURL)
 
-                VStack(spacing: 18) {
-                    // Top grabber & dismiss
-                    HStack {
-                        Button {
-                            dismiss()
-                        } label: {
-                            Image(systemName: "chevron.down")
-                                .font(.title3.weight(.semibold))
-                                .frame(width: 36, height: 36)
-                        }
-                        .buttonStyle(.plain)
-                        Spacer()
-                        Text(song.provider.displayName)
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(.secondary)
-                        Spacer()
-                        Button {
-                            showLyrics.toggle()
-                        } label: {
-                            Image(systemName: showLyrics ? "photo" : "quote.bubble")
-                                .font(.title3)
-                                .frame(width: 36, height: 36)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                    .padding(.horizontal, 20)
-                    .padding(.top, 12)
+                VStack(spacing: 16) {
+                    // 顶部手势指示条 + 关闭 / 平台标识
+                    VStack(spacing: 10) {
+                        Capsule()
+                            .fill(Color.white.opacity(0.38))
+                            .frame(width: 40, height: 5)
+                            .padding(.top, 10)
 
-                    if showLyrics {
-                        LyricsScrollView(lyrics: appState.lyrics, currentTimeMs: appState.audio.currentTimeMs) { ms in
-                            appState.audio.seek(toMs: ms)
+                        HStack {
+                            Button {
+                                dismiss()
+                            } label: {
+                                Image(systemName: "chevron.down")
+                                    .font(.title3.weight(.semibold))
+                                    .foregroundStyle(.white.opacity(0.88))
+                                    .frame(width: 36, height: 36)
+                            }
+                            .buttonStyle(ClioPressScaleButtonStyle())
+                            Spacer()
+                            Text(song.provider.displayName)
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.white.opacity(0.72))
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 4)
+                                .background(Color.white.opacity(0.12), in: Capsule())
+                            Spacer()
+                            Button {
+                                withAnimation(ClioSpring.snappy) {
+                                    showLyrics.toggle()
+                                }
+                            } label: {
+                                Image(systemName: showLyrics ? "photo.fill" : "quote.bubble.fill")
+                                    .font(.body.weight(.semibold))
+                                    .foregroundStyle(.white.opacity(0.88))
+                                    .frame(width: 36, height: 36)
+                            }
+                            .buttonStyle(ClioPressScaleButtonStyle())
                         }
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    } else {
-                        Spacer(minLength: 4)
-                        CoverArtworkView(urlString: song.artworkURL, size: 280, cornerRadius: 24)
-                            .shadow(color: .black.opacity(0.18), radius: 18, y: 10)
-                        Spacer(minLength: 4)
+                        .padding(.horizontal, 20)
                     }
 
-                    // Title + Artist + Favorite
-                    HStack {
+                    // 封面视图 ↔ 沉浸式模糊歌词视图
+                    ZStack {
+                        if showLyrics {
+                            ImmersiveLyricsView(
+                                lyrics: appState.lyrics,
+                                currentTimeMs: appState.audio.currentTimeMs
+                            ) { ms in
+                                appState.audio.seek(toMs: ms)
+                            }
+                            .transition(.opacity.combined(with: .scale(scale: 0.96)))
+                        } else {
+                            CoverArtworkView(urlString: song.artworkURL, size: 300, cornerRadius: 26)
+                                .scaleEffect(appState.audio.isPlaying ? 1.0 : 0.91)
+                                .shadow(
+                                    color: .black.opacity(appState.audio.isPlaying ? 0.36 : 0.20),
+                                    radius: appState.audio.isPlaying ? 26 : 12,
+                                    y: 14
+                                )
+                                .animation(ClioSpring.bouncy, value: appState.audio.isPlaying)
+                                .onTapGesture {
+                                    withAnimation(ClioSpring.snappy) { showLyrics = true }
+                                }
+                                .transition(.opacity.combined(with: .scale(scale: 0.94)))
+                        }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                    // 标题 + 歌手 + 更多/红心
+                    HStack(alignment: .center) {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(song.title)
-                                .font(.title3.bold())
+                                .font(.title2.bold())
+                                .foregroundStyle(.white)
                                 .lineLimit(1)
                             Text(song.artist)
                                 .font(.subheadline)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(.white.opacity(0.76))
                                 .lineLimit(1)
                         }
                         Spacer()
                         Button {
-                            appState.toggleFavorite(song)
+                            withAnimation(ClioSpring.bouncy) {
+                                appState.toggleFavorite(song)
+                            }
                         } label: {
                             Image(systemName: appState.isFavorite(song) ? "heart.fill" : "heart")
                                 .font(.title2)
-                                .foregroundStyle(appState.isFavorite(song) ? .red : .secondary)
+                                .foregroundStyle(appState.isFavorite(song) ? Color(red: 1.0, green: 0.32, blue: 0.42) : .white.opacity(0.84))
+                                .frame(width: 40, height: 40)
+                                .background(Color.white.opacity(0.14), in: Circle())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(ClioPressScaleButtonStyle(scale: 0.85))
                     }
-                    .padding(.horizontal, 24)
+                    .padding(.horizontal, 26)
 
-                    // Progress Scrubber + Quality Menu
+                    // 进度条 + 居中音质胶囊（与 APK 布局 1:1 对齐）
                     let totalMs = max(1.0, Double(max(appState.audio.durationMs, song.durationMs)))
                     VStack(spacing: 6) {
                         Slider(
@@ -101,10 +131,12 @@ struct PlayerView: View {
                                 }
                             }
                         )
+                        .tint(.white)
+
                         HStack {
                             Text(formatMs(Int64(isScrubbing ? scrubTimeMs : Double(appState.audio.currentTimeMs))))
                                 .font(.caption2.monospacedDigit())
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(.white.opacity(0.72))
                             Spacer()
                             if !song.isLocal {
                                 Menu {
@@ -123,66 +155,109 @@ struct PlayerView: View {
                                 } label: {
                                     Text(appState.isResolvingStream ? "解析中…" : appState.audio.activeQuality.displayName)
                                         .font(.caption2.weight(.semibold))
-                                        .padding(.horizontal, 10)
+                                        .foregroundStyle(.white.opacity(0.92))
+                                        .padding(.horizontal, 11)
                                         .padding(.vertical, 3)
-                                        .background(Color.secondary.opacity(0.15), in: Capsule())
+                                        .background(Color.white.opacity(0.16), in: Capsule())
                                 }
                             }
                             Spacer()
                             Text(formatMs(Int64(totalMs)))
                                 .font(.caption2.monospacedDigit())
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(.white.opacity(0.72))
                         }
                     }
-                    .padding(.horizontal, 24)
+                    .padding(.horizontal, 26)
 
-                    // Transport Controls
-                    HStack(spacing: 34) {
-                        Button {
-                            appState.repeatMode.cycle()
-                        } label: {
-                            Image(systemName: appState.repeatMode.iconName)
-                                .font(.title3)
-                                .foregroundStyle(.secondary)
-                        }
-                        .buttonStyle(.plain)
-
+                    // 主播放控制区
+                    HStack(spacing: 42) {
                         Button {
                             appState.playPrevious()
                         } label: {
                             Image(systemName: "backward.fill")
-                                .font(.title)
+                                .font(.system(size: 30, weight: .semibold))
+                                .foregroundStyle(.white)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(ClioPressScaleButtonStyle(scale: 0.85))
 
                         Button {
                             appState.audio.togglePlayPause()
                         } label: {
-                            Image(systemName: appState.audio.isPlaying ? "pause.circle.fill" : "play.circle.fill")
-                                .font(.system(size: 62))
+                            Image(systemName: appState.audio.isPlaying ? "pause.fill" : "play.fill")
+                                .font(.system(size: 36, weight: .bold))
+                                .foregroundStyle(.white)
+                                .frame(width: 68, height: 68)
+                                .background(Color.white.opacity(0.18), in: Circle())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(ClioPressScaleButtonStyle(scale: 0.88))
 
                         Button {
                             appState.playNext()
                         } label: {
                             Image(systemName: "forward.fill")
-                                .font(.title)
+                                .font(.system(size: 30, weight: .semibold))
+                                .foregroundStyle(.white)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(ClioPressScaleButtonStyle(scale: 0.85))
+                    }
+                    .padding(.vertical, 6)
+
+                    // 底部辅助工具栏（歌词 / 循环模式 / 队列）
+                    HStack {
+                        Button {
+                            withAnimation(ClioSpring.snappy) { showLyrics.toggle() }
+                        } label: {
+                            Image(systemName: "quote.bubble")
+                                .font(.title3)
+                                .foregroundStyle(showLyrics ? .white : .white.opacity(0.65))
+                                .frame(width: 44, height: 44)
+                        }
+                        .buttonStyle(ClioPressScaleButtonStyle())
+
+                        Spacer()
+
+                        Button {
+                            appState.repeatMode.cycle()
+                        } label: {
+                            Image(systemName: appState.repeatMode.iconName)
+                                .font(.title3)
+                                .foregroundStyle(.white.opacity(0.78))
+                                .frame(width: 44, height: 44)
+                        }
+                        .buttonStyle(ClioPressScaleButtonStyle())
+
+                        Spacer()
 
                         Button {
                             showQueue = true
                         } label: {
                             Image(systemName: "list.bullet")
                                 .font(.title3)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(.white.opacity(0.78))
+                                .frame(width: 44, height: 44)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(ClioPressScaleButtonStyle())
                     }
-                    .padding(.bottom, 26)
+                    .padding(.horizontal, 36)
+                    .padding(.bottom, 18)
                 }
+                .offset(y: max(0, dismissDragY))
             }
+            .gesture(
+                DragGesture(minimumDistance: 20)
+                    .onChanged { value in
+                        if value.translation.height > 0 && !showLyrics {
+                            dismissDragY = value.translation.height
+                        }
+                    }
+                    .onEnded { value in
+                        if value.translation.height > 120 && !showLyrics {
+                            dismiss()
+                        } else {
+                            withAnimation(ClioSpring.snappy) { dismissDragY = 0 }
+                        }
+                    }
+            )
             .sheet(isPresented: $showQueue) {
                 NavigationStack {
                     List {
@@ -192,7 +267,7 @@ struct PlayerView: View {
                                 showQueue = false
                             } label: {
                                 HStack {
-                                    VStack(alignment: .leading) {
+                                    VStack(alignment: .leading, spacing: 2) {
                                         Text(item.title)
                                             .fontWeight(idx == appState.currentIndex ? .bold : .regular)
                                             .foregroundStyle(idx == appState.currentIndex ? Color.accentColor : .primary)
@@ -227,7 +302,8 @@ struct PlayerView: View {
     }
 }
 
-struct LyricsScrollView: View {
+/// 沉浸式歌词页：当前行放大锐利高亮，非当前行轻微柔焦模糊，点击任意行跳转
+struct ImmersiveLyricsView: View {
     let lyrics: [LyricLine]
     let currentTimeMs: Int64
     let onSeek: (Int64) -> Void
@@ -241,35 +317,41 @@ struct LyricsScrollView: View {
             VStack {
                 Spacer()
                 Text("暂无歌词")
-                    .foregroundStyle(.secondary)
+                    .font(.headline)
+                    .foregroundStyle(.white.opacity(0.62))
                 Spacer()
             }
         } else {
             ScrollViewReader { proxy in
                 ScrollView(showsIndicators: false) {
-                    LazyVStack(spacing: 16) {
+                    LazyVStack(alignment: .leading, spacing: 22) {
                         ForEach(Array(lyrics.enumerated()), id: \.element.id) { idx, line in
-                            VStack(spacing: 4) {
+                            let isActive = idx == activeIndex
+                            let distance = abs(idx - activeIndex)
+                            VStack(alignment: .leading, spacing: 5) {
                                 Text(line.text)
-                                    .font(idx == activeIndex ? .title3.bold() : .body)
-                                    .foregroundStyle(idx == activeIndex ? .primary : .secondary)
-                                    .multilineTextAlignment(.center)
+                                    .font(.system(size: isActive ? 24 : 20, weight: isActive ? .bold : .semibold))
+                                    .foregroundStyle(.white.opacity(isActive ? 0.98 : 0.42))
                                 if let trans = line.translation, !trans.isEmpty {
                                     Text(trans)
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                        .multilineTextAlignment(.center)
+                                        .font(.system(size: isActive ? 15 : 13, weight: .medium))
+                                        .foregroundStyle(.white.opacity(isActive ? 0.78 : 0.34))
                                 }
                             }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .scaleEffect(isActive ? 1.02 : 0.96, anchor: .leading)
+                            .blur(radius: isActive ? 0 : min(2.2, Double(distance) * 0.65))
+                            .animation(ClioSpring.snappy, value: activeIndex)
                             .id(idx)
+                            .contentShape(Rectangle())
                             .onTapGesture { onSeek(line.timeMs) }
                         }
                     }
-                    .padding(.horizontal, 24)
-                    .padding(.vertical, 32)
+                    .padding(.horizontal, 28)
+                    .padding(.vertical, 64)
                 }
                 .onChange(of: activeIndex) { newIdx in
-                    withAnimation(.easeInOut(duration: 0.25)) {
+                    withAnimation(.spring(response: 0.48, dampingFraction: 0.84)) {
                         proxy.scrollTo(newIdx, anchor: .center)
                     }
                 }
