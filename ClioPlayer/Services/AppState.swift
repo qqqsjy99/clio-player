@@ -18,7 +18,50 @@ final class AppState: ObservableObject {
         if settings.accentColor == .cover && settings.colorExtractionMode != .off {
             return dynamicAccentColor
         }
+        if settings.accentColor == .custom {
+            return Color(hexString: settings.customAccentHex) ?? AccentThemeColor.ocean.color
+        }
         return settings.accentColor.color
+    }
+
+    func allKnownSongs() -> [Song] {
+        var seen = Set<String>()
+        var out: [Song] = []
+        for s in (localSongs + favoriteSongs + recentSongs + recommendedSongs + qqRecommendedSongs + queue) {
+            if seen.insert(s.id).inserted { out.append(s) }
+        }
+        return out
+    }
+
+    func songsInAlbum(_ album: String) -> [Song] {
+        guard !album.isEmpty else { return [] }
+        return allKnownSongs().filter { $0.album.localizedCaseInsensitiveCompare(album) == .orderedSame }
+    }
+
+    func songsByArtist(_ artist: String) -> [Song] {
+        guard !artist.isEmpty else { return [] }
+        return allKnownSongs().filter { $0.artist.localizedCaseInsensitiveContains(artist) }
+    }
+
+    func updateLocalSongMetadata(song: Song, title: String, artist: String, album: String) {
+        guard song.isLocal, let idx = localSongs.firstIndex(where: { $0.id == song.id }) else { return }
+        let updated = Song(
+            id: song.id,
+            trackId: song.trackId,
+            title: title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? song.title : title,
+            artist: artist.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? song.artist : artist,
+            album: album.trimmingCharacters(in: .whitespacesAndNewlines),
+            durationMs: song.durationMs,
+            artworkURL: song.artworkURL,
+            provider: song.provider,
+            localFileName: song.localFileName,
+            isVip: song.isVip
+        )
+        localSongs[idx] = updated
+        LocalLibraryManager.shared.saveSongs(localSongs)
+        if let qIdx = queue.firstIndex(where: { $0.id == song.id }) {
+            queue[qIdx] = updated
+        }
     }
 
     // Home & Cloud

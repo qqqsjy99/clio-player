@@ -517,6 +517,7 @@ final class CloudMusicService {
         let album = albumObj?["name"] as? String ?? ""
         let pic = (albumObj?["picUrl"] as? String ?? "").httpsURL
         let dur = item["dt"] as? Int64 ?? Int64(item["dt"] as? Int ?? item["duration"] as? Int ?? 0)
+        let fee = item["fee"] as? Int ?? 0
         return Song(
             id: "netease:\(id)",
             trackId: "\(id)",
@@ -526,7 +527,8 @@ final class CloudMusicService {
             durationMs: dur,
             artworkURL: pic,
             provider: .netease,
-            localFileName: nil
+            localFileName: nil,
+            isVip: fee == 1
         )
     }
 

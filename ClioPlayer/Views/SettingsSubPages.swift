@@ -55,6 +55,35 @@ struct ThemeSettingsView: View {
                             Text(item.title).tag(item)
                         }
                     }
+                    if appState.settings.accentColor == .custom {
+                        Divider().padding(.leading, 16)
+                        HStack {
+                            Text("自定义主题色")
+                            Spacer()
+                            ColorPicker(
+                                "",
+                                selection: Binding(
+                                    get: { Color(hexString: appState.settings.customAccentHex) ?? AccentThemeColor.ocean.color },
+                                    set: { newColor in
+                                        appState.updateSettings { $0.customAccentHex = newColor.toHexString() }
+                                    }
+                                ),
+                                supportsOpacity: false
+                            )
+                            .labelsHidden()
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 10)
+                    }
+                    Divider().padding(.leading, 16)
+                    pickerRow("调色盘风格", selection: Binding(
+                        get: { appState.settings.themePaletteStyle },
+                        set: { val in appState.updateSettings { $0.themePaletteStyle = val } }
+                    )) {
+                        ForEach(["柔和彩调", "中性", "鲜艳", "丰富表现", "彩虹", "水果沙拉", "单色", "保真", "内容"], id: \.self) { p in
+                            Text(p).tag(p)
+                        }
+                    }
                     Divider().padding(.leading, 16)
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 12) {
@@ -64,7 +93,7 @@ struct ThemeSettingsView: View {
                                     appState.updateSettings { $0.accentColor = theme }
                                 } label: {
                                     Circle()
-                                        .fill(theme.color)
+                                        .fill(theme == .custom ? (Color(hexString: appState.settings.customAccentHex) ?? theme.color) : theme.color)
                                         .frame(width: 34, height: 34)
                                         .overlay {
                                             if appState.settings.accentColor == theme {
@@ -1093,6 +1122,16 @@ struct LocalSettingsView: View {
                         summary: "支持 FLAC / MP3 / M4A / WAV 等格式",
                         trailingText: "\(appState.localSongs.count) 首"
                     ) { showImporter = true }
+                    Divider().padding(.leading, 16)
+                    NavigationLink {
+                        BlockedSongsView()
+                    } label: {
+                        ClioSettingsRow(
+                            title: "已屏蔽的歌曲",
+                            trailingText: "\(appState.blockedSongIds.count) 首"
+                        )
+                    }
+                    .buttonStyle(.plain)
                 }
             }
             .padding(.horizontal, 18)
@@ -1284,6 +1323,48 @@ struct LlmTranslationSettingsView: View {
         } message: {
             Text(statusMessage ?? "")
         }
+    }
+}
+
+struct BlockedSongsView: View {
+    @EnvironmentObject var appState: AppState
+
+    private var blockedSongs: [Song] {
+        appState.allKnownSongs().filter { appState.blockedSongIds.contains($0.id) }
+    }
+
+    var body: some View {
+        List {
+            if appState.blockedSongIds.isEmpty {
+                Text("暂无已屏蔽歌曲")
+                    .foregroundStyle(.secondary)
+            } else {
+                ForEach(Array(appState.blockedSongIds), id: \.self) { id in
+                    let song = blockedSongs.first(where: { $0.id == id })
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(song?.title ?? id).font(.body.weight(.medium))
+                            if let artist = song?.artist {
+                                Text(artist).font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                        Spacer()
+                        Button("恢复") {
+                            if let song {
+                                appState.toggleBlockSong(song)
+                            } else {
+                                appState.blockedSongIds.remove(id)
+                                UserDefaults.standard.set(Array(appState.blockedSongIds), forKey: "clio.blockedSongs")
+                            }
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    }
+                }
+            }
+        }
+        .navigationTitle("已屏蔽的歌曲")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }
 

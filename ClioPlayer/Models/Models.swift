@@ -97,6 +97,49 @@ struct Song: Identifiable, Codable, Hashable {
     let artworkURL: String
     let provider: MusicProviderKind
     let localFileName: String?
+    var isVip: Bool = false
+
+    enum CodingKeys: String, CodingKey {
+        case id, trackId, title, artist, album, durationMs, artworkURL, provider, localFileName, isVip
+    }
+
+    init(
+        id: String,
+        trackId: String,
+        title: String,
+        artist: String,
+        album: String,
+        durationMs: Int64,
+        artworkURL: String,
+        provider: MusicProviderKind,
+        localFileName: String?,
+        isVip: Bool = false
+    ) {
+        self.id = id
+        self.trackId = trackId
+        self.title = title
+        self.artist = artist
+        self.album = album
+        self.durationMs = durationMs
+        self.artworkURL = artworkURL
+        self.provider = provider
+        self.localFileName = localFileName
+        self.isVip = isVip
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        trackId = try c.decode(String.self, forKey: .trackId)
+        title = try c.decode(String.self, forKey: .title)
+        artist = try c.decode(String.self, forKey: .artist)
+        album = try c.decode(String.self, forKey: .album)
+        durationMs = try c.decode(Int64.self, forKey: .durationMs)
+        artworkURL = try c.decode(String.self, forKey: .artworkURL)
+        provider = try c.decode(MusicProviderKind.self, forKey: .provider)
+        localFileName = try c.decodeIfPresent(String.self, forKey: .localFileName)
+        isVip = (try? c.decode(Bool.self, forKey: .isVip)) ?? false
+    }
 
     var isLocal: Bool { provider == .local }
 

@@ -99,6 +99,7 @@ enum ColorExtractionMode: String, Codable, CaseIterable, Identifiable {
 enum AccentThemeColor: String, Codable, CaseIterable, Identifiable {
     case system
     case cover
+    case custom
     case ocean
     case sakura
     case forest
@@ -112,6 +113,7 @@ enum AccentThemeColor: String, Codable, CaseIterable, Identifiable {
         switch self {
         case .system: return "跟随系统"
         case .cover: return "跟随封面"
+        case .custom: return "自定义颜色"
         case .ocean: return "默认海蓝"
         case .sakura: return "樱花粉"
         case .forest: return "松林绿"
@@ -124,7 +126,7 @@ enum AccentThemeColor: String, Codable, CaseIterable, Identifiable {
     var color: Color {
         switch self {
         case .system: return .accentColor
-        case .cover: return Color(red: 0.22, green: 0.48, blue: 0.96)
+        case .cover, .custom: return Color(red: 0.22, green: 0.48, blue: 0.96)
         case .ocean: return Color(red: 0.16, green: 0.47, blue: 0.98)
         case .sakura: return Color(red: 0.92, green: 0.36, blue: 0.56)
         case .forest: return Color(red: 0.10, green: 0.64, blue: 0.44)

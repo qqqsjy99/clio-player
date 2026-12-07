@@ -7,6 +7,7 @@ struct SongActionsSheet: View {
 
     @State private var showPlaylistPicker = false
     @State private var showAudioInfo = false
+    @State private var showTagEditor = false
     @State private var isSwitchingSource = false
     @State private var toastMessage: String?
 
@@ -18,9 +19,19 @@ struct SongActionsSheet: View {
                     HStack(spacing: 12) {
                         CoverArtworkView(urlString: song.artworkURL, size: 54, cornerRadius: 12)
                         VStack(alignment: .leading, spacing: 3) {
-                            Text(song.title)
-                                .font(.headline)
-                                .lineLimit(1)
+                            HStack(spacing: 6) {
+                                Text(song.title)
+                                    .font(.headline)
+                                    .lineLimit(1)
+                                if song.isVip {
+                                    Text("VIP")
+                                        .font(.system(size: 9, weight: .bold))
+                                        .foregroundStyle(.white)
+                                        .padding(.horizontal, 5)
+                                        .padding(.vertical, 2)
+                                        .background(Color.orange, in: Capsule())
+                                }
+                            }
                             Text(song.artist)
                                 .font(.subheadline)
                                 .foregroundStyle(.secondary)
@@ -67,6 +78,41 @@ struct SongActionsSheet: View {
                         showPlaylistPicker = true
                     } label: {
                         Label("收藏到歌单", systemImage: "plus.rectangle.on.folder")
+                    }
+                }
+
+                // 导航与标签
+                Section {
+                    if !song.album.isEmpty {
+                        NavigationLink {
+                            SongCollectionDetailView(
+                                title: song.album,
+                                subtitle: "专辑 · \(appState.songsInAlbum(song.album).count) 首曲目",
+                                songs: appState.songsInAlbum(song.album)
+                            )
+                        } label: {
+                            Label("查看专辑：\(song.album)", systemImage: "square.stack")
+                        }
+                    }
+
+                    if !song.artist.isEmpty {
+                        NavigationLink {
+                            SongCollectionDetailView(
+                                title: song.artist,
+                                subtitle: "艺术家 · \(appState.songsByArtist(song.artist).count) 首曲目",
+                                songs: appState.songsByArtist(song.artist)
+                            )
+                        } label: {
+                            Label("查看艺术家：\(song.artist)", systemImage: "person.wave.2")
+                        }
+                    }
+
+                    if song.isLocal {
+                        Button {
+                            showTagEditor = true
+                        } label: {
+                            Label("标签编辑器", systemImage: "tag")
+                        }
                     }
                 }
 
@@ -126,6 +172,10 @@ struct SongActionsSheet: View {
                 AddToPlaylistSheet(song: song)
                     .environmentObject(appState)
             }
+            .sheet(isPresented: $showTagEditor) {
+                TagEditorSheet(song: song)
+                    .environmentObject(appState)
+            }
             .alert("音频详细信息", isPresented: $showAudioInfo) {
                 Button("确定", role: .cancel) {}
             } message: {
@@ -145,6 +195,49 @@ struct SongActionsSheet: View {
                 Button("确定", role: .cancel) { toastMessage = nil }
             } message: {
                 Text(toastMessage ?? "")
+            }
+        }
+    }
+}
+
+struct TagEditorSheet: View {
+    @EnvironmentObject var appState: AppState
+    @Environment(\.dismiss) private var dismiss
+    let song: Song
+
+    @State private var title: String
+    @State private var artist: String
+    @State private var album: String
+
+    init(song: Song) {
+        self.song = song
+        _title = State(initialValue: song.title)
+        _artist = State(initialValue: song.artist)
+        _album = State(initialValue: song.album)
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("音频元数据") {
+                    TextField("歌曲名称", text: $title)
+                    TextField("艺术家", text: $artist)
+                    TextField("专辑名称", text: $album)
+                }
+            }
+            .navigationTitle("标签编辑器")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("取消") { dismiss() }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("保存") {
+                        appState.updateLocalSongMetadata(song: song, title: title, artist: artist, album: album)
+                        dismiss()
+                    }
+                    .fontWeight(.semibold)
+                }
             }
         }
     }
