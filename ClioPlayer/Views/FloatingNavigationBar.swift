@@ -35,44 +35,46 @@ struct ClioFloatingBottomBar: View {
         let corner = style == .harmonyOsFloating ? min(22, mat.cornerRadius) : mat.cornerRadius
         let shape = RoundedRectangle(cornerRadius: corner, style: .continuous)
 
-        return HStack(spacing: 12) {
-            // 左侧：苹果原生液态玻璃 / HyperOS / HarmonyOS 悬浮胶囊导航栏
-            HStack(spacing: 4) {
-                ForEach(visibleTabs, id: \.id) { tab in
-                    tabButton(tab: tab, isDocked: false, pillAlpha: mat.selectedPillAlpha)
+        return ClioGlassContainer(spacing: 12) {
+            HStack(spacing: 12) {
+                // 左侧：苹果原生液态玻璃 / HyperOS / HarmonyOS 悬浮胶囊导航栏
+                HStack(spacing: 4) {
+                    ForEach(visibleTabs, id: \.id) { tab in
+                        tabButton(tab: tab, isDocked: false, pillAlpha: mat.selectedPillAlpha)
+                    }
                 }
-            }
-            .padding(5)
-            .frame(height: 58)
-            .clioLiquidGlass(
-                shape,
-                config: mat,
-                style: style,
-                disableAdvancedMaterial: disableMat,
-                shadowRadius: 18
-            )
+                .padding(5)
+                .frame(height: 58)
+                .clioLiquidGlass(
+                    shape,
+                    config: mat,
+                    style: style,
+                    disableAdvancedMaterial: disableMat,
+                    shadowRadius: 18
+                )
 
-            // 右侧：独立悬浮圆形搜索 / 关闭按钮
-            Button {
-                ClioHaptics.light()
-                withAnimation(ClioSpring.liquid) {
-                    searchOpen.toggle()
+                // 右侧：独立悬浮圆形搜索 / 关闭按钮
+                Button {
+                    ClioHaptics.light()
+                    withAnimation(ClioSpring.liquid) {
+                        searchOpen.toggle()
+                    }
+                } label: {
+                    Image(systemName: searchOpen ? "xmark" : "magnifyingglass")
+                        .font(.system(size: 20, weight: .semibold))
+                        .foregroundStyle(.primary)
+                        .rotationEffect(.degrees(searchOpen ? 90 : 0))
+                        .frame(width: 58, height: 58)
+                        .clioLiquidGlass(
+                            Circle(),
+                            config: mat,
+                            style: style,
+                            disableAdvancedMaterial: disableMat,
+                            shadowRadius: 18
+                        )
                 }
-            } label: {
-                Image(systemName: searchOpen ? "xmark" : "magnifyingglass")
-                    .font(.system(size: 20, weight: .semibold))
-                    .foregroundStyle(.primary)
-                    .rotationEffect(.degrees(searchOpen ? 90 : 0))
-                    .frame(width: 58, height: 58)
-                    .clioLiquidGlass(
-                        Circle(),
-                        config: mat,
-                        style: style,
-                        disableAdvancedMaterial: disableMat,
-                        shadowRadius: 18
-                    )
+                .buttonStyle(ClioPressScaleButtonStyle(scale: 0.90))
             }
-            .buttonStyle(ClioPressScaleButtonStyle(scale: 0.90))
         }
         .frame(maxWidth: 420)
         .padding(.horizontal, 18)

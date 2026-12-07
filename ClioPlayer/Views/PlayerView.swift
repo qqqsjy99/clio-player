@@ -1,3 +1,4 @@
+import AVKit
 import SwiftUI
 
 struct PlayerView: View {
@@ -74,7 +75,7 @@ private struct PlayerContentStage: View {
                                         theme: effectiveCoverTheme,
                                         song: song,
                                         settings: settings,
-                                        size: min(320, geo.size.height * 0.44),
+                                        size: min(280, geo.size.height * 0.38),
                                         isWide: true
                                     )
                                     titleRow(song: song)
@@ -790,6 +791,11 @@ private struct PlayerContentStage: View {
 
             Spacer()
 
+            AirPlayRoutePickerButton()
+                .frame(width: 44, height: 44)
+
+            Spacer()
+
             Button {
                 showQueue = true
             } label: {
@@ -1012,6 +1018,18 @@ struct StarfieldOverlay: View {
 }
 
 /// 60fps 降雪 / 降雨粒子特效层
+struct AirPlayRoutePickerButton: UIViewRepresentable {
+    func makeUIView(context: Context) -> AVRoutePickerView {
+        let picker = AVRoutePickerView()
+        picker.tintColor = UIColor.white.withAlphaComponent(0.84)
+        picker.activeTintColor = UIColor.white
+        picker.prioritizesVideoDevices = false
+        return picker
+    }
+
+    func updateUIView(_ uiView: AVRoutePickerView, context: Context) {}
+}
+
 struct WeatherParticleOverlay: View {
     let effect: PlayerEffectStyle
 

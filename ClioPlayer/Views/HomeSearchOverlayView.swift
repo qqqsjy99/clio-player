@@ -166,9 +166,20 @@ struct HomeSearchOverlayView: View {
                             }
                         }
                         .padding(.horizontal, 18)
-                        .padding(.top, 4)
+                        .padding(.top, 12)
                         .padding(.bottom, appState.currentSong != nil ? 156 : 96)
                     }
+                    .mask(
+                        LinearGradient(
+                            stops: [
+                                .init(color: .clear, location: 0.0),
+                                .init(color: .white, location: 0.04),
+                                .init(color: .white, location: 1.0)
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
                 }
             }
         }

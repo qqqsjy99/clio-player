@@ -87,29 +87,6 @@ struct SettingsView: View {
 
             Divider().padding(.leading, 16)
             switchRow(
-                title: "预测性返回动画",
-                summary: "在支持页面中启用平滑缩放返回过渡",
-                isOn: Binding(
-                    get: { appState.settings.predictiveBack },
-                    set: { v in appState.updateSettings { $0.predictiveBack = v } }
-                )
-            )
-
-            if appState.settings.predictiveBack {
-                Divider().padding(.leading, 16)
-                sliderRow(
-                    title: "预测性返回动画最大进度",
-                    valueText: "\(Int(appState.settings.maxBackProgress * 100))%",
-                    value: Binding(
-                        get: { appState.settings.maxBackProgress },
-                        set: { v in appState.updateSettings { $0.maxBackProgress = v } }
-                    ),
-                    range: 0.1...1.0
-                )
-            }
-
-            Divider().padding(.leading, 16)
-            switchRow(
                 title: "适配不规则封面",
                 summary: "自动裁切并适配非 1:1 比例的专辑封面",
                 isOn: Binding(
@@ -326,21 +303,12 @@ struct AboutView: View {
         ScrollView {
             VStack(spacing: 18) {
                 VStack(spacing: 10) {
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 24, style: .continuous)
-                            .fill(
-                                LinearGradient(
-                                    colors: [Color(red: 0.25, green: 0.45, blue: 0.85), Color(red: 0.14, green: 0.22, blue: 0.42)],
-                                    startPoint: .topLeading,
-                                    endPoint: .bottomTrailing
-                                )
-                            )
-                        Image(systemName: "waveform")
-                            .font(.system(size: 38, weight: .bold))
-                            .foregroundStyle(.white)
-                    }
-                    .frame(width: 82, height: 82)
-                    .shadow(color: Color.accentColor.opacity(0.32), radius: 14, y: 6)
+                    Image("clio_logo")
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: 84, height: 84)
+                        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+                        .shadow(color: Color.black.opacity(0.16), radius: 14, y: 6)
 
                     Text("Clio Player")
                         .font(.title2.bold())

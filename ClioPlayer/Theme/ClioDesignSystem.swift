@@ -198,6 +198,25 @@ struct ClioGlassModifier<S: InsettableShape>: ViewModifier {
     }
 }
 
+struct ClioGlassContainer<Content: View>: View {
+    var spacing: CGFloat = 12
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, macCatalyst 26.0, *) {
+            GlassEffectContainer(spacing: spacing) {
+                content()
+            }
+        } else {
+            content()
+        }
+        #else
+        content()
+        #endif
+    }
+}
+
 extension View {
     func clioGlass<S: InsettableShape>(_ shape: S, shadowRadius: CGFloat = 14, tintOpacity: Double = 0.10) -> some View {
         modifier(ClioGlassModifier(shape: shape, shadowRadius: shadowRadius, tintOpacity: tintOpacity))

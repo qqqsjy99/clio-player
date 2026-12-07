@@ -120,21 +120,13 @@ struct HomeView: View {
                         .overlay(Circle().strokeBorder(Color.white.opacity(0.45), lineWidth: 1.5))
                         .shadow(color: .black.opacity(0.16), radius: 8, y: 4)
                 } else {
-                    ZStack {
-                        Circle()
-                            .fill(
-                                LinearGradient(
-                                    colors: [accent, accent.opacity(0.65)],
-                                    startPoint: .topLeading,
-                                    endPoint: .bottomTrailing
-                                )
-                            )
-                        Image(systemName: "waveform")
-                            .font(.title2.bold())
-                            .foregroundStyle(.white)
-                    }
-                    .frame(width: 54, height: 54)
-                    .shadow(color: accent.opacity(0.28), radius: 8, y: 4)
+                    Image("clio_logo")
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: 54, height: 54)
+                        .clipShape(Circle())
+                        .overlay(Circle().strokeBorder(Color.primary.opacity(0.08), lineWidth: 1))
+                        .shadow(color: Color.black.opacity(0.12), radius: 8, y: 4)
                 }
 
                 VStack(alignment: .leading, spacing: 3) {
@@ -164,6 +156,8 @@ struct HomeView: View {
                 bannerBackground(style: bannerStyle, accent: accent, corner: metrics.cardCorner)
             }
             .padding(.horizontal, (bannerStyle == .immersive || bannerStyle == .immersiveGlass) ? 0 : 18)
+            .contentShape(Rectangle())
+            .onTapGesture(perform: onOpenSettings)
 
             // 右上角液态玻璃设置按钮
             Button(action: onOpenSettings) {
