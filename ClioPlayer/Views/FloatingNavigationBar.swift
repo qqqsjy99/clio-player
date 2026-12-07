@@ -30,53 +30,32 @@ struct ClioFloatingBottomBar: View {
     }
 
     private func floatingBar(style: NavigationBarStyle) -> some View {
-        let mat = appState.settings.navMaterial
+        let mat = appState.settings.activeNavMaterial
         let disableMat = appState.settings.disableAdvancedMaterial
-        let corner = style == .harmonyOsFloating ? min(20, mat.cornerRadius) : mat.cornerRadius
-        let tintAlpha = disableMat ? 0.92 : mat.surfaceAlpha
+        let corner = style == .harmonyOsFloating ? min(22, mat.cornerRadius) : mat.cornerRadius
+        let shape = RoundedRectangle(cornerRadius: corner, style: .continuous)
 
         return HStack(spacing: 12) {
-            // 左侧：悬浮胶囊导航栏
+            // 左侧：苹果原生液态玻璃 / HyperOS / HarmonyOS 悬浮胶囊导航栏
             HStack(spacing: 4) {
                 ForEach(visibleTabs, id: \.id) { tab in
-                    tabButton(tab: tab, isDocked: false)
+                    tabButton(tab: tab, isDocked: false, pillAlpha: mat.selectedPillAlpha)
                 }
             }
             .padding(5)
             .frame(height: 58)
-            .background {
-                if disableMat {
-                    RoundedRectangle(cornerRadius: corner, style: .continuous)
-                        .fill(Color(.secondarySystemGroupedBackground))
-                        .shadow(color: .black.opacity(0.12), radius: 12, y: 4)
-                } else {
-                    RoundedRectangle(cornerRadius: corner, style: .continuous)
-                        .fill(.ultraThinMaterial)
-                        .overlay(
-                            RoundedRectangle(cornerRadius: corner, style: .continuous)
-                                .fill(Color(.systemBackground).opacity(tintAlpha))
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: corner, style: .continuous)
-                                .strokeBorder(
-                                    LinearGradient(
-                                        colors: [
-                                            Color.white.opacity(mat.highlightAlpha),
-                                            Color.white.opacity(mat.highlightAlpha * 0.25)
-                                        ],
-                                        startPoint: .topLeading,
-                                        endPoint: .bottomTrailing
-                                    ),
-                                    lineWidth: style == .liquidGlass ? 0.9 : 0.6
-                                )
-                        )
-                        .shadow(color: .black.opacity(0.14), radius: 16, y: 6)
-                }
-            }
+            .clioLiquidGlass(
+                shape,
+                config: mat,
+                style: style,
+                disableAdvancedMaterial: disableMat,
+                shadowRadius: 18
+            )
 
             // 右侧：独立悬浮圆形搜索 / 关闭按钮
             Button {
-                withAnimation(ClioSpring.snappy) {
+                ClioHaptics.light()
+                withAnimation(ClioSpring.liquid) {
                     searchOpen.toggle()
                 }
             } label: {
@@ -85,22 +64,13 @@ struct ClioFloatingBottomBar: View {
                     .foregroundStyle(.primary)
                     .rotationEffect(.degrees(searchOpen ? 90 : 0))
                     .frame(width: 58, height: 58)
-                    .background {
-                        if disableMat {
-                            Circle()
-                                .fill(Color(.secondarySystemGroupedBackground))
-                                .shadow(color: .black.opacity(0.12), radius: 12, y: 4)
-                        } else {
-                            Circle()
-                                .fill(.ultraThinMaterial)
-                                .overlay(Circle().fill(Color(.systemBackground).opacity(tintAlpha)))
-                                .overlay(
-                                    Circle()
-                                        .strokeBorder(Color.white.opacity(mat.highlightAlpha * 0.8), lineWidth: 0.8)
-                                )
-                                .shadow(color: .black.opacity(0.14), radius: 16, y: 6)
-                        }
-                    }
+                    .clioLiquidGlass(
+                        Circle(),
+                        config: mat,
+                        style: style,
+                        disableAdvancedMaterial: disableMat,
+                        shadowRadius: 18
+                    )
             }
             .buttonStyle(ClioPressScaleButtonStyle(scale: 0.90))
         }
@@ -111,9 +81,10 @@ struct ClioFloatingBottomBar: View {
     private func dockedBar(style: NavigationBarStyle) -> some View {
         HStack(spacing: 6) {
             ForEach(visibleTabs, id: \.id) { tab in
-                tabButton(tab: tab, isDocked: true)
+                tabButton(tab: tab, isDocked: true, pillAlpha: 0.14)
             }
             Button {
+                ClioHaptics.light()
                 withAnimation(ClioSpring.snappy) {
                     searchOpen.toggle()
                 }
@@ -150,12 +121,13 @@ struct ClioFloatingBottomBar: View {
         }
     }
 
-    private func tabButton(tab: (id: Int, icon: String, label: String), isDocked: Bool) -> some View {
+    private func tabButton(tab: (id: Int, icon: String, label: String), isDocked: Bool, pillAlpha: Double) -> some View {
         let isSelected = selectedTab == tab.id && !searchOpen
         let labelMode = appState.settings.navigationLabels
 
         return Button {
-            withAnimation(ClioSpring.snappy) {
+            ClioHaptics.selection()
+            withAnimation(ClioSpring.liquid) {
                 searchOpen = false
                 selectedTab = tab.id
             }
@@ -176,12 +148,16 @@ struct ClioFloatingBottomBar: View {
             .background {
                 if isSelected {
                     Capsule()
-                        .fill(isDocked ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.11))
+                        .fill(isDocked ? Color.accentColor.opacity(pillAlpha) : Color.primary.opacity(pillAlpha))
+                        .overlay(
+                            Capsule()
+                                .strokeBorder(Color.white.opacity(isDocked ? 0 : 0.28), lineWidth: 0.6)
+                        )
                         .matchedGeometryEffect(id: "active-tab-pill", in: tabNamespace)
                 }
             }
         }
-        .buttonStyle(ClioPressScaleButtonStyle(scale: 0.94))
+        .buttonStyle(ClioPressScaleButtonStyle(scale: 0.93))
     }
 }
 
@@ -196,6 +172,7 @@ struct ClioMiniPlayerBar: View {
         let previewForward = dragX < -10
         let previewSong = dragX == 0 ? nil : appState.adjacentSong(forward: previewForward)
         let progress = min(1.0, abs(dragX) / 110.0)
+        let mat = appState.settings.activeNavMaterial
         let disableMat = appState.settings.disableAdvancedMaterial
 
         HStack(spacing: 12) {
@@ -246,6 +223,7 @@ struct ClioMiniPlayerBar: View {
 
             HStack(spacing: 6) {
                 Button {
+                    ClioHaptics.light()
                     appState.audio.togglePlayPause()
                 } label: {
                     Image(systemName: appState.audio.isPlaying ? "pause.fill" : "play.fill")
@@ -257,6 +235,7 @@ struct ClioMiniPlayerBar: View {
                 .buttonStyle(ClioPressScaleButtonStyle(scale: 0.86))
 
                 Button {
+                    ClioHaptics.light()
                     appState.playNext()
                 } label: {
                     Image(systemName: "forward.fill")
@@ -270,29 +249,20 @@ struct ClioMiniPlayerBar: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
-        .background {
-            if disableMat {
-                RoundedRectangle(cornerRadius: 26, style: .continuous)
-                    .fill(Color(.secondarySystemGroupedBackground))
-                    .shadow(color: .black.opacity(0.12), radius: 12, y: 4)
-            } else {
-                RoundedRectangle(cornerRadius: 26, style: .continuous)
-                    .fill(.ultraThinMaterial)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 26, style: .continuous)
-                            .fill(Color(.systemBackground).opacity(appState.settings.navMaterial.surfaceAlpha))
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 26, style: .continuous)
-                            .strokeBorder(Color.white.opacity(0.32), lineWidth: 0.7)
-                    )
-                    .shadow(color: .black.opacity(0.14), radius: 16, y: 6)
-            }
-        }
+        .clioLiquidGlass(
+            RoundedRectangle(cornerRadius: 26, style: .continuous),
+            config: mat,
+            style: appState.settings.navigationStyle,
+            disableAdvancedMaterial: disableMat,
+            shadowRadius: 16
+        )
         .frame(maxWidth: 420)
         .padding(.horizontal, 18)
         .contentShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
-        .onTapGesture(perform: onExpand)
+        .onTapGesture {
+            ClioHaptics.light()
+            onExpand()
+        }
         .gesture(
             DragGesture(minimumDistance: 12)
                 .onChanged { value in
@@ -300,11 +270,13 @@ struct ClioMiniPlayerBar: View {
                 }
                 .onEnded { value in
                     if value.translation.width < -62 {
+                        ClioHaptics.medium()
                         appState.playNext()
                     } else if value.translation.width > 62 {
+                        ClioHaptics.medium()
                         appState.playPrevious()
                     }
-                    withAnimation(ClioSpring.snappy) {
+                    withAnimation(ClioSpring.liquid) {
                         dragX = 0
                     }
                 }

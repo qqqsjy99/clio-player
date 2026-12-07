@@ -497,6 +497,113 @@ final class CloudMusicService {
         return (200...299).contains(http.statusCode)
     }
 
+    // MARK: - User Profile, Charts Preview, QQ Home & Smart Source Match
+
+    func fetchNeteaseUserProfile(cookie: String) async -> CloudUserProfile? {
+        guard !cookie.isEmpty,
+              let url = URL(string: "https://music.163.com/api/nuser/account/get") else { return nil }
+        var req = URLRequest(url: url)
+        req.setValue("https://music.163.com/", forHTTPHeaderField: "Referer")
+        req.setValue(cookie, forHTTPHeaderField: "Cookie")
+        guard let (data, _) = try? await session.data(for: req),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let profile = json["profile"] as? [String: Any],
+              let uid = profile["userId"] as? Int64 ?? (profile["userId"] as? Int).map(Int64.init),
+              let nick = profile["nickname"] as? String else { return nil }
+        let avatar = (profile["avatarUrl"] as? String ?? "").httpsURL
+        let sig = profile["signature"] as? String ?? ""
+        return CloudUserProfile(
+            userId: "\(uid)",
+            nickname: nick,
+            signature: sig,
+            avatarURL: avatar,
+            provider: .netease
+        )
+    }
+
+    func fetchNeteaseUserPlaylists(uid: String, cookie: String) async -> [CloudPlaylist] {
+        guard !uid.isEmpty,
+              let url = URL(string: "https://music.163.com/api/user/playlist?uid=\(uid)&limit=30&offset=0") else { return [] }
+        var req = URLRequest(url: url)
+        req.setValue("https://music.163.com/", forHTTPHeaderField: "Referer")
+        if !cookie.isEmpty { req.setValue(cookie, forHTTPHeaderField: "Cookie") }
+        guard let (data, _) = try? await session.data(for: req),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let list = json["playlist"] as? [[String: Any]] else { return [] }
+        return list.compactMap { item in
+            guard let id = item["id"] as? Int64 ?? (item["id"] as? Int).map(Int64.init),
+                  let name = item["name"] as? String else { return nil }
+            let pic = (item["coverImgUrl"] as? String ?? "").httpsURL
+            let count = item["trackCount"] as? Int ?? 0
+            let creator = (item["creator"] as? [String: Any])?["nickname"] as? String ?? "网易云歌单"
+            return CloudPlaylist(
+                id: "netease:\(id)",
+                title: name,
+                subtitle: "\(count) 首 · \(creator)",
+                artworkURL: pic,
+                provider: .netease,
+                trackCount: count
+            )
+        }
+    }
+
+    func fetchNeteaseChartsWithPreview(baseCharts: [CloudPlaylist], cookie: String) async -> [CloudPlaylist] {
+        await withTaskGroup(of: (Int, CloudPlaylist).self) { group in
+            for (idx, chart) in baseCharts.enumerated() {
+                group.addTask {
+                    let tracks = await self.fetchPlaylistSongs(playlist: chart, cookie: cookie)
+                    var enriched = chart
+                    enriched.previewTracks = Array(tracks.prefix(3))
+                    if enriched.artworkURL.isEmpty, let firstArt = tracks.first?.artworkURL, !firstArt.isEmpty {
+                        enriched = CloudPlaylist(
+                            id: enriched.id,
+                            title: enriched.title,
+                            subtitle: enriched.subtitle,
+                            artworkURL: firstArt,
+                            provider: enriched.provider,
+                            trackCount: tracks.count,
+                            previewTracks: Array(tracks.prefix(3))
+                        )
+                    }
+                    return (idx, enriched)
+                }
+            }
+            var out = baseCharts
+            for await (idx, enriched) in group {
+                if out.indices.contains(idx) {
+                    out[idx] = enriched
+                }
+            }
+            return out
+        }
+    }
+
+    func fetchQqHome(cookie: String) async -> (songs: [Song], newSongs: [Song]) {
+        async let hot = searchQq(query: "热歌榜", cookie: cookie, limit: 15)
+        async let fresh = searchQq(query: "新歌", cookie: cookie, limit: 12)
+        return await (hot, fresh)
+    }
+
+    func smartMatchAlternateSource(song: Song, cookieNetease: String, cookieQq: String) async -> Song? {
+        let query = "\(song.title) \(song.artist)"
+        let candidates: [MusicProviderKind] = [.netease, .qq, .kuwo, .kugou].filter { $0 != song.provider }
+        for provider in candidates {
+            let scope: SearchScope
+            switch provider {
+            case .netease: scope = .netease
+            case .qq: scope = .qq
+            case .kuwo: scope = .kuwo
+            case .kugou: scope = .kugou
+            case .local: continue
+            }
+            let hits = await search(query: query, scope: scope, cookieNetease: cookieNetease, cookieQq: cookieQq)
+            if let match = hits.first(where: { $0.title.localizedCaseInsensitiveContains(song.title) }) ?? hits.first {
+                return match
+            }
+        }
+        return nil
+    }
+
     private func isPlayableAudioURL(_ urlString: String) async -> Bool {
         guard let url = URL(string: urlString) else { return false }
         var req = URLRequest(url: url)

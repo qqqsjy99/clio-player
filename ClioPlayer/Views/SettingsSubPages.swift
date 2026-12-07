@@ -27,9 +27,18 @@ struct ThemeSettingsView: View {
                         }
                     }
                     Divider().padding(.leading, 16)
+                    pickerRow("取色模式", selection: Binding(
+                        get: { appState.settings.colorExtractionMode },
+                        set: { val in appState.updateSettings { $0.colorExtractionMode = val } }
+                    )) {
+                        ForEach(ColorExtractionMode.allCases) { item in
+                            Text(item.title).tag(item)
+                        }
+                    }
+                    Divider().padding(.leading, 16)
                     switchRow(
                         title: "关闭高级材质",
-                        summary: "开启后，玻璃、流光等高级材质自动回退为纯色",
+                        summary: "开启后，液态玻璃、流光等高级材质自动回退为纯色",
                         isOn: Binding(
                             get: { appState.settings.disableAdvancedMaterial },
                             set: { val in appState.updateSettings { $0.disableAdvancedMaterial = val } }
@@ -47,28 +56,30 @@ struct ThemeSettingsView: View {
                         }
                     }
                     Divider().padding(.leading, 16)
-                    HStack(spacing: 12) {
-                        ForEach(AccentThemeColor.allCases) { theme in
-                            Button {
-                                appState.updateSettings { $0.accentColor = theme }
-                            } label: {
-                                Circle()
-                                    .fill(theme.color)
-                                    .frame(width: 32, height: 32)
-                                    .overlay {
-                                        if appState.settings.accentColor == theme {
-                                            Image(systemName: "checkmark")
-                                                .font(.caption.bold())
-                                                .foregroundStyle(.white)
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 12) {
+                            ForEach(AccentThemeColor.allCases) { theme in
+                                Button {
+                                    ClioHaptics.selection()
+                                    appState.updateSettings { $0.accentColor = theme }
+                                } label: {
+                                    Circle()
+                                        .fill(theme.color)
+                                        .frame(width: 34, height: 34)
+                                        .overlay {
+                                            if appState.settings.accentColor == theme {
+                                                Image(systemName: "checkmark")
+                                                    .font(.caption.bold())
+                                                    .foregroundStyle(.white)
+                                            }
                                         }
-                                    }
+                                }
+                                .buttonStyle(.plain)
                             }
-                            .buttonStyle(.plain)
                         }
-                        Spacer()
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 14)
                     }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 14)
                 }
             }
             .padding(.horizontal, 18)
@@ -80,84 +91,181 @@ struct ThemeSettingsView: View {
     }
 }
 
-// MARK: - 底部导航栏材质参数调整
+// MARK: - 底部导航栏材质参数调整（3 风格独立配置 + 真实彩色背景实时预览）
 struct NavigationMaterialSettingsView: View {
     @EnvironmentObject var appState: AppState
+    @State private var editingStyle: NavigationBarStyle = .liquidGlass
+    @State private var showResetConfirm = false
+
+    private var configBinding: Binding<NavMaterialConfig> {
+        Binding(
+            get: {
+                switch editingStyle {
+                case .hyperOsFloating: return appState.settings.hyperOsMaterial
+                case .harmonyOsFloating: return appState.settings.harmonyOsMaterial
+                default: return appState.settings.liquidGlassMaterial
+                }
+            },
+            set: { newVal in
+                appState.updateSettings { s in
+                    switch editingStyle {
+                    case .hyperOsFloating: s.hyperOsMaterial = newVal
+                    case .harmonyOsFloating: s.harmonyOsMaterial = newVal
+                    default: s.liquidGlassMaterial = newVal
+                    }
+                }
+            }
+        )
+    }
 
     var body: some View {
+        let cfg = configBinding.wrappedValue
         ScrollView {
             VStack(spacing: 18) {
-                // 实时预览条
-                HStack(spacing: 24) {
-                    Image(systemName: "house.fill")
-                    Image(systemName: "square.grid.2x2.fill")
-                    Image(systemName: "music.note.list")
+                // 顶部 3 风格独立配置切换
+                Picker("配置风格", selection: $editingStyle) {
+                    Text("HyperOS").tag(NavigationBarStyle.hyperOsFloating)
+                    Text("HarmonyOS").tag(NavigationBarStyle.harmonyOsFloating)
+                    Text("液态玻璃").tag(NavigationBarStyle.liquidGlass)
                 }
-                .font(.title3)
-                .foregroundStyle(.primary)
-                .frame(maxWidth: .infinity)
-                .frame(height: 58)
-                .clioGlass(
-                    RoundedRectangle(cornerRadius: appState.settings.navMaterial.cornerRadius, style: .continuous),
-                    shadowRadius: 14,
-                    tintOpacity: appState.settings.navMaterial.surfaceAlpha
-                )
-                .padding(.vertical, 10)
+                .pickerStyle(.segmented)
 
-                ClioSettingsGroup(title: "材质参数") {
+                // 真实背景 + 悬浮迷你播放器 + 底部导航栏 + 搜索按钮实时预览
+                ZStack(alignment: .bottom) {
+                    LinearGradient(
+                        colors: [
+                            Color(red: 0.92, green: 0.34, blue: 0.52),
+                            Color(red: 0.28, green: 0.48, blue: 0.94),
+                            Color(red: 0.14, green: 0.72, blue: 0.62)
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                    .overlay {
+                        VStack(spacing: 14) {
+                            HStack(spacing: 12) {
+                                RoundedRectangle(cornerRadius: 16).fill(Color.white.opacity(0.28)).frame(height: 68)
+                                RoundedRectangle(cornerRadius: 16).fill(Color.black.opacity(0.22)).frame(height: 68)
+                            }
+                            RoundedRectangle(cornerRadius: 16).fill(Color.white.opacity(0.20)).frame(height: 54)
+                            Spacer()
+                        }
+                        .padding(16)
+                    }
+
+                    VStack(spacing: 10) {
+                        // 预览迷你播放器
+                        HStack(spacing: 10) {
+                            RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.75)).frame(width: 38, height: 38)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Clio Liquid Glass 预览").font(.caption.bold())
+                                Text("实时渲染模糊 · 折射 · 色散 · 高光").font(.caption2).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Image(systemName: "play.fill").font(.subheadline)
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .clioLiquidGlass(
+                            RoundedRectangle(cornerRadius: 24, style: .continuous),
+                            config: cfg,
+                            style: editingStyle,
+                            disableAdvancedMaterial: appState.settings.disableAdvancedMaterial,
+                            shadowRadius: 12
+                        )
+
+                        // 预览底部导航栏 + 搜索圆钮
+                        HStack(spacing: 10) {
+                            HStack(spacing: 0) {
+                                previewTab("house.fill", "首页", selected: true, pillAlpha: cfg.selectedPillAlpha)
+                                previewTab("square.grid.2x2.fill", "云端", selected: false, pillAlpha: cfg.selectedPillAlpha)
+                                previewTab("music.note.list", "本地", selected: false, pillAlpha: cfg.selectedPillAlpha)
+                            }
+                            .padding(4)
+                            .frame(height: 54)
+                            .clioLiquidGlass(
+                                RoundedRectangle(cornerRadius: cfg.cornerRadius, style: .continuous),
+                                config: cfg,
+                                style: editingStyle,
+                                disableAdvancedMaterial: appState.settings.disableAdvancedMaterial,
+                                shadowRadius: 14
+                            )
+
+                            Image(systemName: "magnifyingglass")
+                                .font(.headline)
+                                .frame(width: 54, height: 54)
+                                .clioLiquidGlass(
+                                    Circle(),
+                                    config: cfg,
+                                    style: editingStyle,
+                                    disableAdvancedMaterial: appState.settings.disableAdvancedMaterial,
+                                    shadowRadius: 14
+                                )
+                        }
+                    }
+                    .padding(14)
+                }
+                .frame(height: 240)
+                .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+
+                ClioSettingsGroup(title: "\(editingStyle.title) 光学参数") {
                     sliderRow(
-                        title: "表面透明度",
-                        valueText: "\(Int(appState.settings.navMaterial.surfaceAlpha * 100))%",
-                        value: Binding(
-                            get: { appState.settings.navMaterial.surfaceAlpha },
-                            set: { v in appState.updateSettings { $0.navMaterial.surfaceAlpha = v } }
-                        ),
-                        range: 0.02...0.45
+                        title: "模糊度",
+                        valueText: "\(Int(cfg.blurStrength * 100))%",
+                        value: Binding(get: { cfg.blurStrength }, set: { configBinding.wrappedValue.blurStrength = $0 }),
+                        range: 0.2...2.5
                     )
                     Divider().padding(.leading, 16)
                     sliderRow(
-                        title: "高光强度",
-                        valueText: "\(Int(appState.settings.navMaterial.highlightAlpha * 100))%",
-                        value: Binding(
-                            get: { appState.settings.navMaterial.highlightAlpha },
-                            set: { v in appState.updateSettings { $0.navMaterial.highlightAlpha = v } }
-                        ),
-                        range: 0.0...1.0
+                        title: "背景不透明度",
+                        valueText: "\(Int(cfg.surfaceAlpha * 100))%",
+                        value: Binding(get: { cfg.surfaceAlpha }, set: { configBinding.wrappedValue.surfaceAlpha = $0 }),
+                        range: 0.02...0.60
                     )
                     Divider().padding(.leading, 16)
                     sliderRow(
                         title: "折射强度",
-                        valueText: "\(Int(appState.settings.navMaterial.refraction))",
-                        value: Binding(
-                            get: { appState.settings.navMaterial.refraction },
-                            set: { v in appState.updateSettings { $0.navMaterial.refraction = v } }
-                        ),
-                        range: 0...100
+                        valueText: "\(Int(cfg.refraction))%",
+                        value: Binding(get: { cfg.refraction }, set: { configBinding.wrappedValue.refraction = $0 }),
+                        range: 0...200
                     )
                     Divider().padding(.leading, 16)
                     sliderRow(
-                        title: "胶囊圆角",
-                        valueText: "\(Int(appState.settings.navMaterial.cornerRadius)) pt",
-                        value: Binding(
-                            get: { appState.settings.navMaterial.cornerRadius },
-                            set: { v in appState.updateSettings { $0.navMaterial.cornerRadius = v } }
-                        ),
+                        title: "折射厚度",
+                        valueText: "\(Int(cfg.thickness))%",
+                        value: Binding(get: { cfg.thickness }, set: { configBinding.wrappedValue.thickness = $0 }),
+                        range: 10...180
+                    )
+                    Divider().padding(.leading, 16)
+                    sliderRow(
+                        title: "高光强度",
+                        valueText: "\(Int(cfg.highlightAlpha * 100))%",
+                        value: Binding(get: { cfg.highlightAlpha }, set: { configBinding.wrappedValue.highlightAlpha = $0 }),
+                        range: 0.1...1.5
+                    )
+                    Divider().padding(.leading, 16)
+                    sliderRow(
+                        title: "选中胶囊不透明度",
+                        valueText: "\(Int(cfg.selectedPillAlpha * 100))%",
+                        value: Binding(get: { cfg.selectedPillAlpha }, set: { configBinding.wrappedValue.selectedPillAlpha = $0 }),
+                        range: 0.04...0.45
+                    )
+                    Divider().padding(.leading, 16)
+                    sliderRow(
+                        title: "圆角大小",
+                        valueText: "\(Int(cfg.cornerRadius)) pt",
+                        value: Binding(get: { cfg.cornerRadius }, set: { configBinding.wrappedValue.cornerRadius = $0 }),
                         range: 14...32
                     )
                     Divider().padding(.leading, 16)
                     switchRow(
-                        title: "色散效果",
-                        summary: "模拟液态玻璃边缘轻微色散高光",
-                        isOn: Binding(
-                            get: { appState.settings.navMaterial.dispersion },
-                            set: { v in appState.updateSettings { $0.navMaterial.dispersion = v } }
-                        )
+                        title: "色散棱镜微光",
+                        summary: "在玻璃边缘渲染红蓝棱镜折射微边",
+                        isOn: Binding(get: { cfg.dispersion }, set: { configBinding.wrappedValue.dispersion = $0 })
                     )
-                }
-
-                ClioSettingsGroup(title: "重置") {
-                    ClioSettingsRow(title: "恢复默认材质参数", showChevron: false) {
-                        appState.updateSettings { $0.navMaterial = NavMaterialConfig() }
+                    Divider().padding(.leading, 16)
+                    ClioSettingsRow(title: "恢复默认参数", showChevron: false) {
+                        showResetConfirm = true
                     }
                 }
             }
@@ -167,137 +275,73 @@ struct NavigationMaterialSettingsView: View {
         .background(Color(.systemGroupedBackground))
         .navigationTitle("底部导航栏材质参数调整")
         .navigationBarTitleDisplayMode(.inline)
+        .onAppear {
+            if appState.settings.navigationStyle.isFloating {
+                editingStyle = appState.settings.navigationStyle
+            }
+        }
+        .alert("恢复默认参数", isPresented: $showResetConfirm) {
+            Button("取消", role: .cancel) {}
+            Button("恢复默认", role: .destructive) {
+                switch editingStyle {
+                case .hyperOsFloating: configBinding.wrappedValue = .hyperOsDefault
+                case .harmonyOsFloating: configBinding.wrappedValue = .harmonyOsDefault
+                default: configBinding.wrappedValue = .liquidGlassDefault
+                }
+            }
+        } message: {
+            Text("确定将「\(editingStyle.title)」的材质参数恢复为出厂推荐值吗？")
+        }
+    }
+
+    private func previewTab(_ icon: String, _ label: String, selected: Bool, pillAlpha: Double) -> some View {
+        VStack(spacing: 2) {
+            Image(systemName: icon).font(.subheadline)
+            Text(label).font(.system(size: 9, weight: .medium))
+        }
+        .foregroundStyle(selected ? .primary : .secondary)
+        .frame(maxWidth: .infinity)
+        .frame(height: 44)
+        .background {
+            if selected {
+                Capsule().fill(Color.primary.opacity(pillAlpha))
+            }
+        }
     }
 }
 
-// MARK: - 云端设置（通用 / 网易云音乐 / QQ音乐 三栏）
+// MARK: - 云端设置（通用 / 网易云音乐 / QQ音乐 三栏 1:1 还原）
 struct CloudSettingsView: View {
     @EnvironmentObject var appState: AppState
     @State private var tab = 0
     @State private var showNeteaseLogin = false
     @State private var showQqLogin = false
-    @State private var clearedTip = false
+    @State private var cacheCleared = false
 
     var body: some View {
-        ScrollView {
-            VStack(spacing: 18) {
-                Picker("云端分组", selection: $tab) {
-                    Text("通用").tag(0)
-                    Text("网易云音乐").tag(1)
-                    Text("QQ音乐").tag(2)
-                }
-                .pickerStyle(.segmented)
-
-                if tab == 0 {
-                    ClioSettingsGroup(title: "内容与显示") {
-                        pickerRow("云端默认分栏", selection: Binding(
-                            get: { appState.settings.cloudDefaultTab },
-                            set: { v in appState.updateSettings { $0.cloudDefaultTab = v } }
-                        )) {
-                            ForEach(CloudDefaultTab.allCases) { item in
-                                Text(item.title).tag(item)
-                            }
-                        }
-                        Divider().padding(.leading, 16)
-                        pickerRow("云端默认搜索平台", selection: Binding(
-                            get: { SearchScope(rawValue: appState.settings.cloudDefaultSearchScope) ?? .all },
-                            set: { v in appState.updateSettings { $0.cloudDefaultSearchScope = v.rawValue } }
-                        )) {
-                            ForEach(SearchScope.allCases) { item in
-                                Text(item.title).tag(item)
-                            }
-                        }
-                        Divider().padding(.leading, 16)
-                        pickerRow("首页内容", selection: Binding(
-                            get: { appState.settings.homeContent },
-                            set: { v in appState.updateSettings { $0.homeContent = v } }
-                        )) {
-                            ForEach(HomeContentMode.allCases) { item in
-                                Text(item.title).tag(item)
-                            }
-                        }
-                    }
-
-                    ClioSettingsGroup(title: "流量与缓存") {
-                        pickerRow("移动网络音质", selection: Binding(
-                            get: { appState.settings.cellularQuality },
-                            set: { v in appState.updateSettings { $0.cellularQuality = v } }
-                        )) {
-                            ForEach(StreamQuality.allCases) { q in
-                                Text(q.displayName).tag(q)
-                            }
-                        }
-                        Divider().padding(.leading, 16)
-                        switchRow(
-                            title: "仅在 Wi-Fi 下加载动态封面",
-                            summary: "避免在移动网络下消耗过多流量",
-                            isOn: Binding(
-                                get: { appState.settings.wifiOnlyMotionCover },
-                                set: { v in appState.updateSettings { $0.wifiOnlyMotionCover = v } }
-                            )
-                        )
-                        Divider().padding(.leading, 16)
-                        ClioSettingsRow(title: "清除云端缓存", summary: "清理主页快照与图片网络缓存", showChevron: false) {
-                            appState.clearHomeCache()
-                            clearedTip = true
-                        }
-                    }
-                } else if tab == 1 {
-                    ClioSettingsGroup(title: "账号") {
-                        ClioSettingsRow(
-                            title: "网易云音乐官方登录",
-                            summary: "直接登录，无需配置服务器或 API 地址",
-                            trailingText: appState.neteaseCookie.isEmpty ? "未登录" : "已登录"
-                        ) { showNeteaseLogin = true }
-                    }
-                    ClioSettingsGroup(title: "播放与偏好") {
-                        pickerRow("默认播放音质", selection: Binding(
-                            get: { appState.preferredQuality },
-                            set: { appState.switchQuality($0) }
-                        )) {
-                            ForEach(StreamQuality.allCases) { q in
-                                Text(q.displayName).tag(q)
-                            }
-                        }
-                        Divider().padding(.leading, 16)
-                        switchRow(
-                            title: "心动模式",
-                            isOn: Binding(
-                                get: { appState.settings.heartbeatEnabled },
-                                set: { v in appState.updateSettings { $0.heartbeatEnabled = v } }
-                            )
-                        )
-                    }
-                    ClioSettingsGroup(title: "首页横幅与模块") {
-                        NavigationLink {
-                            HomeSectionOrderView()
-                        } label: {
-                            ClioSettingsRow(title: "首页排序", summary: "自定义首页各模块显示顺序与开关")
-                        }
-                        .buttonStyle(.plain)
-                    }
-                } else {
-                    ClioSettingsGroup(title: "账号") {
-                        ClioSettingsRow(
-                            title: "QQ音乐官方登录",
-                            summary: "直接登录，无需配置服务器或 API 地址",
-                            trailingText: appState.qqCookie.isEmpty ? "未登录" : "已登录"
-                        ) { showQqLogin = true }
-                    }
-                    ClioSettingsGroup(title: "播放与偏好") {
-                        pickerRow("QQ音乐默认音质", selection: Binding(
-                            get: { appState.preferredQuality },
-                            set: { appState.switchQuality($0) }
-                        )) {
-                            ForEach(StreamQuality.allCases) { q in
-                                Text(q.displayName).tag(q)
-                            }
-                        }
-                    }
-                }
+        VStack(spacing: 12) {
+            Picker("云端分组", selection: $tab) {
+                Text("通用").tag(0)
+                Text("网易云音乐").tag(1)
+                Text("QQ音乐").tag(2)
             }
+            .pickerStyle(.segmented)
             .padding(.horizontal, 18)
-            .padding(.vertical, 16)
+            .padding(.top, 8)
+
+            ScrollView {
+                VStack(spacing: 18) {
+                    if tab == 0 {
+                        generalTab
+                    } else if tab == 1 {
+                        neteaseTab
+                    } else {
+                        qqTab
+                    }
+                }
+                .padding(.horizontal, 18)
+                .padding(.vertical, 10)
+            }
         }
         .background(Color(.systemGroupedBackground))
         .navigationTitle("云端")
@@ -306,51 +350,259 @@ struct CloudSettingsView: View {
             LoginWebView(platform: .netease) { cookie in
                 appState.saveNeteaseCookie(cookie)
                 showNeteaseLogin = false
+                Task { await appState.refreshHome() }
             }
         }
         .sheet(isPresented: $showQqLogin) {
             LoginWebView(platform: .qq) { cookie in
                 appState.saveQqCookie(cookie)
                 showQqLogin = false
+                Task { await appState.refreshHome() }
             }
         }
-        .alert("已清理", isPresented: $clearedTip) {
+        .alert("已清除缓存", isPresented: $cacheCleared) {
             Button("确定", role: .cancel) {}
         } message: {
-            Text("云端主页快照与图片缓存已清除")
+            Text("已清理首页快照与临时缓存")
+        }
+    }
+
+    private var generalTab: some View {
+        Group {
+            ClioSettingsGroup(title: "页面与搜索") {
+                pickerRow("首页内容", selection: Binding(
+                    get: { appState.settings.homeContent },
+                    set: { v in appState.updateSettings { $0.homeContent = v } }
+                )) {
+                    ForEach(HomeContentMode.allCases) { mode in
+                        Text(mode.title).tag(mode)
+                    }
+                }
+                Divider().padding(.leading, 16)
+                pickerRow("云端默认页面", selection: Binding(
+                    get: { appState.settings.cloudDefaultTab },
+                    set: { v in appState.updateSettings { $0.cloudDefaultTab = v } }
+                )) {
+                    ForEach(CloudDefaultTab.allCases) { item in
+                        Text(item.title).tag(item)
+                    }
+                }
+                Divider().padding(.leading, 16)
+                pickerRow("默认搜索平台", selection: Binding(
+                    get: { appState.settings.cloudDefaultSearchScope },
+                    set: { v in appState.updateSettings { $0.cloudDefaultSearchScope = v } }
+                )) {
+                    ForEach(SearchScope.allCases) { s in
+                        Text(s.title).tag(s.rawValue)
+                    }
+                }
+            }
+
+            ClioSettingsGroup(title: "网络与缓存") {
+                switchRow(
+                    title: "移动网络跟随默认音质",
+                    isOn: Binding(
+                        get: { appState.settings.cellularFollowDefault },
+                        set: { v in appState.updateSettings { $0.cellularFollowDefault = v } }
+                    )
+                )
+                if !appState.settings.cellularFollowDefault {
+                    Divider().padding(.leading, 16)
+                    pickerRow("移动网络音质", selection: Binding(
+                        get: { appState.settings.cellularQuality },
+                        set: { v in appState.updateSettings { $0.cellularQuality = v } }
+                    )) {
+                        ForEach(StreamQuality.allCases) { q in
+                            Text(q.displayName).tag(q)
+                        }
+                    }
+                }
+                Divider().padding(.leading, 16)
+                pickerRow("音频缓存上限", selection: Binding(
+                    get: { appState.settings.audioCacheMaxMb },
+                    set: { v in appState.updateSettings { $0.audioCacheMaxMb = v } }
+                )) {
+                    Text("512 MB").tag(512)
+                    Text("1 GB").tag(1024)
+                    Text("2 GB").tag(2048)
+                    Text("4 GB").tag(4096)
+                    Text("无限制").tag(0)
+                }
+                Divider().padding(.leading, 16)
+                switchRow(
+                    title: "仅 Wi-Fi 加载动态封面",
+                    isOn: Binding(
+                        get: { appState.settings.wifiOnlyMotionCover },
+                        set: { v in appState.updateSettings { $0.wifiOnlyMotionCover = v } }
+                    )
+                )
+                Divider().padding(.leading, 16)
+                ClioSettingsRow(title: "清除云端缓存", showChevron: false) {
+                    appState.clearHomeCache()
+                    cacheCleared = true
+                }
+            }
+        }
+    }
+
+    private var neteaseTab: some View {
+        Group {
+            ClioSettingsGroup(title: "账号") {
+                ClioSettingsRow(
+                    title: appState.neteaseProfile?.nickname ?? "网易云音乐账号",
+                    summary: appState.neteaseProfile.map { "UID: \($0.userId)" } ?? "点击网页登录以同步歌单、红心与日推",
+                    trailingText: appState.neteaseCookie.isEmpty ? "未登录" : "已登录"
+                ) { showNeteaseLogin = true }
+                if !appState.neteaseCookie.isEmpty {
+                    Divider().padding(.leading, 16)
+                    ClioSettingsRow(title: "退出登录", showChevron: false) {
+                        appState.saveNeteaseCookie("")
+                        appState.neteaseProfile = nil
+                        appState.neteaseUserPlaylists = []
+                    }
+                }
+            }
+
+            ClioSettingsGroup(title: "播放与展示") {
+                pickerRow("网易云默认音质", selection: Binding(
+                    get: { appState.preferredQuality },
+                    set: { appState.switchQuality($0) }
+                )) {
+                    ForEach(StreamQuality.allCases) { q in
+                        Text(q.displayName).tag(q)
+                    }
+                }
+                Divider().padding(.leading, 16)
+                switchRow(
+                    title: "同步听歌数据至网易云音乐",
+                    summary: "播放完成后上报听歌记录用于精准日推",
+                    isOn: Binding(
+                        get: { appState.settings.scrobbleNetease },
+                        set: { v in appState.updateSettings { $0.scrobbleNetease = v } }
+                    )
+                )
+                Divider().padding(.leading, 16)
+                switchRow(
+                    title: "显示 VIP 歌曲标识",
+                    isOn: Binding(
+                        get: { appState.settings.showNeteaseVip },
+                        set: { v in appState.updateSettings { $0.showNeteaseVip = v } }
+                    )
+                )
+                Divider().padding(.leading, 16)
+                pickerRow("首页横幅", selection: Binding(
+                    get: { appState.settings.homeBannerStyle },
+                    set: { v in appState.updateSettings { $0.homeBannerStyle = v } }
+                )) {
+                    ForEach(HomeBannerStyle.allCases) { st in
+                        Text(st.title).tag(st)
+                    }
+                }
+                Divider().padding(.leading, 16)
+                NavigationLink {
+                    HomeSectionOrderView(isQq: false)
+                } label: {
+                    ClioSettingsRow(title: "网易云首页排序", summary: "自定义首页板块显示顺序与开关")
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    private var qqTab: some View {
+        Group {
+            ClioSettingsGroup(title: "账号") {
+                ClioSettingsRow(
+                    title: "QQ 音乐账号",
+                    summary: "点击网页登录以同步个人歌单与高品音质",
+                    trailingText: appState.qqCookie.isEmpty ? "未登录" : "已登录"
+                ) { showQqLogin = true }
+                if !appState.qqCookie.isEmpty {
+                    Divider().padding(.leading, 16)
+                    ClioSettingsRow(title: "退出登录", showChevron: false) {
+                        appState.saveQqCookie("")
+                    }
+                }
+            }
+
+            ClioSettingsGroup(title: "播放与展示") {
+                pickerRow("QQ 音乐默认音质", selection: Binding(
+                    get: { appState.settings.qqQuality },
+                    set: { v in appState.updateSettings { $0.qqQuality = v } }
+                )) {
+                    ForEach(StreamQuality.allCases) { q in
+                        Text(q.displayName).tag(q)
+                    }
+                }
+                Divider().padding(.leading, 16)
+                switchRow(
+                    title: "显示 VIP 歌曲标识",
+                    isOn: Binding(
+                        get: { appState.settings.showQqVip },
+                        set: { v in appState.updateSettings { $0.showQqVip = v } }
+                    )
+                )
+                Divider().padding(.leading, 16)
+                NavigationLink {
+                    HomeSectionOrderView(isQq: true)
+                } label: {
+                    ClioSettingsRow(title: "QQ 首页排序", summary: "自定义 QQ 音乐首页板块顺序")
+                }
+                .buttonStyle(.plain)
+            }
         }
     }
 }
 
-// MARK: - 首页模块排序与显隐
+// MARK: - 首页板块排序与显隐（同时支持网易云 & QQ）
 struct HomeSectionOrderView: View {
     @EnvironmentObject var appState: AppState
+    let isQq: Bool
+
+    private var order: [String] {
+        isQq ? appState.settings.qqHomeOrder : appState.settings.neteaseHomeOrder
+    }
+
+    private var hidden: [String] {
+        isQq ? appState.settings.qqHomeHidden : appState.settings.neteaseHomeHidden
+    }
 
     var body: some View {
         List {
-            ForEach(appState.settings.neteaseHomeOrder, id: \.self) { sectionId in
-                let isVisible = !appState.settings.neteaseHomeHidden.contains(sectionId)
-                Toggle(HomeSectionMeta.title(for: sectionId), isOn: Binding(
-                    get: { isVisible },
-                    set: { show in
-                        appState.updateSettings { s in
-                            if show {
-                                s.neteaseHomeHidden.removeAll { $0 == sectionId }
-                            } else if !s.neteaseHomeHidden.contains(sectionId) {
-                                s.neteaseHomeHidden.append(sectionId)
+            ForEach(order, id: \.self) { id in
+                let isHidden = hidden.contains(id)
+                HStack {
+                    Text(HomeSectionMeta.title(for: id))
+                    Spacer()
+                    Toggle("", isOn: Binding(
+                        get: { !isHidden },
+                        set: { show in
+                            appState.updateSettings { s in
+                                if isQq {
+                                    if show { s.qqHomeHidden.removeAll { $0 == id } }
+                                    else if !s.qqHomeHidden.contains(id) { s.qqHomeHidden.append(id) }
+                                } else {
+                                    if show { s.neteaseHomeHidden.removeAll { $0 == id } }
+                                    else if !s.neteaseHomeHidden.contains(id) { s.neteaseHomeHidden.append(id) }
+                                }
                             }
                         }
-                    }
-                ))
+                    ))
+                    .labelsHidden()
+                }
             }
             .onMove { from, to in
                 appState.updateSettings { s in
-                    s.neteaseHomeOrder.move(fromOffsets: from, toOffset: to)
+                    if isQq {
+                        s.qqHomeOrder.move(fromOffsets: from, toOffset: to)
+                    } else {
+                        s.neteaseHomeOrder.move(fromOffsets: from, toOffset: to)
+                    }
                 }
             }
         }
         .environment(\.editMode, .constant(.active))
-        .navigationTitle("首页排序")
+        .navigationTitle(isQq ? "QQ 首页排序" : "网易云首页排序")
         .navigationBarTitleDisplayMode(.inline)
     }
 }
@@ -358,18 +610,40 @@ struct HomeSectionOrderView: View {
 // MARK: - 音源管理
 struct SourcesSettingsView: View {
     @EnvironmentObject var appState: AppState
-    @State private var showLxImporter = false
+    @State private var showImporter = false
     @State private var banner: String?
 
     var body: some View {
         ScrollView {
             VStack(spacing: 18) {
-                ClioSettingsGroup(title: "LX Music 自定义音源") {
+                ClioSettingsGroup(title: "内置平台开关") {
+                    switchRow(title: "网易云音乐", isOn: Binding(
+                        get: { appState.settings.enableNeteaseSource },
+                        set: { v in appState.updateSettings { $0.enableNeteaseSource = v } }
+                    ))
+                    Divider().padding(.leading, 16)
+                    switchRow(title: "QQ 音乐", isOn: Binding(
+                        get: { appState.settings.enableQqSource },
+                        set: { v in appState.updateSettings { $0.enableQqSource = v } }
+                    ))
+                    Divider().padding(.leading, 16)
+                    switchRow(title: "酷我音乐", isOn: Binding(
+                        get: { appState.settings.enableKuwoSource },
+                        set: { v in appState.updateSettings { $0.enableKuwoSource = v } }
+                    ))
+                    Divider().padding(.leading, 16)
+                    switchRow(title: "酷狗音乐", isOn: Binding(
+                        get: { appState.settings.enableKugouSource },
+                        set: { v in appState.updateSettings { $0.enableKugouSource = v } }
+                    ))
+                }
+
+                ClioSettingsGroup(title: "自定义 LX 音源 (.js)") {
                     ClioSettingsRow(
-                        title: "导入 LX 音源脚本 (.js)",
-                        summary: "支持导入本地 JS 音源脚本，自动通过 JavaScriptCore 解析",
+                        title: "导入 LX 音源脚本",
+                        summary: "支持标准 LX Music 自定义音源 .js 文件",
                         trailingText: appState.lxScriptName.isEmpty ? "未导入" : appState.lxScriptName
-                    ) { showLxImporter = true }
+                    ) { showImporter = true }
 
                     if !appState.lxScriptName.isEmpty {
                         Divider().padding(.leading, 16)
@@ -379,10 +653,6 @@ struct SourcesSettingsView: View {
                         }
                     }
                 }
-
-                ClioSettingsGroup(title: "内置支持平台") {
-                    ClioSettingsRow(title: "网易云音乐 / QQ音乐 / 酷我音乐 / 酷狗音乐", summary: "支持自动音质向下回退与跨平台无感兜底", showChevron: false)
-                }
             }
             .padding(.horizontal, 18)
             .padding(.vertical, 16)
@@ -391,7 +661,7 @@ struct SourcesSettingsView: View {
         .navigationTitle("音源管理")
         .navigationBarTitleDisplayMode(.inline)
         .fileImporter(
-            isPresented: $showLxImporter,
+            isPresented: $showImporter,
             allowedContentTypes: [.javaScript, .sourceCode, .plainText],
             allowsMultipleSelection: false
         ) { result in
@@ -400,10 +670,7 @@ struct SourcesSettingsView: View {
                 banner = ok ? "LX 音源导入成功：\(first.lastPathComponent)" : "未能识别该 JS 脚本"
             }
         }
-        .alert("提示", isPresented: Binding(
-            get: { banner != nil },
-            set: { if !$0 { banner = nil } }
-        )) {
+        .alert("提示", isPresented: Binding(get: { banner != nil }, set: { if !$0 { banner = nil } })) {
             Button("确定", role: .cancel) { banner = nil }
         } message: {
             Text(banner ?? "")
@@ -418,16 +685,46 @@ struct NowPlayingSettingsView: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 18) {
-                ClioSettingsGroup(title: "背景与封面") {
-                    pickerRow("播放页背景样式", selection: Binding(
+                ClioSettingsGroup(title: "背景与视觉") {
+                    pickerRow("界面主题", selection: Binding(
                         get: { appState.settings.playerBackground },
                         set: { v in appState.updateSettings { $0.playerBackground = v } }
                     )) {
-                        ForEach(PlayerBackgroundStyle.allCases) { item in
-                            Text(item.title).tag(item)
+                        ForEach(PlayerBackgroundStyle.allCases) { st in
+                            Text(st.title).tag(st)
                         }
                     }
                     Divider().padding(.leading, 16)
+                    sliderRow(
+                        title: "背景模糊程度",
+                        valueText: "\(Int(appState.settings.playerBlurAmount * 100))%",
+                        value: Binding(
+                            get: { appState.settings.playerBlurAmount },
+                            set: { v in appState.updateSettings { $0.playerBlurAmount = v } }
+                        ),
+                        range: 0.4...1.8
+                    )
+                    Divider().padding(.leading, 16)
+                    pickerRow("炫光进度条", selection: Binding(
+                        get: { appState.settings.glowProgressStyle },
+                        set: { v in appState.updateSettings { $0.glowProgressStyle = v } }
+                    )) {
+                        ForEach(GlowProgressStyle.allCases) { st in
+                            Text(st.title).tag(st)
+                        }
+                    }
+                    Divider().padding(.leading, 16)
+                    pickerRow("特殊效果", selection: Binding(
+                        get: { appState.settings.playerEffect },
+                        set: { v in appState.updateSettings { $0.playerEffect = v } }
+                    )) {
+                        ForEach(PlayerEffectStyle.allCases) { st in
+                            Text(st.title).tag(st)
+                        }
+                    }
+                }
+
+                ClioSettingsGroup(title: "封面与交互") {
                     sliderRow(
                         title: "封面圆角",
                         valueText: "\(Int(appState.settings.coverCornerRadius)) pt",
@@ -439,18 +736,44 @@ struct NowPlayingSettingsView: View {
                     )
                     Divider().padding(.leading, 16)
                     switchRow(
-                        title: "显示音频与音质信息",
+                        title: "左右滑动切歌",
+                        summary: "在播放页左右滑动封面即可切换上一首/下一首",
+                        isOn: Binding(
+                            get: { appState.settings.swipeCoverToSwitch },
+                            set: { v in appState.updateSettings { $0.swipeCoverToSwitch = v } }
+                        )
+                    )
+                    Divider().padding(.leading, 16)
+                    switchRow(
+                        title: "显示音质信息徽章",
                         isOn: Binding(
                             get: { appState.settings.showAudioInfoBadge },
                             set: { v in appState.updateSettings { $0.showAudioInfoBadge = v } }
                         )
                     )
+                    Divider().padding(.leading, 16)
+                    switchRow(
+                        title: "显示音量控件",
+                        isOn: Binding(
+                            get: { appState.settings.showVolumeControl },
+                            set: { v in appState.updateSettings { $0.showVolumeControl = v } }
+                        )
+                    )
                 }
 
-                ClioSettingsGroup(title: "歌词显示") {
+                ClioSettingsGroup(title: "歌词") {
+                    pickerRow("歌词主题", selection: Binding(
+                        get: { appState.settings.lyricTheme },
+                        set: { v in appState.updateSettings { $0.lyricTheme = v } }
+                    )) {
+                        ForEach(LyricThemeStyle.allCases) { st in
+                            Text(st.rawValue).tag(st)
+                        }
+                    }
+                    Divider().padding(.leading, 16)
                     switchRow(
-                        title: "沉浸式柔焦歌词",
-                        summary: "非当前歌词行自动轻度模糊，聚焦当前演唱句",
+                        title: "沉浸柔焦歌词",
+                        summary: "当前行锐利高亮，非当前行轻微柔焦模糊",
                         isOn: Binding(
                             get: { appState.settings.immersiveLyrics },
                             set: { v in appState.updateSettings { $0.immersiveLyrics = v } }
@@ -465,14 +788,32 @@ struct NowPlayingSettingsView: View {
                         )
                     )
                     Divider().padding(.leading, 16)
+                    switchRow(
+                        title: "显示歌词时屏幕常亮",
+                        isOn: Binding(
+                            get: { appState.settings.keepScreenOnLyrics },
+                            set: { v in appState.updateSettings { $0.keepScreenOnLyrics = v } }
+                        )
+                    )
+                    Divider().padding(.leading, 16)
                     sliderRow(
-                        title: "歌词字号",
+                        title: "主歌词字号",
                         valueText: "\(Int(appState.settings.lyricFontSize)) pt",
                         value: Binding(
                             get: { appState.settings.lyricFontSize },
                             set: { v in appState.updateSettings { $0.lyricFontSize = v } }
                         ),
-                        range: 16...30
+                        range: 16...32
+                    )
+                    Divider().padding(.leading, 16)
+                    sliderRow(
+                        title: "翻译字号缩放",
+                        valueText: "\(Int(appState.settings.lyricTranslationScale * 100))%",
+                        value: Binding(
+                            get: { appState.settings.lyricTranslationScale },
+                            set: { v in appState.updateSettings { $0.lyricTranslationScale = v } }
+                        ),
+                        range: 0.5...1.0
                     )
                 }
             }
@@ -485,41 +826,30 @@ struct NowPlayingSettingsView: View {
     }
 }
 
-// MARK: - 音效设置
+// MARK: - 音效（20 种内置精细预设 + 声音整体风格）
 struct AudioEffectsSettingsView: View {
     @EnvironmentObject var appState: AppState
 
     var body: some View {
         ScrollView {
             VStack(spacing: 18) {
-                ClioSettingsGroup(title: "过渡与淡入淡出") {
-                    switchRow(
-                        title: "播放/暂停淡入淡出",
-                        isOn: Binding(
-                            get: { appState.settings.fadeEnabled },
-                            set: { v in appState.updateSettings { $0.fadeEnabled = v } }
-                        )
-                    )
-                    Divider().padding(.leading, 16)
-                    sliderRow(
-                        title: "淡入淡出时长",
-                        valueText: "\(Int(appState.settings.fadeMs)) ms",
-                        value: Binding(
-                            get: { appState.settings.fadeMs },
-                            set: { v in appState.updateSettings { $0.fadeMs = v } }
-                        ),
-                        range: 80...800
-                    )
-                }
-
-                ClioSettingsGroup(title: "均衡器预设") {
-                    pickerRow("均衡器风格", selection: Binding(
+                ClioSettingsGroup(title: "均衡器与风格") {
+                    pickerRow("内置音效预设", selection: Binding(
                         get: { appState.settings.eqPreset },
                         set: { v in appState.updateSettings { $0.eqPreset = v } }
                     )) {
-                        ForEach(EqPreset.allCases) { p in
-                            Text(p.rawValue).tag(p)
+                        ForEach(EqPreset.allCases) { preset in
+                            Text(preset.rawValue).tag(preset)
                         }
+                    }
+                    Divider().padding(.leading, 16)
+                    pickerRow("声音整体风格", selection: Binding(
+                        get: { appState.settings.soundOverallStyle },
+                        set: { v in appState.updateSettings { $0.soundOverallStyle = v } }
+                    )) {
+                        Text("经典").tag("经典")
+                        Text("均衡").tag("均衡")
+                        Text("原声").tag("原声")
                     }
                 }
             }
@@ -532,57 +862,80 @@ struct AudioEffectsSettingsView: View {
     }
 }
 
-// MARK: - 音频设置
+// MARK: - 音频（淡入淡出 / AuraMix / 倍速 / 上一首行为 / 混音 / 防爆音）
 struct AudioSettingsView: View {
     @EnvironmentObject var appState: AppState
 
     var body: some View {
         ScrollView {
             VStack(spacing: 18) {
-                ClioSettingsGroup(title: "播放控制") {
+                ClioSettingsGroup(title: "过渡与混音") {
+                    switchRow(
+                        title: "淡入淡出过渡",
+                        summary: "播放、暂停与切歌时自动平滑渐变音量",
+                        isOn: Binding(
+                            get: { appState.settings.fadeEnabled },
+                            set: { v in appState.updateSettings { $0.fadeEnabled = v } }
+                        )
+                    )
+                    if appState.settings.fadeEnabled {
+                        Divider().padding(.leading, 16)
+                        switchRow(
+                            title: "AuraMix 自动计算衔接时长",
+                            isOn: Binding(
+                                get: { appState.settings.auraMixAutoCrossfade },
+                                set: { v in appState.updateSettings { $0.auraMixAutoCrossfade = v } }
+                            )
+                        )
+                        Divider().padding(.leading, 16)
+                        sliderRow(
+                            title: "过渡时长",
+                            valueText: "\(Int(appState.settings.fadeMs)) ms",
+                            value: Binding(
+                                get: { appState.settings.fadeMs },
+                                set: { v in appState.updateSettings { $0.fadeMs = v } }
+                            ),
+                            range: 100...3000
+                        )
+                    }
+                }
+
+                ClioSettingsGroup(title: "播放控制与保护") {
                     sliderRow(
                         title: "播放倍速",
-                        valueText: String(format: "%.2fx", appState.settings.playbackSpeed),
+                        valueText: String(format: "%.2gx", appState.settings.playbackSpeed),
                         value: Binding(
                             get: { appState.settings.playbackSpeed },
-                            set: { v in appState.updateSettings { $0.playbackSpeed = (v * 20).rounded() / 20 } }
+                            set: { v in appState.updateSettings { $0.playbackSpeed = v } }
                         ),
                         range: 0.5...2.0
                     )
                     Divider().padding(.leading, 16)
                     switchRow(
                         title: "原生上一首行为",
-                        summary: "播放超过 3 秒时点击上一首优先回到本曲开头",
+                        summary: "播放超过 3 秒时点击上一首回到本曲开头",
                         isOn: Binding(
                             get: { appState.settings.nativePreviousBehavior },
                             set: { v in appState.updateSettings { $0.nativePreviousBehavior = v } }
                         )
                     )
-                }
-
-                ClioSettingsGroup(title: "睡眠定时") {
-                    let remain = appState.sleepRemainingSeconds
-                    ClioSettingsRow(
-                        title: "当前定时状态",
-                        trailingText: remain > 0 ? "\(remain / 60) 分 \(remain % 60) 秒" : "未开启",
-                        showChevron: false
+                    Divider().padding(.leading, 16)
+                    switchRow(
+                        title: "始终播放",
+                        summary: "允许与其他应用的音频混合播放",
+                        isOn: Binding(
+                            get: { appState.settings.audioMixAlwaysPlay },
+                            set: { v in appState.updateSettings { $0.audioMixAlwaysPlay = v } }
+                        )
                     )
                     Divider().padding(.leading, 16)
-                    HStack(spacing: 8) {
-                        ForEach([0, 15, 30, 45, 60], id: \.self) { mins in
-                            Button {
-                                appState.setSleepTimer(minutes: mins)
-                            } label: {
-                                Text(mins == 0 ? "关闭" : "\(mins)分")
-                                    .font(.caption.weight(.medium))
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 8)
-                                    .background(Color.secondary.opacity(0.14), in: Capsule())
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                    .padding(14)
+                    switchRow(
+                        title: "防爆音削波保护",
+                        isOn: Binding(
+                            get: { appState.settings.clippingProtection },
+                            set: { v in appState.updateSettings { $0.clippingProtection = v } }
+                        )
+                    )
                 }
             }
             .padding(.horizontal, 18)
@@ -594,7 +947,7 @@ struct AudioSettingsView: View {
     }
 }
 
-// MARK: - 本地 / 艺人 / 大模型翻译 / 协议
+// MARK: - 本地设置（首页展示资料 + 系统文件导入）
 struct LocalSettingsView: View {
     @EnvironmentObject var appState: AppState
     @State private var showImporter = false
@@ -602,16 +955,33 @@ struct LocalSettingsView: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 18) {
-                ClioSettingsGroup(title: "本地曲库") {
-                    ClioSettingsRow(
-                        title: "已导入本地歌曲",
-                        trailingText: "\(appState.localSongs.count) 首",
-                        showChevron: false
-                    )
+                ClioSettingsGroup(title: "首页展示") {
+                    textFieldRow("用户名", text: Binding(
+                        get: { appState.settings.localNickname },
+                        set: { v in appState.updateSettings { $0.localNickname = v } }
+                    ))
                     Divider().padding(.leading, 16)
-                    ClioSettingsRow(title: "从系统“文件”导入音频", summary: "支持 MP3 / FLAC / M4A / WAV") {
-                        showImporter = true
+                    textFieldRow("首页签名", text: Binding(
+                        get: { appState.settings.localSignature },
+                        set: { v in appState.updateSettings { $0.localSignature = v } }
+                    ))
+                    Divider().padding(.leading, 16)
+                    pickerRow("首页横幅", selection: Binding(
+                        get: { appState.settings.homeBannerStyle },
+                        set: { v in appState.updateSettings { $0.homeBannerStyle = v } }
+                    )) {
+                        ForEach(HomeBannerStyle.allCases) { st in
+                            Text(st.title).tag(st)
+                        }
                     }
+                }
+
+                ClioSettingsGroup(title: "本地音频库") {
+                    ClioSettingsRow(
+                        title: "通过系统「文件」导入音频",
+                        summary: "支持 FLAC / MP3 / M4A / WAV 等格式",
+                        trailingText: "\(appState.localSongs.count) 首"
+                    ) { showImporter = true }
                 }
             }
             .padding(.horizontal, 18)
@@ -622,35 +992,70 @@ struct LocalSettingsView: View {
         .navigationBarTitleDisplayMode(.inline)
         .fileImporter(
             isPresented: $showImporter,
-            allowedContentTypes: [.audio, .mp3, .mpeg4Audio, .wav, .aiff],
+            allowedContentTypes: [.audio],
             allowsMultipleSelection: true
         ) { result in
             if case .success(let urls) = result {
-                Task { await appState.importLocalFiles(urls) }
+                appState.importLocalAudio(urls: urls)
             }
         }
     }
 }
 
+// MARK: - 艺术家与专辑（1:1 还原 5 项 Apple Music 增强开关）
 struct ArtistAlbumSettingsView: View {
     @EnvironmentObject var appState: AppState
 
     var body: some View {
         ScrollView {
             VStack(spacing: 18) {
-                ClioSettingsGroup(title: "显示格式") {
-                    HStack {
-                        Text("多艺人分隔符")
-                        Spacer()
-                        TextField(" / ", text: Binding(
-                            get: { appState.settings.artistSeparator },
-                            set: { v in appState.updateSettings { $0.artistSeparator = v } }
-                        ))
-                        .multilineTextAlignment(.trailing)
-                        .frame(width: 80)
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 14)
+                ClioSettingsGroup(title: "艺术家") {
+                    switchRow(
+                        title: "从 Apple Music 获取艺术家图片",
+                        isOn: Binding(
+                            get: { appState.settings.appleMusicArtistArt },
+                            set: { v in appState.updateSettings { $0.appleMusicArtistArt = v } }
+                        )
+                    )
+                    Divider().padding(.leading, 16)
+                    switchRow(
+                        title: "动态艺术家图片",
+                        isOn: Binding(
+                            get: { appState.settings.appleMusicDynamicArtist },
+                            set: { v in appState.updateSettings { $0.appleMusicDynamicArtist = v } }
+                        )
+                    )
+                    Divider().padding(.leading, 16)
+                    switchRow(
+                        title: "歌手艺术字",
+                        isOn: Binding(
+                            get: { appState.settings.appleMusicArtistLogo },
+                            set: { v in appState.updateSettings { $0.appleMusicArtistLogo = v } }
+                        )
+                    )
+                    Divider().padding(.leading, 16)
+                    textFieldRow("多艺人分隔符", text: Binding(
+                        get: { appState.settings.artistSeparator },
+                        set: { v in appState.updateSettings { $0.artistSeparator = v } }
+                    ))
+                }
+
+                ClioSettingsGroup(title: "专辑") {
+                    switchRow(
+                        title: "专辑页面显示动态封面",
+                        isOn: Binding(
+                            get: { appState.settings.appleMusicMotionAlbum },
+                            set: { v in appState.updateSettings { $0.appleMusicMotionAlbum = v } }
+                        )
+                    )
+                    Divider().padding(.leading, 16)
+                    switchRow(
+                        title: "从 Apple Music 获取唱片公司信息",
+                        isOn: Binding(
+                            get: { appState.settings.appleMusicAlbumLabel },
+                            set: { v in appState.updateSettings { $0.appleMusicAlbumLabel = v } }
+                        )
+                    )
                 }
             }
             .padding(.horizontal, 18)
@@ -662,25 +1067,48 @@ struct ArtistAlbumSettingsView: View {
     }
 }
 
+// MARK: - 大模型翻译
 struct LlmTranslationSettingsView: View {
     @EnvironmentObject var appState: AppState
 
     var body: some View {
         ScrollView {
             VStack(spacing: 18) {
-                ClioSettingsGroup(title: "大模型歌词翻译") {
+                ClioSettingsGroup(title: "服务商与接口") {
                     switchRow(
-                        title: "启用大模型翻译",
-                        summary: "使用 OpenAI 兼容接口智能翻译外语歌词",
+                        title: "启用大模型歌词翻译",
                         isOn: Binding(
                             get: { appState.settings.llmEnabled },
                             set: { v in appState.updateSettings { $0.llmEnabled = v } }
                         )
                     )
                     Divider().padding(.leading, 16)
+                    pickerRow("服务商类型", selection: Binding(
+                        get: { appState.settings.llmProvider },
+                        set: { v in appState.updateSettings { $0.llmProvider = v } }
+                    )) {
+                        Text("OpenAI 兼容").tag("openai")
+                        Text("Anthropic 兼容").tag("anthropic")
+                    }
+                    Divider().padding(.leading, 16)
+                    pickerRow("目标语言", selection: Binding(
+                        get: { appState.settings.llmTargetLanguage },
+                        set: { v in appState.updateSettings { $0.llmTargetLanguage = v } }
+                    )) {
+                        Text("简体中文").tag("简体中文")
+                        Text("繁體中文").tag("繁體中文")
+                        Text("English").tag("English")
+                        Text("日本語").tag("日本語")
+                    }
+                    Divider().padding(.leading, 16)
                     textFieldRow("API Base URL", text: Binding(
                         get: { appState.settings.llmBaseUrl },
                         set: { v in appState.updateSettings { $0.llmBaseUrl = v } }
+                    ))
+                    Divider().padding(.leading, 16)
+                    textFieldRow("API Key", text: Binding(
+                        get: { appState.settings.llmApiKey },
+                        set: { v in appState.updateSettings { $0.llmApiKey = v } }
                     ))
                     Divider().padding(.leading, 16)
                     textFieldRow("模型名称", text: Binding(
@@ -688,9 +1116,9 @@ struct LlmTranslationSettingsView: View {
                         set: { v in appState.updateSettings { $0.llmModel = v } }
                     ))
                     Divider().padding(.leading, 16)
-                    textFieldRow("API Key", text: Binding(
-                        get: { appState.settings.llmApiKey },
-                        set: { v in appState.updateSettings { $0.llmApiKey = v } }
+                    textFieldRow("系统提示词", text: Binding(
+                        get: { appState.settings.llmSystemPrompt },
+                        set: { v in appState.updateSettings { $0.llmSystemPrompt = v } }
                     ))
                 }
             }

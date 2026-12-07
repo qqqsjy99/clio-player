@@ -4,8 +4,13 @@ struct HomeSearchOverlayView: View {
     @EnvironmentObject var appState: AppState
     @Binding var isPresented: Bool
     @FocusState private var isFocused: Bool
+    @State private var selectedCategory = "综合"
+    @State private var actionSong: Song?
     @Namespace private var scopeNamespace
     @Namespace private var sourceNamespace
+    @Namespace private var catNamespace
+
+    private let categories = ["综合", "单曲", "专辑", "艺术家"]
 
     var body: some View {
         ZStack {
@@ -100,6 +105,18 @@ struct HomeSearchOverlayView: View {
                     .padding(.horizontal, 18)
                 }
 
+                // 搜索分类胶囊（综合 / 单曲 / 专辑 / 艺术家）
+                HStack(spacing: 4) {
+                    ForEach(categories, id: \.self) { cat in
+                        filterPill(title: cat, selected: selectedCategory == cat, ns: catNamespace, id: "cat") {
+                            withAnimation(ClioSpring.snappy) { selectedCategory = cat }
+                        }
+                    }
+                }
+                .padding(4)
+                .clioGlass(Capsule(), shadowRadius: 8, tintOpacity: 0.12)
+                .padding(.horizontal, 18)
+
                 // 搜索结果毛玻璃卡片流
                 if appState.isSearching {
                     Spacer()
@@ -131,14 +148,15 @@ struct HomeSearchOverlayView: View {
                                                 .lineLimit(1)
                                         }
                                         Spacer()
-                                        HStack(spacing: 4) {
-                                            Text("单曲")
-                                                .font(.caption)
+                                        Button {
+                                            actionSong = song
+                                        } label: {
+                                            Image(systemName: "ellipsis")
+                                                .font(.subheadline.weight(.semibold))
                                                 .foregroundStyle(.secondary)
-                                            Image(systemName: "chevron.right")
-                                                .font(.caption2.weight(.semibold))
-                                                .foregroundStyle(.tertiary)
+                                                .frame(width: 32, height: 32)
                                         }
+                                        .buttonStyle(.plain)
                                     }
                                     .padding(.horizontal, 12)
                                     .padding(.vertical, 10)
@@ -159,6 +177,10 @@ struct HomeSearchOverlayView: View {
         }
         .onChange(of: appState.searchQuery) { _ in
             appState.performSearch()
+        }
+        .sheet(item: $actionSong) { song in
+            SongActionsSheet(song: song)
+                .environmentObject(appState)
         }
     }
 

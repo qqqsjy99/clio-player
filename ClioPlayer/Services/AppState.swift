@@ -12,6 +12,12 @@ final class AppState: ObservableObject {
     @Published var recommendedPlaylists: [CloudPlaylist] = []
     @Published var recommendedSongs: [Song] = []
     @Published var recentSongs: [Song] = []
+    @Published var qqRecommendedSongs: [Song] = []
+    @Published var qqNewSongs: [Song] = []
+    @Published var neteaseProfile: CloudUserProfile?
+    @Published var neteaseUserPlaylists: [CloudPlaylist] = []
+    @Published var userPlaylists: [UserPlaylist] = []
+    @Published var blockedSongIds: Set<String> = []
     @Published var cloudCharts: [CloudPlaylist] = [
         CloudPlaylist(id: "netease:19723756", title: "飙升榜", subtitle: "每天更新", artworkURL: "", provider: .netease, trackCount: 100),
         CloudPlaylist(id: "netease:3779629", title: "新歌榜", subtitle: "每天更新", artworkURL: "", provider: .netease, trackCount: 100),
@@ -119,6 +125,7 @@ final class AppState: ObservableObject {
         lxScriptName = LxSourceEngine.shared.scriptName
         localSongs = LocalLibraryManager.shared.loadSongs()
         loadRecentAndFavorites()
+        loadUserPlaylistsAndBlocked()
         loadHomeSnapshot()
         await refreshHome()
     }
@@ -184,9 +191,22 @@ final class AppState: ObservableObject {
 
     func refreshHome() async {
         isLoadingHome = true
-        let result = await CloudMusicService.shared.fetchNeteaseHome(cookie: neteaseCookie)
+        async let neteaseTask = CloudMusicService.shared.fetchNeteaseHome(cookie: neteaseCookie)
+        async let chartsTask = CloudMusicService.shared.fetchNeteaseChartsWithPreview(baseCharts: cloudCharts, cookie: neteaseCookie)
+        async let qqTask = CloudMusicService.shared.fetchQqHome(cookie: qqCookie)
+        async let profileTask = CloudMusicService.shared.fetchNeteaseUserProfile(cookie: neteaseCookie)
+
+        let result = await neteaseTask
         if !result.playlists.isEmpty { recommendedPlaylists = result.playlists }
         if !result.newSongs.isEmpty { recommendedSongs = result.newSongs }
+        cloudCharts = await chartsTask
+        let qqResult = await qqTask
+        if !qqResult.songs.isEmpty { qqRecommendedSongs = qqResult.songs }
+        if !qqResult.newSongs.isEmpty { qqNewSongs = qqResult.newSongs }
+        if let profile = await profileTask {
+            neteaseProfile = profile
+            neteaseUserPlaylists = await CloudMusicService.shared.fetchNeteaseUserPlaylists(uid: profile.userId, cookie: neteaseCookie)
+        }
         isLoadingHome = false
         if !recommendedPlaylists.isEmpty || !recommendedSongs.isEmpty {
             let snap = HomeSnapshot(playlists: recommendedPlaylists, songs: recommendedSongs)
@@ -194,6 +214,129 @@ final class AppState: ObservableObject {
                 try? data.write(to: snapshotURL(), options: .atomic)
             }
         }
+    }
+
+    // MARK: - Queue & Playlist Management
+
+    func playNext(song: Song) {
+        if queue.isEmpty || currentIndex < 0 {
+            play(songs: [song], startIndex: 0)
+            return
+        }
+        let insertIdx = min(currentIndex + 1, queue.count)
+        queue.insert(song, at: insertIdx)
+    }
+
+    func addToQueue(song: Song) {
+        if queue.isEmpty {
+            play(songs: [song], startIndex: 0)
+        } else {
+            queue.append(song)
+        }
+    }
+
+    func removeFromQueue(at index: Int) {
+        guard queue.indices.contains(index) else { return }
+        queue.remove(at: index)
+        if queue.isEmpty {
+            currentIndex = -1
+        } else if index < currentIndex {
+            currentIndex -= 1
+        } else if index == currentIndex {
+            currentIndex = min(currentIndex, queue.count - 1)
+            playAt(index: currentIndex)
+        }
+    }
+
+    func clearQueue() {
+        queue = []
+        currentIndex = -1
+    }
+
+    func clearRecentSongs() {
+        recentSongs = []
+        try? FileManager.default.removeItem(at: recentFileURL())
+    }
+
+    func smartSwitchSource(for song: Song) async -> Bool {
+        guard let alt = await CloudMusicService.shared.smartMatchAlternateSource(
+            song: song,
+            cookieNetease: neteaseCookie,
+            cookieQq: qqCookie
+        ) else {
+            playbackError = "未在其他平台找到更优匹配音源"
+            return false
+        }
+        if let idx = queue.firstIndex(where: { $0.id == song.id }) {
+            queue[idx] = alt
+            if idx == currentIndex {
+                playAt(index: idx, seekMs: audio.currentTimeMs, autoPlay: true)
+            }
+        } else {
+            play(songs: [alt], startIndex: 0)
+        }
+        return true
+    }
+
+    func createUserPlaylist(name: String) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        userPlaylists.insert(UserPlaylist(id: UUID().uuidString, name: trimmed, songIds: []), at: 0)
+        saveUserPlaylists()
+    }
+
+    func renameUserPlaylist(id: String, newName: String) {
+        let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let idx = userPlaylists.firstIndex(where: { $0.id == id }) else { return }
+        userPlaylists[idx].name = trimmed
+        saveUserPlaylists()
+    }
+
+    func deleteUserPlaylist(id: String) {
+        userPlaylists.removeAll { $0.id == id }
+        saveUserPlaylists()
+    }
+
+    func addSong(_ song: Song, toPlaylist id: String) {
+        guard let idx = userPlaylists.firstIndex(where: { $0.id == id }) else { return }
+        if !userPlaylists[idx].songIds.contains(song.id) {
+            userPlaylists[idx].songIds.append(song.id)
+            saveUserPlaylists()
+        }
+    }
+
+    func songs(forPlaylist playlist: UserPlaylist) -> [Song] {
+        let all = localSongs + favoriteSongs + recentSongs + recommendedSongs + qqRecommendedSongs
+        let map = Dictionary(all.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return playlist.songIds.compactMap { map[$0] }
+    }
+
+    func toggleBlockSong(_ song: Song) {
+        if blockedSongIds.contains(song.id) {
+            blockedSongIds.remove(song.id)
+        } else {
+            blockedSongIds.insert(song.id)
+        }
+        UserDefaults.standard.set(Array(blockedSongIds), forKey: "clio.blockedSongs")
+    }
+
+    private func userPlaylistsURL() -> URL {
+        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("user_playlists.json")
+    }
+
+    private func saveUserPlaylists() {
+        if let data = try? JSONEncoder().encode(userPlaylists) {
+            try? data.write(to: userPlaylistsURL(), options: .atomic)
+        }
+    }
+
+    func loadUserPlaylistsAndBlocked() {
+        if let data = try? Data(contentsOf: userPlaylistsURL()),
+           let list = try? JSONDecoder().decode([UserPlaylist].self, from: data) {
+            userPlaylists = list
+        }
+        blockedSongIds = Set(UserDefaults.standard.stringArray(forKey: "clio.blockedSongs") ?? [])
     }
 
     // MARK: - Search

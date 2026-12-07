@@ -36,6 +36,9 @@ enum StreamQuality: String, Codable, CaseIterable, Identifiable {
     case exhigh
     case lossless
     case hires
+    case jyeffect
+    case sky
+    case jymaster
 
     var id: String { rawValue }
 
@@ -46,6 +49,22 @@ enum StreamQuality: String, Codable, CaseIterable, Identifiable {
         case .exhigh: return "极高"
         case .lossless: return "无损"
         case .hires: return "Hi-Res"
+        case .jyeffect: return "高清臻音"
+        case .sky: return "沉浸环绕声"
+        case .jymaster: return "超清母带"
+        }
+    }
+
+    var badgeText: String {
+        switch self {
+        case .standard: return "128k"
+        case .higher: return "192k"
+        case .exhigh: return "320k HQ"
+        case .lossless: return "FLAC SQ"
+        case .hires: return "Hi-Res 24bit"
+        case .jyeffect: return "高清臻音"
+        case .sky: return "全景环绕"
+        case .jymaster: return "超清母带"
         }
     }
 
@@ -55,12 +74,12 @@ enum StreamQuality: String, Codable, CaseIterable, Identifiable {
         case .higher: return "192k"
         case .exhigh: return "320k"
         case .lossless: return "flac"
-        case .hires: return "flac24bit"
+        case .hires, .jyeffect, .sky, .jymaster: return "flac24bit"
         }
     }
 
     static func fallbackLadder(from requested: StreamQuality) -> [StreamQuality] {
-        let all: [StreamQuality] = [.hires, .lossless, .exhigh, .higher, .standard]
+        let all: [StreamQuality] = [.jymaster, .sky, .jyeffect, .hires, .lossless, .exhigh, .higher, .standard]
         guard let idx = all.firstIndex(of: requested) else {
             return [.lossless, .exhigh, .higher, .standard]
         }
@@ -94,13 +113,55 @@ struct CloudPlaylist: Identifiable, Codable, Hashable {
     let artworkURL: String
     let provider: MusicProviderKind
     let trackCount: Int
+    var previewTracks: [Song] = []
+
+    enum CodingKeys: String, CodingKey {
+        case id, title, subtitle, artworkURL, provider, trackCount, previewTracks
+    }
+
+    init(
+        id: String,
+        title: String,
+        subtitle: String,
+        artworkURL: String,
+        provider: MusicProviderKind,
+        trackCount: Int,
+        previewTracks: [Song] = []
+    ) {
+        self.id = id
+        self.title = title
+        self.subtitle = subtitle
+        self.artworkURL = artworkURL
+        self.provider = provider
+        self.trackCount = trackCount
+        self.previewTracks = previewTracks
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        title = try c.decode(String.self, forKey: .title)
+        subtitle = try c.decode(String.self, forKey: .subtitle)
+        artworkURL = try c.decode(String.self, forKey: .artworkURL)
+        provider = try c.decode(MusicProviderKind.self, forKey: .provider)
+        trackCount = try c.decode(Int.self, forKey: .trackCount)
+        previewTracks = (try? c.decode([Song].self, forKey: .previewTracks)) ?? []
+    }
 }
 
-struct CloudAccount: Codable {
+struct CloudUserProfile: Codable, Equatable {
     let userId: String
     let nickname: String
+    let signature: String
     let avatarURL: String
-    let cookie: String
+    let provider: MusicProviderKind
+}
+
+struct UserPlaylist: Identifiable, Codable, Hashable {
+    let id: String
+    var name: String
+    var songIds: [String]
+    var createdAt: Date = Date()
 }
 
 struct LyricLine: Identifiable, Hashable {
@@ -120,6 +181,14 @@ enum RepeatMode: Int, Codable {
         case .all: return "repeat"
         case .one: return "repeat.1"
         case .shuffle: return "shuffle"
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .all: return "列表循环"
+        case .one: return "单曲循环"
+        case .shuffle: return "随机播放"
         }
     }
 

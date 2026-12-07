@@ -28,7 +28,7 @@ struct SettingsView: View {
         }
     }
 
-    // MARK: - 外观
+    // MARK: - 外观（1:1 对齐 Android SettingsPages.kt 文案与范围）
     private var appearanceSection: some View {
         ClioSettingsGroup(title: "外观") {
             NavigationLink {
@@ -57,8 +57,8 @@ struct SettingsView: View {
                     NavigationMaterialSettingsView()
                 } label: {
                     ClioSettingsRow(
-                        title: "材质参数调整",
-                        summary: "调整悬浮导航栏透明度、圆角、高光与折射"
+                        title: "底部导航栏材质参数调整",
+                        summary: "独立调节 HyperOS / HarmonyOS / 液态玻璃折射、模糊与高光"
                     )
                 }
                 .buttonStyle(.plain)
@@ -71,12 +71,12 @@ struct SettingsView: View {
                         get: { appState.settings.navigationOffsetPt },
                         set: { v in appState.updateSettings { $0.navigationOffsetPt = v } }
                     ),
-                    range: -8...32
+                    range: -64...96
                 )
             }
 
             Divider().padding(.leading, 16)
-            pickerRow("底部导航栏标签", selection: Binding(
+            pickerRow("底部导航栏标签显示方式", selection: Binding(
                 get: { appState.settings.navigationLabels },
                 set: { v in appState.updateSettings { $0.navigationLabels = v } }
             )) {
@@ -87,7 +87,7 @@ struct SettingsView: View {
 
             Divider().padding(.leading, 16)
             switchRow(
-                title: "预测性返回手势",
+                title: "预测性返回动画",
                 summary: "在支持页面中启用平滑缩放返回过渡",
                 isOn: Binding(
                     get: { appState.settings.predictiveBack },
@@ -98,13 +98,13 @@ struct SettingsView: View {
             if appState.settings.predictiveBack {
                 Divider().padding(.leading, 16)
                 sliderRow(
-                    title: "最大返回进度",
+                    title: "预测性返回动画最大进度",
                     valueText: "\(Int(appState.settings.maxBackProgress * 100))%",
                     value: Binding(
                         get: { appState.settings.maxBackProgress },
                         set: { v in appState.updateSettings { $0.maxBackProgress = v } }
                     ),
-                    range: 0.5...1.0
+                    range: 0.1...1.0
                 )
             }
 
@@ -120,11 +120,11 @@ struct SettingsView: View {
         }
     }
 
-    // MARK: - 功能
+    // MARK: - 功能（1:1 对齐顺序与文案）
     private var featuresSection: some View {
         ClioSettingsGroup(title: "功能") {
             switchRow(
-                title: "彻底关闭云端功能",
+                title: "关闭所有云端功能",
                 summary: "隐藏云端入口，仅作为纯粹的本地音乐播放器使用",
                 isOn: Binding(
                     get: { appState.settings.cloudDisabled },
@@ -132,26 +132,26 @@ struct SettingsView: View {
                 )
             )
 
+            Divider().padding(.leading, 16)
+            NavigationLink {
+                SourcesSettingsView()
+            } label: {
+                ClioSettingsRow(
+                    title: "音源管理",
+                    summary: "平台音源开关与自定义 LX Music (.js) 脚本",
+                    trailingText: appState.lxScriptName.isEmpty ? "内置" : appState.lxScriptName
+                )
+            }
+            .buttonStyle(.plain)
+
             if !appState.settings.cloudDisabled {
                 Divider().padding(.leading, 16)
                 NavigationLink {
                     CloudSettingsView()
                 } label: {
                     ClioSettingsRow(
-                        title: "云端设置",
-                        summary: "账号登录、首页内容、音质缓存与板块排序"
-                    )
-                }
-                .buttonStyle(.plain)
-
-                Divider().padding(.leading, 16)
-                NavigationLink {
-                    SourcesSettingsView()
-                } label: {
-                    ClioSettingsRow(
-                        title: "音源",
-                        summary: "管理自定义 LX Music (.js) 音源脚本",
-                        trailingText: appState.lxScriptName.isEmpty ? "未导入" : appState.lxScriptName
+                        title: "云端",
+                        summary: "账号登录、首页内容、横幅样式、音质缓存与板块排序"
                     )
                 }
                 .buttonStyle(.plain)
@@ -162,15 +162,15 @@ struct SettingsView: View {
                 LocalSettingsView()
             } label: {
                 ClioSettingsRow(
-                    title: "本地设置",
-                    summary: "通过系统文件导入本地音频与管理曲库",
+                    title: "本地",
+                    summary: "首页个人资料、横幅与系统文件音频导入",
                     trailingText: "\(appState.localSongs.count) 首"
                 )
             }
             .buttonStyle(.plain)
 
             Divider().padding(.leading, 16)
-            pickerRow("语言", selection: Binding(
+            pickerRow("选择语言", selection: Binding(
                 get: { appState.settings.language },
                 set: { v in appState.updateSettings { $0.language = v } }
             )) {
@@ -184,8 +184,8 @@ struct SettingsView: View {
                 ArtistAlbumSettingsView()
             } label: {
                 ClioSettingsRow(
-                    title: "艺人 / 专辑",
-                    trailingText: appState.settings.artistSeparator
+                    title: "艺术家与专辑",
+                    summary: "Apple Music 艺术家图片、艺术字与专辑动态封面"
                 )
             }
             .buttonStyle(.plain)
@@ -203,26 +203,26 @@ struct SettingsView: View {
         }
     }
 
-    // MARK: - 播放
+    // MARK: - 播放（1:1 对齐顺序：音效 → 正在播放界面 → 音频 → 定时关闭）
     private var playbackSection: some View {
         ClioSettingsGroup(title: "播放") {
-            NavigationLink {
-                NowPlayingSettingsView()
-            } label: {
-                ClioSettingsRow(
-                    title: "正在播放界面",
-                    trailingText: appState.settings.playerBackground.title
-                )
-            }
-            .buttonStyle(.plain)
-
-            Divider().padding(.leading, 16)
             NavigationLink {
                 AudioEffectsSettingsView()
             } label: {
                 ClioSettingsRow(
                     title: "音效",
                     trailingText: appState.settings.eqPreset.rawValue
+                )
+            }
+            .buttonStyle(.plain)
+
+            Divider().padding(.leading, 16)
+            NavigationLink {
+                NowPlayingSettingsView()
+            } label: {
+                ClioSettingsRow(
+                    title: "正在播放界面",
+                    trailingText: appState.settings.playerBackground.title
                 )
             }
             .buttonStyle(.plain)
