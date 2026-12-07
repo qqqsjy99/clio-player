@@ -124,9 +124,12 @@ private struct PlayerContentStage: View {
                             }
                         }
                     }
+                    .frame(width: geo.size.width)
                     .offset(y: max(0, dismissDragY))
                 }
             }
+            .frame(width: geo.size.width, height: geo.size.height)
+            .clipped()
             .contentShape(Rectangle())
             .onTapGesture {
                 if controlsHiddenByImmerse {
@@ -256,39 +259,54 @@ private struct PlayerContentStage: View {
         }
     }
 
-    // MARK: - 3D Coverflow 封面舞台
+    // MARK: - 3D Coverflow 封面舞台（自动居中当前曲目 + 严格约束宽度防溢出）
     private func coverflowStage(size: CGFloat) -> some View {
         let items = appState.queue.isEmpty ? [song] : appState.queue
-        return ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: -28) {
-                ForEach(Array(items.enumerated()), id: \.element.id) { idx, item in
-                    let isCurrent = idx == appState.currentIndex || (appState.queue.isEmpty && item.id == song.id)
-                    Button {
-                        if !isCurrent {
-                            appState.playAt(index: idx)
+        return GeometryReader { stageGeo in
+            ScrollViewReader { proxy in
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: -20) {
+                        ForEach(Array(items.enumerated()), id: \.element.id) { idx, item in
+                            let isCurrent = idx == appState.currentIndex || (appState.queue.isEmpty && item.id == song.id)
+                            Button {
+                                if !isCurrent {
+                                    appState.playAt(index: idx)
+                                }
+                            } label: {
+                                CoverArtworkView(
+                                    urlString: item.artworkURL,
+                                    size: isCurrent ? size * 0.86 : size * 0.66,
+                                    cornerRadius: CGFloat(appState.settings.coverCornerRadius)
+                                )
+                                .rotation3DEffect(
+                                    .degrees(idx < appState.currentIndex ? 24 : (idx > appState.currentIndex ? -24 : 0)),
+                                    axis: (x: 0, y: 1, z: 0),
+                                    perspective: 0.55
+                                )
+                                .scaleEffect(isCurrent ? 1.0 : 0.86)
+                                .opacity(isCurrent ? 1.0 : 0.72)
+                                .shadow(color: .black.opacity(isCurrent ? 0.42 : 0.22), radius: isCurrent ? 22 : 10, y: 10)
+                                .animation(ClioSpring.bouncy, value: appState.currentIndex)
+                            }
+                            .buttonStyle(.plain)
+                            .id(idx)
                         }
-                    } label: {
-                        CoverArtworkView(
-                            urlString: item.artworkURL,
-                            size: isCurrent ? size * 0.88 : size * 0.68,
-                            cornerRadius: CGFloat(appState.settings.coverCornerRadius)
-                        )
-                        .rotation3DEffect(
-                            .degrees(idx < appState.currentIndex ? 26 : (idx > appState.currentIndex ? -26 : 0)),
-                            axis: (x: 0, y: 1, z: 0),
-                            perspective: 0.55
-                        )
-                        .scaleEffect(isCurrent ? 1.0 : 0.86)
-                        .opacity(isCurrent ? 1.0 : 0.72)
-                        .shadow(color: .black.opacity(isCurrent ? 0.42 : 0.22), radius: isCurrent ? 22 : 10, y: 10)
-                        .animation(ClioSpring.bouncy, value: appState.currentIndex)
                     }
-                    .buttonStyle(.plain)
+                    .padding(.horizontal, max(24, (stageGeo.size.width - size * 0.86) / 2))
+                    .padding(.vertical, 16)
+                }
+                .onAppear {
+                    proxy.scrollTo(max(0, appState.currentIndex), anchor: .center)
+                }
+                .onChange(of: appState.currentIndex) { newIdx in
+                    withAnimation(ClioSpring.snappy) {
+                        proxy.scrollTo(newIdx, anchor: .center)
+                    }
                 }
             }
-            .padding(.horizontal, 42)
-            .padding(.vertical, 20)
         }
+        .frame(maxWidth: .infinity)
+        .clipped()
     }
 
     // MARK: - 平铺封面墙舞台

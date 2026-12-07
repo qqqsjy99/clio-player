@@ -343,6 +343,8 @@ struct FluidArtworkBackground: View {
                     endPoint: .bottom
                 )
             }
+            .frame(width: geo.size.width, height: geo.size.height)
+            .clipped()
             .animation(.easeInOut(duration: 0.9), value: palette)
         }
         .ignoresSafeArea()
