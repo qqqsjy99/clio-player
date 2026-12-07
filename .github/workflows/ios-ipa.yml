@@ -1,0 +1,50 @@
+name: Build iOS Unsigned IPA
+
+on:
+  push:
+    branches:
+      - ios
+  workflow_dispatch:
+
+jobs:
+  build-ipa:
+    runs-on: macos-15
+    steps:
+      - name: Checkout iOS source
+        uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: |
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Build unsigned iOS app
+        run: |
+          xcodebuild \
+            -project ClioPlayer.xcodeproj \
+            -scheme ClioPlayer \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            clean build
+
+      - name: Package IPA
+        run: |
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/ClioPlayer.app Payload/
+          zip -qry ClioPlayer-1.0.28-unsigned.ipa Payload
+          ls -lh ClioPlayer-1.0.28-unsigned.ipa
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ClioPlayer-1.0.28-unsigned-ipa
+          path: ClioPlayer-1.0.28-unsigned.ipa
+          retention-days: 30

@@ -1,0 +1,12 @@
+{
+  "images" : [
+    {
+      "filename" : "qr_donate_wechat.png",
+      "idiom" : "universal"
+    }
+  ],
+  "info" : {
+    "author" : "xcode",
+    "version" : 1
+  }
+}

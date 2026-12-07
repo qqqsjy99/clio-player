@@ -1,0 +1,527 @@
+import Foundation
+
+final class CloudMusicService {
+    static let shared = CloudMusicService()
+
+    private let session: URLSession = {
+        let config = URLSessionConfiguration.default
+        config.timeoutIntervalForRequest = 10
+        config.timeoutIntervalForResource = 20
+        return URLSession(configuration: config)
+    }()
+
+    private let probeSession: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = 2.5
+        config.timeoutIntervalForResource = 3.0
+        return URLSession(configuration: config)
+    }()
+
+    // MARK: - Home Data
+
+    func fetchNeteaseHome(cookie: String) async -> (playlists: [CloudPlaylist], newSongs: [Song]) {
+        async let playlistsTask = fetchNeteaseRecommendedPlaylists(cookie: cookie)
+        async let songsTask = fetchNeteaseNewSongs(cookie: cookie)
+        return await (playlistsTask, songsTask)
+    }
+
+    func fetchNeteaseRecommendedPlaylists(cookie: String) async -> [CloudPlaylist] {
+        guard let url = URL(string: "https://music.163.com/api/personalized/playlist?limit=12") else { return [] }
+        var req = URLRequest(url: url)
+        req.setValue("https://music.163.com/", forHTTPHeaderField: "Referer")
+        if !cookie.isEmpty { req.setValue(cookie, forHTTPHeaderField: "Cookie") }
+        guard let (data, _) = try? await session.data(for: req),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let list = json["result"] as? [[String: Any]] else { return [] }
+        return list.compactMap { item in
+            guard let id = item["id"] as? Int64 ?? (item["id"] as? Int).map(Int64.init),
+                  let name = item["name"] as? String else { return nil }
+            let pic = (item["picUrl"] as? String ?? "").httpsURL
+            let count = item["trackCount"] as? Int ?? 0
+            return CloudPlaylist(
+                id: "netease:\(id)",
+                title: name,
+                subtitle: item["copywriter"] as? String ?? "网易云歌单",
+                artworkURL: pic,
+                provider: .netease,
+                trackCount: count
+            )
+        }
+    }
+
+    func fetchNeteaseNewSongs(cookie: String) async -> [Song] {
+        guard let url = URL(string: "https://music.163.com/api/personalized/newsong?limit=15") else { return [] }
+        var req = URLRequest(url: url)
+        req.setValue("https://music.163.com/", forHTTPHeaderField: "Referer")
+        if !cookie.isEmpty { req.setValue(cookie, forHTTPHeaderField: "Cookie") }
+        guard let (data, _) = try? await session.data(for: req),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let list = json["result"] as? [[String: Any]] else { return [] }
+        return list.compactMap { item in
+            guard let song = item["song"] as? [String: Any],
+                  let id = song["id"] as? Int64 ?? (song["id"] as? Int).map(Int64.init),
+                  let name = song["name"] as? String else { return nil }
+            let artists = (song["artists"] as? [[String: Any]] ?? [])
+                .compactMap { $0["name"] as? String }.joined(separator: " / ")
+            let albumObj = song["album"] as? [String: Any]
+            let album = albumObj?["name"] as? String ?? ""
+            let pic = (item["picUrl"] as? String ?? albumObj?["picUrl"] as? String ?? "").httpsURL
+            let dur = song["duration"] as? Int64 ?? Int64(song["duration"] as? Int ?? 0)
+            return Song(
+                id: "netease:\(id)",
+                trackId: "\(id)",
+                title: name,
+                artist: artists,
+                album: album,
+                durationMs: dur,
+                artworkURL: pic,
+                provider: .netease,
+                localFileName: nil
+            )
+        }
+    }
+
+    func fetchPlaylistSongs(playlist: CloudPlaylist, cookie: String) async -> [Song] {
+        guard playlist.provider == .netease else { return [] }
+        let rawId = playlist.id.replacingOccurrences(of: "netease:", with: "")
+        guard let url = URL(string: "https://music.163.com/api/v6/playlist/detail?id=\(rawId)&n=100") else { return [] }
+        var req = URLRequest(url: url)
+        req.setValue("https://music.163.com/", forHTTPHeaderField: "Referer")
+        if !cookie.isEmpty { req.setValue(cookie, forHTTPHeaderField: "Cookie") }
+        guard let (data, _) = try? await session.data(for: req),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let pl = json["playlist"] as? [String: Any],
+              let tracks = pl["tracks"] as? [[String: Any]] else { return [] }
+        return tracks.compactMap(parseNeteaseTrack)
+    }
+
+    // MARK: - Search
+
+    func search(query: String, scope: SearchScope, cookieNetease: String, cookieQq: String) async -> [Song] {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return [] }
+
+        switch scope {
+        case .netease:
+            return await searchNetease(query: trimmed, cookie: cookieNetease, limit: 25)
+        case .qq:
+            return await searchQq(query: trimmed, cookie: cookieQq, limit: 25)
+        case .kuwo:
+            return await searchKuwo(query: trimmed, limit: 25)
+        case .kugou:
+            return await searchKugou(query: trimmed, limit: 25)
+        case .all:
+            async let ne = searchNetease(query: trimmed, cookie: cookieNetease, limit: 8)
+            async let qq = searchQq(query: trimmed, cookie: cookieQq, limit: 8)
+            async let kw = searchKuwo(query: trimmed, limit: 8)
+            async let kg = searchKugou(query: trimmed, limit: 8)
+            let results = await [ne, qq, kw, kg]
+            return results.flatMap { $0 }
+        }
+    }
+
+    func searchNetease(query: String, cookie: String, limit: Int = 20) async -> [Song] {
+        guard let encoded = query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+              let url = URL(string: "https://music.163.com/api/cloudsearch/pc?s=\(encoded)&type=1&offset=0&limit=\(limit)") else { return [] }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("https://music.163.com/", forHTTPHeaderField: "Referer")
+        if !cookie.isEmpty { req.setValue(cookie, forHTTPHeaderField: "Cookie") }
+        guard let (data, _) = try? await session.data(for: req),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let res = json["result"] as? [String: Any],
+              let songs = res["songs"] as? [[String: Any]] else { return [] }
+        return songs.compactMap(parseNeteaseTrack)
+    }
+
+    func searchQq(query: String, cookie: String, limit: Int = 20) async -> [Song] {
+        guard let url = URL(string: "https://u.y.qq.com/cgi-bin/musicu.fcg") else { return [] }
+        let payload: [String: Any] = [
+            "comm": ["ct": 11, "cv": "1003006", "v": "1003006"],
+            "req": [
+                "module": "music.search.SearchCgiService",
+                "method": "DoSearchForQQMusicDesktop",
+                "param": [
+                    "query": query,
+                    "num_per_page": limit,
+                    "page_num": 1,
+                    "search_type": 0
+                ]
+            ]
+        ]
+        guard let body = try? JSONSerialization.data(withJSONObject: payload) else { return [] }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.httpBody = body
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue("https://y.qq.com/", forHTTPHeaderField: "Referer")
+        if !cookie.isEmpty { req.setValue(cookie, forHTTPHeaderField: "Cookie") }
+
+        guard let (data, _) = try? await session.data(for: req),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let r = json["req"] as? [String: Any],
+              let d = r["data"] as? [String: Any],
+              let bodyObj = d["body"] as? [String: Any],
+              let songObj = bodyObj["song"] as? [String: Any],
+              let list = songObj["list"] as? [[String: Any]] else { return [] }
+
+        return list.compactMap { item in
+            guard let mid = item["mid"] as? String, !mid.isEmpty,
+                  let title = item["name"] as? String ?? item["title"] as? String else { return nil }
+            let singers = (item["singer"] as? [[String: Any]] ?? [])
+                .compactMap { $0["name"] as? String }.joined(separator: " / ")
+            let albumObj = item["album"] as? [String: Any]
+            let album = albumObj?["name"] as? String ?? ""
+            let albumMid = albumObj?["mid"] as? String ?? ""
+            let pic = albumMid.isEmpty ? "" : "https://y.qq.com/music/photo_new/T002R500x500M000\(albumMid).jpg"
+            let interval = Int64(item["interval"] as? Int ?? 0) * 1000
+            return Song(
+                id: "qq:\(mid)",
+                trackId: mid,
+                title: title,
+                artist: singers,
+                album: album,
+                durationMs: interval,
+                artworkURL: pic,
+                provider: .qq,
+                localFileName: nil
+            )
+        }
+    }
+
+    func searchKuwo(query: String, limit: Int = 20) async -> [Song] {
+        guard let encoded = query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+              let url = URL(string: "https://search.kuwo.cn/r.s?all=\(encoded)&ft=music&itemset=web_2013&client=kt&pn=0&rn=\(limit)&rformat=json&encoding=utf8") else { return [] }
+        var req = URLRequest(url: url)
+        req.setValue("https://www.kuwo.cn/", forHTTPHeaderField: "Referer")
+        req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)", forHTTPHeaderField: "User-Agent")
+
+        guard let (data, _) = try? await session.data(for: req),
+              let rawStr = String(data: data, encoding: .utf8) else { return [] }
+        // Kuwo r.s often uses single quotes; normalize carefully if needed, or try JSONSerialization
+        let jsonData = rawStr.data(using: .utf8) ?? data
+        var parsed = try? JSONSerialization.jsonObject(with: jsonData) as? [String: Any]
+        if parsed == nil {
+            let fixed = rawStr.replacingOccurrences(of: "'", with: "\"")
+            if let d = fixed.data(using: .utf8) {
+                parsed = try? JSONSerialization.jsonObject(with: d) as? [String: Any]
+            }
+        }
+        guard let abslist = parsed?["abslist"] as? [[String: Any]] else { return [] }
+
+        var rawTracks: [(Song, String, String)] = []
+        for item in abslist {
+            guard let rid = item["MUSICRID"] as? String, !rid.isEmpty,
+                  let name = (item["NAME"] as? String ?? item["SONGNAME"] as? String)?.kuwoDecoded, !name.isEmpty else { continue }
+            let numericId = rid.components(separatedBy: "_").last ?? rid
+            let artist = (item["ARTIST"] as? String ?? "").kuwoDecoded.replacingOccurrences(of: "&amp;", with: "&")
+            let album = (item["ALBUM"] as? String ?? "").kuwoDecoded
+            let dur = Int64(Int(item["DURATION"] as? String ?? "0") ?? (item["DURATION"] as? Int ?? 0)) * 1000
+            let albumCover = normalizeKuwoArtwork(item["web_albumpic_short"] as? String ?? "", prefix: "https://img2.kuwo.cn/star/albumcover/")
+            let artistCover = normalizeKuwoArtwork(item["web_artistpic_short"] as? String ?? "", prefix: "https://img1.kuwo.cn/star/starheads/")
+            let mvCover = (item["hts_MVPIC"] as? String ?? "").httpsURL
+            let initialArt = !albumCover.isEmpty ? albumCover : (!artistCover.isEmpty ? artistCover : mvCover)
+            let song = Song(
+                id: "kuwo:\(numericId)",
+                trackId: numericId,
+                title: name,
+                artist: artist,
+                album: album,
+                durationMs: dur,
+                artworkURL: initialArt,
+                provider: .kuwo,
+                localFileName: nil
+            )
+            rawTracks.append((song, artistCover, mvCover))
+        }
+
+        return await withTaskGroup(of: (Int, Song).self) { group in
+            for (idx, entry) in rawTracks.enumerated() {
+                group.addTask {
+                    let (song, artistCover, mvCover) = entry
+                    let candidates = [song.artworkURL, artistCover, mvCover].filter { !$0.isEmpty }
+                    if candidates.count <= 1 { return (idx, song) }
+                    for urlStr in candidates {
+                        if await self.isURLReachable(urlStr) {
+                            let updated = Song(
+                                id: song.id,
+                                trackId: song.trackId,
+                                title: song.title,
+                                artist: song.artist,
+                                album: song.album,
+                                durationMs: song.durationMs,
+                                artworkURL: urlStr,
+                                provider: song.provider,
+                                localFileName: nil
+                            )
+                            return (idx, updated)
+                        }
+                    }
+                    return (idx, song)
+                }
+            }
+            var result = Array(repeating: rawTracks[0].0, count: rawTracks.count)
+            for await (idx, song) in group {
+                result[idx] = song
+            }
+            return result
+        }
+    }
+
+    func searchKugou(query: String, limit: Int = 20) async -> [Song] {
+        guard let encoded = query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+              let url = URL(string: "https://mobilesearch.kugou.com/api/v3/search/song?keyword=\(encoded)&page=1&pagesize=\(limit)&showtype=1") else { return [] }
+        guard let (data, _) = try? await session.data(for: url),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let d = json["data"] as? [String: Any],
+              let info = d["info"] as? [[String: Any]] else { return [] }
+
+        return info.compactMap { item in
+            guard let hash = item["hash"] as? String, !hash.isEmpty,
+                  let title = item["songname"] as? String, !title.isEmpty else { return nil }
+            let artist = item["singername"] as? String ?? ""
+            let album = item["album_name"] as? String ?? ""
+            let dur = Int64(item["duration"] as? Int ?? 0) * 1000
+            let rawArt = (item["album_img"] as? String ?? item["img"] as? String ?? "")
+                .replacingOccurrences(of: "{size}", with: "400").httpsURL
+            return Song(
+                id: "kugou:\(hash)",
+                trackId: hash,
+                title: title,
+                artist: artist,
+                album: album,
+                durationMs: dur,
+                artworkURL: rawArt,
+                provider: .kugou,
+                localFileName: nil
+            )
+        }
+    }
+
+    // MARK: - Stream Resolution with Fast Auto-Fallback
+
+    func resolvePlayableStream(
+        for song: Song,
+        requestedQuality: StreamQuality,
+        neteaseCookie: String
+    ) async -> (url: URL, actualQuality: StreamQuality)? {
+        if song.isLocal {
+            if let fileURL = LocalLibraryManager.shared.localFileURL(for: song) {
+                return (fileURL, .lossless)
+            }
+            return nil
+        }
+
+        for tryQuality in StreamQuality.fallbackLadder(from: requestedQuality) {
+            if LxSourceEngine.shared.supports(provider: song.provider),
+               let lxUrl = await LxSourceEngine.shared.resolveStreamURL(song: song, quality: tryQuality),
+               await isPlayableAudioURL(lxUrl),
+               let parsed = URL(string: lxUrl) {
+                return (parsed, tryQuality)
+            }
+
+            if song.provider == .netease,
+               let neUrl = await resolveNeteaseDirect(trackId: song.trackId, quality: tryQuality, cookie: neteaseCookie),
+               await isPlayableAudioURL(neUrl),
+               let parsed = URL(string: neUrl) {
+                return (parsed, tryQuality)
+            }
+
+            if song.provider == .kuwo,
+               let kwUrl = await resolveKuwoPublic(rid: song.trackId),
+               await isPlayableAudioURL(kwUrl),
+               let parsed = URL(string: kwUrl) {
+                return (parsed, .standard)
+            }
+        }
+
+        // Cross-platform metadata fallback if primary platform failed everywhere
+        let fallbackProviders: [SearchScope] = [.netease, .qq, .kuwo, .kugou].filter { $0.rawValue != song.provider.rawValue }
+        for scope in fallbackProviders {
+            let candidates = await search(query: "\(song.title) \(song.artist)", scope: scope, cookieNetease: neteaseCookie, cookieQq: "")
+            if let match = candidates.first {
+                for tryQuality in [StreamQuality.lossless, .standard] {
+                    if LxSourceEngine.shared.supports(provider: match.provider),
+                       let lxUrl = await LxSourceEngine.shared.resolveStreamURL(song: match, quality: tryQuality),
+                       await isPlayableAudioURL(lxUrl),
+                       let parsed = URL(string: lxUrl) {
+                        return (parsed, tryQuality)
+                    }
+                    if match.provider == .netease,
+                       let neUrl = await resolveNeteaseDirect(trackId: match.trackId, quality: tryQuality, cookie: neteaseCookie),
+                       await isPlayableAudioURL(neUrl),
+                       let parsed = URL(string: neUrl) {
+                        return (parsed, tryQuality)
+                    }
+                }
+            }
+        }
+        return nil
+    }
+
+    private func resolveNeteaseDirect(trackId: String, quality: StreamQuality, cookie: String) async -> String? {
+        let br: Int
+        switch quality {
+        case .standard: br = 128000
+        case .higher: br = 192000
+        case .exhigh: br = 320000
+        case .lossless, .hires: br = 999000
+        }
+        guard let url = URL(string: "https://music.163.com/api/song/enhance/player/url?ids=[\(trackId)]&br=\(br)") else { return nil }
+        var req = URLRequest(url: url)
+        req.setValue("https://music.163.com/", forHTTPHeaderField: "Referer")
+        if !cookie.isEmpty { req.setValue(cookie, forHTTPHeaderField: "Cookie") }
+        guard let (data, _) = try? await session.data(for: req),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let list = json["data"] as? [[String: Any]],
+              let first = list.first,
+              let streamUrl = first["url"] as? String,
+              streamUrl.hasPrefix("http") else { return nil }
+        if first["freeTrialInfo"] != nil && !(first["freeTrialInfo"] is NSNull) {
+            return nil
+        }
+        return streamUrl.httpsURL
+    }
+
+    private func resolveKuwoPublic(rid: String) async -> String? {
+        let clean = rid.hasPrefix("MUSIC_") ? rid : "MUSIC_\(rid)"
+        guard let url = URL(string: "https://antiserver.kuwo.cn/anti.s?type=convert_url&format=mp3&response=url&rid=\(clean)") else { return nil }
+        var req = URLRequest(url: url)
+        req.setValue("https://www.kuwo.cn/", forHTTPHeaderField: "Referer")
+        guard let (data, _) = try? await session.data(for: req),
+              let body = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
+              body.hasPrefix("http") else { return nil }
+        return body.httpsURL
+    }
+
+    // MARK: - Lyrics
+
+    func fetchLyrics(for song: Song) async -> [LyricLine] {
+        guard song.provider == .netease,
+              let url = URL(string: "https://music.163.com/api/song/lyric?id=\(song.trackId)&lv=1&tv=1") else {
+            return []
+        }
+        var req = URLRequest(url: url)
+        req.setValue("https://music.163.com/", forHTTPHeaderField: "Referer")
+        guard let (data, _) = try? await session.data(for: req),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return [] }
+        let lrcText = (json["lrc"] as? [String: Any])?["lyric"] as? String ?? ""
+        let tlyricText = (json["tlyric"] as? [String: Any])?["lyric"] as? String ?? ""
+        return parseLRC(lrcText, translation: tlyricText)
+    }
+
+    private func parseLRC(_ lrc: String, translation: String) -> [LyricLine] {
+        let transMap = parseLRCMap(translation)
+        var lines: [LyricLine] = []
+        let pattern = #"\[(\d{2}):(\d{2})(?:\.(\d{2,3}))?\](.*)"#
+        let regex = try? NSRegularExpression(pattern: pattern)
+        for rawLine in lrc.components(separatedBy: .newlines) {
+            let ns = rawLine as NSString
+            guard let match = regex?.firstMatch(in: rawLine, range: NSRange(location: 0, length: ns.length)) else { continue }
+            let min = Int64(ns.substring(with: match.range(at: 1))) ?? 0
+            let sec = Int64(ns.substring(with: match.range(at: 2))) ?? 0
+            let msStr = match.range(at: 3).location != NSNotFound ? ns.substring(with: match.range(at: 3)) : "0"
+            let msVal = Int64(msStr) ?? 0
+            let ms = msStr.count == 2 ? msVal * 10 : msVal
+            let timeMs = (min * 60 + sec) * 1000 + ms
+            let text = ns.substring(with: match.range(at: 4)).trimmingCharacters(in: .whitespaces)
+            if !text.isEmpty {
+                lines.append(LyricLine(timeMs: timeMs, text: text, translation: transMap[timeMs]))
+            }
+        }
+        return lines.sorted { $0.timeMs < $1.timeMs }
+    }
+
+    private func parseLRCMap(_ lrc: String) -> [Int64: String] {
+        var map: [Int64: String] = [:]
+        let pattern = #"\[(\d{2}):(\d{2})(?:\.(\d{2,3}))?\](.*)"#
+        let regex = try? NSRegularExpression(pattern: pattern)
+        for rawLine in lrc.components(separatedBy: .newlines) {
+            let ns = rawLine as NSString
+            guard let match = regex?.firstMatch(in: rawLine, range: NSRange(location: 0, length: ns.length)) else { continue }
+            let min = Int64(ns.substring(with: match.range(at: 1))) ?? 0
+            let sec = Int64(ns.substring(with: match.range(at: 2))) ?? 0
+            let msStr = match.range(at: 3).location != NSNotFound ? ns.substring(with: match.range(at: 3)) : "0"
+            let msVal = Int64(msStr) ?? 0
+            let ms = msStr.count == 2 ? msVal * 10 : msVal
+            let timeMs = (min * 60 + sec) * 1000 + ms
+            let text = ns.substring(with: match.range(at: 4)).trimmingCharacters(in: .whitespaces)
+            if !text.isEmpty { map[timeMs] = text }
+        }
+        return map
+    }
+
+    // MARK: - Helpers
+
+    private func parseNeteaseTrack(_ item: [String: Any]) -> Song? {
+        guard let id = item["id"] as? Int64 ?? (item["id"] as? Int).map(Int64.init),
+              let name = item["name"] as? String else { return nil }
+        let artists = ((item["ar"] ?? item["artists"]) as? [[String: Any]] ?? [])
+            .compactMap { $0["name"] as? String }.joined(separator: " / ")
+        let albumObj = (item["al"] ?? item["album"]) as? [String: Any]
+        let album = albumObj?["name"] as? String ?? ""
+        let pic = (albumObj?["picUrl"] as? String ?? "").httpsURL
+        let dur = item["dt"] as? Int64 ?? Int64(item["dt"] as? Int ?? item["duration"] as? Int ?? 0)
+        return Song(
+            id: "netease:\(id)",
+            trackId: "\(id)",
+            title: name,
+            artist: artists,
+            album: album,
+            durationMs: dur,
+            artworkURL: pic,
+            provider: .netease,
+            localFileName: nil
+        )
+    }
+
+    private func normalizeKuwoArtwork(_ raw: String, prefix: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "" }
+        if trimmed.hasPrefix("http://") || trimmed.hasPrefix("https://") {
+            return trimmed.httpsURL
+        }
+        var clean = trimmed.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        if clean.hasPrefix("120/") {
+            clean = "500/" + clean.dropFirst(4)
+        }
+        return prefix + clean
+    }
+
+    private func isURLReachable(_ urlString: String) async -> Bool {
+        guard let url = URL(string: urlString) else { return false }
+        var req = URLRequest(url: url)
+        req.httpMethod = "HEAD"
+        guard let (_, resp) = try? await probeSession.data(for: req),
+              let http = resp as? HTTPURLResponse else { return false }
+        return (200...299).contains(http.statusCode)
+    }
+
+    private func isPlayableAudioURL(_ urlString: String) async -> Bool {
+        guard let url = URL(string: urlString) else { return false }
+        var req = URLRequest(url: url)
+        req.setValue("bytes=0-0", forHTTPHeaderField: "Range")
+        guard let (_, resp) = try? await probeSession.data(for: req),
+              let http = resp as? HTTPURLResponse,
+              (200...299).contains(http.statusCode) else { return false }
+        let ct = (http.value(forHTTPHeaderField: "Content-Type") ?? "").lowercased()
+        return !ct.hasPrefix("text/html") && !ct.hasPrefix("application/json") && !ct.hasPrefix("text/plain")
+    }
+}
+
+private extension String {
+    var httpsURL: String {
+        hasPrefix("http://") ? "https://" + dropFirst(7) : self
+    }
+
+    var kuwoDecoded: String {
+        let plusFixed = replacingOccurrences(of: "+", with: "%2B")
+        let decoded = plusFixed.removingPercentEncoding ?? self
+        return decoded
+            .replacingOccurrences(of: "&nbsp;", with: " ")
+            .replacingOccurrences(of: "&amp;", with: "&")
+            .replacingOccurrences(of: "&quot;", with: "\"")
+            .replacingOccurrences(of: "&#39;", with: "'")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+}

@@ -1,0 +1,33 @@
+name: ClioPlayer
+options:
+  bundleIdPrefix: btm.m.auraplayer
+  deploymentTarget:
+    iOS: "16.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "5.9"
+    PRODUCT_NAME: ClioPlayer
+    MARKETING_VERSION: "1.0.28"
+    CURRENT_PROJECT_VERSION: "1010070"
+    CODE_SIGNING_ALLOWED: "NO"
+    CODE_SIGNING_REQUIRED: "NO"
+    CODE_SIGN_IDENTITY: ""
+targets:
+  ClioPlayer:
+    type: application
+    platform: iOS
+    sources:
+      - path: ClioPlayer
+        excludes:
+          - Info.plist
+    resources:
+      - path: ClioPlayer/Resources/Assets.xcassets
+    settings:
+      base:
+        INFOPLIST_FILE: ClioPlayer/Info.plist
+        PRODUCT_BUNDLE_IDENTIFIER: btm.m.auraplayer.ios
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        TARGETED_DEVICE_FAMILY: "1,2"
+        ENABLE_BITCODE: "NO"
+        DEAD_CODE_STRIPPING: "YES"
