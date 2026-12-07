@@ -16,7 +16,6 @@ struct ClioPlayerApp: App {
                     await appState.bootstrap()
                 }
         }
-        .defaultSize(width: 402, height: 874)
     }
 
     private func configurePhonePreviewWindow() {
@@ -24,8 +23,14 @@ struct ClioPlayerApp: App {
         DispatchQueue.main.async {
             for scene in UIApplication.shared.connectedScenes {
                 guard let windowScene = scene as? UIWindowScene else { continue }
+                let phoneSize = CGSize(width: 402, height: 874)
                 windowScene.sizeRestrictions?.minimumSize = CGSize(width: 390, height: 760)
                 windowScene.sizeRestrictions?.maximumSize = CGSize(width: 430, height: 932)
+                if let win = windowScene.windows.first {
+                    let origin = win.frame.origin
+                    let rect = CGRect(origin: origin, size: phoneSize)
+                    windowScene.requestGeometryUpdate(.Mac(systemFrame: rect)) { _ in }
+                }
                 if let titlebar = windowScene.titlebar {
                     titlebar.titleVisibility = .hidden
                 }
