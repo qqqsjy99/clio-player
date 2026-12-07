@@ -475,6 +475,10 @@ final class AppState: ObservableObject {
         }
     }
 
+    func importLocalAudio(urls: [URL]) {
+        Task { await importLocalFiles(urls) }
+    }
+
     func importLocalFiles(_ urls: [URL]) async {
         let added = await LocalLibraryManager.shared.importFiles(urls)
         let existingIds = Set(localSongs.map(\.id))

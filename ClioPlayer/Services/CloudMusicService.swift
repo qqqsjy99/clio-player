@@ -365,7 +365,7 @@ final class CloudMusicService {
         case .standard: br = 128000
         case .higher: br = 192000
         case .exhigh: br = 320000
-        case .lossless, .hires: br = 999000
+        case .lossless, .hires, .jyeffect, .sky, .jymaster: br = 999000
         }
         guard let url = URL(string: "https://music.163.com/api/song/enhance/player/url?ids=[\(trackId)]&br=\(br)") else { return nil }
         var req = URLRequest(url: url)
