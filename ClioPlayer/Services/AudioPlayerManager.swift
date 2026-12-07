@@ -11,6 +11,7 @@ final class AudioPlayerManager: ObservableObject {
     @Published var activeQuality: StreamQuality = .lossless
 
     private let player = AVPlayer()
+    private var playbackRate: Float = 1.0
     private var timeObserver: Any?
     private var endObserver: Any?
     private var statusObserver: NSKeyValueObservation?
@@ -40,6 +41,7 @@ final class AudioPlayerManager: ObservableObject {
         }
         if autoPlay {
             player.play()
+            player.rate = playbackRate
             isPlaying = true
         } else {
             player.pause()
@@ -48,12 +50,21 @@ final class AudioPlayerManager: ObservableObject {
         updateNowPlayingInfo(song: song)
     }
 
+    func setPlaybackRate(_ rate: Float) {
+        playbackRate = max(0.5, min(2.0, rate))
+        if isPlaying {
+            player.rate = playbackRate
+        }
+        updatePlaybackRateInNowPlaying()
+    }
+
     func togglePlayPause() {
         if isPlaying {
             player.pause()
             isPlaying = false
         } else {
             player.play()
+            player.rate = playbackRate
             isPlaying = true
         }
         updatePlaybackRateInNowPlaying()

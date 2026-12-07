@@ -4,6 +4,9 @@ import SwiftUI
 @MainActor
 final class AppState: ObservableObject {
     @Published var audio = AudioPlayerManager()
+    @Published var settings: AuraSettings = AuraSettings.load()
+    @Published var sleepRemainingSeconds: Int = 0
+    private var sleepTimerTask: Task<Void, Never>?
 
     // Home & Cloud
     @Published var recommendedPlaylists: [CloudPlaylist] = []
@@ -60,6 +63,10 @@ final class AppState: ObservableObject {
         }
         let favs = UserDefaults.standard.stringArray(forKey: "clio.favorites") ?? []
         favoriteIds = Set(favs)
+        if let scope = SearchScope(rawValue: settings.cloudDefaultSearchScope) {
+            searchScope = scope
+        }
+        audio.setPlaybackRate(Float(settings.playbackSpeed))
 
         audio.onTrackEnded = { [weak self] in
             self?.handleTrackEnded()
@@ -70,6 +77,41 @@ final class AppState: ObservableObject {
         audio.onPreviousCommand = { [weak self] in
             self?.playPrevious()
         }
+    }
+
+    func updateSettings(_ mutate: (inout AuraSettings) -> Void) {
+        var next = settings
+        mutate(&next)
+        settings = next
+        next.save()
+        audio.setPlaybackRate(Float(next.playbackSpeed))
+        if let scope = SearchScope(rawValue: next.cloudDefaultSearchScope) {
+            searchScope = scope
+        }
+    }
+
+    func setSleepTimer(minutes: Int) {
+        sleepTimerTask?.cancel()
+        if minutes <= 0 {
+            sleepRemainingSeconds = 0
+            return
+        }
+        sleepRemainingSeconds = minutes * 60
+        sleepTimerTask = Task {
+            while sleepRemainingSeconds > 0 && !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                guard !Task.isCancelled else { return }
+                sleepRemainingSeconds -= 1
+            }
+            if !Task.isCancelled && sleepRemainingSeconds == 0 && audio.isPlaying {
+                audio.togglePlayPause()
+            }
+        }
+    }
+
+    func clearHomeCache() {
+        try? FileManager.default.removeItem(at: snapshotURL())
+        URLCache.shared.removeAllCachedResponses()
     }
 
     func bootstrap() async {
@@ -252,7 +294,7 @@ final class AppState: ObservableObject {
 
     func playPrevious() {
         guard !queue.isEmpty else { return }
-        if audio.currentTimeMs > 3000 {
+        if settings.nativePreviousBehavior && audio.currentTimeMs > 3000 {
             audio.seek(toMs: 0)
             return
         }

@@ -3,6 +3,7 @@ import SwiftUI
 struct CloudHubView: View {
     @EnvironmentObject var appState: AppState
     @State private var selectedTab = 0
+    @State private var hasInitializedTab = false
     @State private var selectedPlaylist: CloudPlaylist?
     @Namespace private var hubNamespace
 
@@ -54,6 +55,15 @@ struct CloudHubView: View {
             .sheet(item: $selectedPlaylist) { pl in
                 PlaylistDetailSheet(playlist: pl)
                     .environmentObject(appState)
+            }
+            .onAppear {
+                if !hasInitializedTab {
+                    selectedTab = appState.settings.cloudDefaultTab.rawValue
+                    hasInitializedTab = true
+                }
+            }
+            .onChange(of: appState.settings.cloudDefaultTab) { newTab in
+                selectedTab = newTab.rawValue
             }
         }
     }

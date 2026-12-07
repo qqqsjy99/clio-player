@@ -8,6 +8,9 @@ struct ContentView: View {
     @State private var showFullPlayer = false
 
     var body: some View {
+        let isFloating = appState.settings.navigationStyle.isFloating
+        let bottomPad: CGFloat = isFloating ? max(0, 10 + CGFloat(appState.settings.navigationOffsetPt)) : 0
+
         ZStack(alignment: .bottom) {
             // 主页面容器（不使用系统原生 TabView，彻底还原 Clio 沉浸全屏 + 悬浮底栏）
             Group {
@@ -15,7 +18,11 @@ struct ContentView: View {
                 case 0:
                     HomeView(onOpenSettings: { showSettings = true })
                 case 1:
-                    CloudHubView()
+                    if appState.settings.cloudDisabled {
+                        LibraryView()
+                    } else {
+                        CloudHubView()
+                    }
                 default:
                     LibraryView()
                 }
@@ -33,7 +40,7 @@ struct ContentView: View {
             }
 
             // 底部悬浮组件：液态玻璃迷你播放器 + 悬浮三栏胶囊导航 + 搜索圆钮
-            VStack(spacing: 10) {
+            VStack(spacing: isFloating ? 10 : 6) {
                 if let song = appState.currentSong {
                     ClioMiniPlayerBar(song: song) {
                         withAnimation(ClioSpring.playerExpand) {
@@ -45,16 +52,27 @@ struct ContentView: View {
 
                 ClioFloatingBottomBar(selectedTab: $selectedTab, searchOpen: $searchOpen)
             }
-            .padding(.bottom, 10)
+            .padding(.bottom, bottomPad)
             .zIndex(3)
+        }
+        .tint(appState.settings.accentColor.color)
+        .preferredColorScheme(appState.settings.themeMode.colorScheme)
+        .onChange(of: appState.settings.cloudDisabled) { disabled in
+            if disabled && selectedTab == 1 {
+                selectedTab = 0
+            }
         }
         .fullScreenCover(isPresented: $showFullPlayer) {
             PlayerView()
                 .environmentObject(appState)
+                .tint(appState.settings.accentColor.color)
+                .preferredColorScheme(appState.settings.themeMode.colorScheme)
         }
         .sheet(isPresented: $showSettings) {
             SettingsView()
                 .environmentObject(appState)
+                .tint(appState.settings.accentColor.color)
+                .preferredColorScheme(appState.settings.themeMode.colorScheme)
         }
         .alert("播放提示", isPresented: Binding(
             get: { appState.playbackError != nil },

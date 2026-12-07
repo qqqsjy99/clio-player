@@ -12,9 +12,10 @@ struct PlayerView: View {
 
     var body: some View {
         if let song = appState.currentSong {
+            let settings = appState.settings
             ZStack {
-                // 封面取色动态流体光晕背景（1:1 还原 APK 流体背景）
-                FluidArtworkBackground(artworkURL: song.artworkURL)
+                // 背景样式（跟随「正在播放界面 → 背景样式」设置）
+                playerBackgroundView(song: song, style: settings.playerBackground)
 
                 VStack(spacing: 16) {
                     // 顶部手势指示条 + 关闭 / 平台标识
@@ -35,12 +36,24 @@ struct PlayerView: View {
                             }
                             .buttonStyle(ClioPressScaleButtonStyle())
                             Spacer()
-                            Text(song.provider.displayName)
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(.white.opacity(0.72))
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 4)
-                                .background(Color.white.opacity(0.12), in: Capsule())
+                            HStack(spacing: 6) {
+                                Text(song.provider.displayName)
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.white.opacity(0.76))
+                                if abs(settings.playbackSpeed - 1.0) > 0.01 {
+                                    Text(String(format: "· %.2gx", settings.playbackSpeed))
+                                        .font(.caption2.weight(.semibold))
+                                        .foregroundStyle(.white.opacity(0.72))
+                                }
+                                if let remaining = appState.sleepRemainingSeconds, remaining > 0 {
+                                    Text("· \(remaining / 60)m")
+                                        .font(.caption2.weight(.semibold))
+                                        .foregroundStyle(.white.opacity(0.72))
+                                }
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 4)
+                            .background(Color.white.opacity(0.12), in: Capsule())
                             Spacer()
                             Button {
                                 withAnimation(ClioSpring.snappy) {
@@ -62,29 +75,36 @@ struct PlayerView: View {
                         if showLyrics {
                             ImmersiveLyricsView(
                                 lyrics: appState.lyrics,
-                                currentTimeMs: appState.audio.currentTimeMs
+                                currentTimeMs: appState.audio.currentTimeMs,
+                                immersiveBlur: settings.immersiveLyrics,
+                                showTranslation: settings.showLyricTranslation,
+                                baseFontSize: settings.lyricFontSize
                             ) { ms in
                                 appState.audio.seek(toMs: ms)
                             }
                             .transition(.opacity.combined(with: .scale(scale: 0.96)))
                         } else {
-                            CoverArtworkView(urlString: song.artworkURL, size: 300, cornerRadius: 26)
-                                .scaleEffect(appState.audio.isPlaying ? 1.0 : 0.91)
-                                .shadow(
-                                    color: .black.opacity(appState.audio.isPlaying ? 0.36 : 0.20),
-                                    radius: appState.audio.isPlaying ? 26 : 12,
-                                    y: 14
-                                )
-                                .animation(ClioSpring.bouncy, value: appState.audio.isPlaying)
-                                .onTapGesture {
-                                    withAnimation(ClioSpring.snappy) { showLyrics = true }
-                                }
-                                .transition(.opacity.combined(with: .scale(scale: 0.94)))
+                            CoverArtworkView(
+                                urlString: song.artworkURL,
+                                size: 300,
+                                cornerRadius: CGFloat(settings.coverCornerRadius)
+                            )
+                            .scaleEffect(appState.audio.isPlaying ? 1.0 : 0.91)
+                            .shadow(
+                                color: .black.opacity(appState.audio.isPlaying ? 0.36 : 0.20),
+                                radius: appState.audio.isPlaying ? 26 : 12,
+                                y: 14
+                            )
+                            .animation(ClioSpring.bouncy, value: appState.audio.isPlaying)
+                            .onTapGesture {
+                                withAnimation(ClioSpring.snappy) { showLyrics = true }
+                            }
+                            .transition(.opacity.combined(with: .scale(scale: 0.94)))
                         }
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-                    // 标题 + 歌手 + 更多/红心
+                    // 标题 + 歌手 + 红心
                     HStack(alignment: .center) {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(song.title)
@@ -138,7 +158,7 @@ struct PlayerView: View {
                                 .font(.caption2.monospacedDigit())
                                 .foregroundStyle(.white.opacity(0.72))
                             Spacer()
-                            if !song.isLocal {
+                            if settings.showAudioInfoBadge && !song.isLocal {
                                 Menu {
                                     ForEach(StreamQuality.allCases) { q in
                                         Button {
@@ -296,6 +316,41 @@ struct PlayerView: View {
         }
     }
 
+    @ViewBuilder
+    private func playerBackgroundView(song: Song, style: PlayerBackgroundStyle) -> some View {
+        switch style {
+        case .fluid:
+            FluidArtworkBackground(artworkURL: song.artworkURL)
+        case .blur:
+            ZStack {
+                Color(red: 0.08, green: 0.09, blue: 0.13)
+                if let url = URL(string: song.artworkURL), !song.artworkURL.isEmpty {
+                    AsyncImage(url: url) { phase in
+                        if case .success(let img) = phase {
+                            img.resizable()
+                                .scaledToFill()
+                                .blur(radius: 52)
+                                .scaleEffect(1.25)
+                                .opacity(0.75)
+                        }
+                    }
+                }
+                Color.black.opacity(0.36)
+            }
+            .ignoresSafeArea()
+        case .solid:
+            LinearGradient(
+                colors: [
+                    Color(red: 0.11, green: 0.13, blue: 0.20),
+                    Color(red: 0.06, green: 0.07, blue: 0.11)
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            .ignoresSafeArea()
+        }
+    }
+
     private func formatMs(_ ms: Int64) -> String {
         let total = max(0, Int(ms / 1000))
         return String(format: "%d:%02d", total / 60, total % 60)
@@ -306,6 +361,9 @@ struct PlayerView: View {
 struct ImmersiveLyricsView: View {
     let lyrics: [LyricLine]
     let currentTimeMs: Int64
+    let immersiveBlur: Bool
+    let showTranslation: Bool
+    let baseFontSize: Double
     let onSeek: (Int64) -> Void
 
     private var activeIndex: Int {
@@ -330,17 +388,23 @@ struct ImmersiveLyricsView: View {
                             let distance = abs(idx - activeIndex)
                             VStack(alignment: .leading, spacing: 5) {
                                 Text(line.text)
-                                    .font(.system(size: isActive ? 24 : 20, weight: isActive ? .bold : .semibold))
+                                    .font(.system(
+                                        size: isActive ? CGFloat(baseFontSize + 2) : CGFloat(max(14, baseFontSize - 2)),
+                                        weight: isActive ? .bold : .semibold
+                                    ))
                                     .foregroundStyle(.white.opacity(isActive ? 0.98 : 0.42))
-                                if let trans = line.translation, !trans.isEmpty {
+                                if showTranslation, let trans = line.translation, !trans.isEmpty {
                                     Text(trans)
-                                        .font(.system(size: isActive ? 15 : 13, weight: .medium))
+                                        .font(.system(
+                                            size: isActive ? CGFloat(max(12, baseFontSize - 7)) : CGFloat(max(11, baseFontSize - 9)),
+                                            weight: .medium
+                                        ))
                                         .foregroundStyle(.white.opacity(isActive ? 0.78 : 0.34))
                                 }
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .scaleEffect(isActive ? 1.02 : 0.96, anchor: .leading)
-                            .blur(radius: isActive ? 0 : min(2.2, Double(distance) * 0.65))
+                            .blur(radius: (!immersiveBlur || isActive) ? 0 : min(2.2, Double(distance) * 0.65))
                             .animation(ClioSpring.snappy, value: activeIndex)
                             .id(idx)
                             .contentShape(Rectangle())
