@@ -71,7 +71,7 @@ final class AudioPlayerManager: ObservableObject {
     }
 
     func updateNowPlayingInfo(song: Song) {
-        var info: [String: Any] = [
+        let info: [String: Any] = [
             MPMediaItemPropertyTitle: song.title,
             MPMediaItemPropertyArtist: song.artist,
             MPMediaItemPropertyAlbumTitle: song.album,

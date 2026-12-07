@@ -58,10 +58,8 @@ struct ContentView: View {
 struct MiniPlayerBar: View {
     @EnvironmentObject var appState: AppState
     let song: Song
-    let onTap: () -> UnitWrapper
+    let onTap: () -> Void
     @State private var dragOffsetX: CGFloat = 0
-
-    typealias UnitWrapper = () -> Void
 
     var body: some View {
         HStack(spacing: 12) {

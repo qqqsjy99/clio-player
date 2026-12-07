@@ -271,12 +271,12 @@ final class CloudMusicService {
     func searchKugou(query: String, limit: Int = 20) async -> [Song] {
         guard let encoded = query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
               let url = URL(string: "https://mobilesearch.kugou.com/api/v3/search/song?keyword=\(encoded)&page=1&pagesize=\(limit)&showtype=1") else { return [] }
-        guard let (data, _) = try? await session.data(for: url),
+        guard let (data, _) = try? await session.data(from: url),
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let d = json["data"] as? [String: Any],
               let info = d["info"] as? [[String: Any]] else { return [] }
 
-        return info.compactMap { item in
+        return info.compactMap { item -> Song? in
             guard let hash = item["hash"] as? String, !hash.isEmpty,
                   let title = item["songname"] as? String, !title.isEmpty else { return nil }
             let artist = item["singername"] as? String ?? ""
