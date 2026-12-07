@@ -81,13 +81,15 @@ struct LibraryView: View {
                 .padding(.horizontal, 18)
                 .padding(.top, 6)
 
-                TabView(selection: $selectedTab) {
-                    songsTab.tag(0)
-                    albumsTab.tag(1)
-                    artistsTab.tag(2)
-                    playlistsTab.tag(3)
+                Group {
+                    switch selectedTab {
+                    case 0: songsTab
+                    case 1: albumsTab
+                    case 2: artistsTab
+                    default: playlistsTab
+                    }
                 }
-                .tabViewStyle(.page(indexDisplayMode: .never))
+                .animation(ClioSpring.snappy, value: selectedTab)
             }
             .background(Color(.systemGroupedBackground))
             .navigationTitle("本地")

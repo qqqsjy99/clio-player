@@ -5,6 +5,8 @@ struct ClioFloatingBottomBar: View {
     @Binding var selectedTab: Int
     @Binding var searchOpen: Bool
     @Namespace private var tabNamespace
+    @State private var dragDeltaX: CGFloat = 0
+    @State private var isDraggingPill = false
 
     private var visibleTabs: [(id: Int, icon: String, label: String)] {
         if appState.settings.cloudDisabled {
@@ -37,20 +39,84 @@ struct ClioFloatingBottomBar: View {
 
         return ClioGlassContainer(spacing: 12) {
             HStack(spacing: 12) {
-                // 左侧：苹果原生液态玻璃 / HyperOS / HarmonyOS 悬浮胶囊导航栏
-                HStack(spacing: 4) {
-                    ForEach(visibleTabs, id: \.id) { tab in
-                        tabButton(tab: tab, isDocked: false, pillAlpha: mat.selectedPillAlpha)
+                // 左侧：支持点击 + 左右拖动水滴切换的液态玻璃胶囊导航栏
+                GeometryReader { barGeo in
+                    let count = max(1, visibleTabs.count)
+                    let tabW = (barGeo.size.width - 10) / CGFloat(count)
+                    let currentIdx = visibleTabs.firstIndex(where: { $0.id == selectedTab }) ?? 0
+
+                    ZStack(alignment: .leading) {
+                        // 悬浮跟手液态玻璃选中水滴（拖动时拉伸透明放大折射）
+                        if !searchOpen {
+                            Capsule()
+                                .fill(
+                                    LinearGradient(
+                                        colors: [
+                                            Color.white.opacity(isDraggingPill ? 0.55 : 0.38),
+                                            Color.primary.opacity(mat.selectedPillAlpha)
+                                        ],
+                                        startPoint: .top,
+                                        endPoint: .bottom
+                                    )
+                                )
+                                .overlay(
+                                    Capsule()
+                                        .strokeBorder(
+                                            LinearGradient(
+                                                colors: [Color.white.opacity(0.85), Color.white.opacity(0.18)],
+                                                startPoint: .topLeading,
+                                                endPoint: .bottomTrailing
+                                            ),
+                                            lineWidth: 1.0
+                                        )
+                                )
+                                .shadow(color: Color.black.opacity(0.10), radius: isDraggingPill ? 8 : 4, y: 2)
+                                .frame(width: tabW, height: 48)
+                                .scaleEffect(x: isDraggingPill ? 1.08 : 1.0, y: isDraggingPill ? 1.06 : 1.0)
+                                .offset(x: max(0, min(barGeo.size.width - 10 - tabW, CGFloat(currentIdx) * tabW + dragDeltaX)))
+                                .animation(ClioSpring.liquid, value: selectedTab)
+                                .animation(ClioSpring.snappy, value: isDraggingPill)
+                        }
+
+                        HStack(spacing: 0) {
+                            ForEach(visibleTabs, id: \.id) { tab in
+                                tabButton(tab: tab, isDocked: false)
+                            }
+                        }
                     }
+                    .padding(5)
+                    .contentShape(shape)
+                    .simultaneousGesture(
+                        DragGesture(minimumDistance: 10)
+                            .onChanged { value in
+                                isDraggingPill = true
+                                dragDeltaX = value.translation.width
+                            }
+                            .onEnded { value in
+                                let predicted = CGFloat(currentIdx) * tabW + value.predictedEndTranslation.width
+                                let targetIdx = max(0, min(count - 1, Int(round(predicted / max(1, tabW)))))
+                                if visibleTabs.indices.contains(targetIdx) {
+                                    ClioHaptics.selection()
+                                    withAnimation(ClioSpring.liquid) {
+                                        searchOpen = false
+                                        selectedTab = visibleTabs[targetIdx].id
+                                    }
+                                }
+                                withAnimation(ClioSpring.liquid) {
+                                    dragDeltaX = 0
+                                    isDraggingPill = false
+                                }
+                            }
+                    )
                 }
-                .padding(5)
                 .frame(height: 58)
                 .clioLiquidGlass(
                     shape,
                     config: mat,
                     style: style,
                     disableAdvancedMaterial: disableMat,
-                    shadowRadius: 18
+                    shadowRadius: 18,
+                    isPressed: isDraggingPill
                 )
 
                 // 右侧：独立悬浮圆形搜索 / 关闭按钮
@@ -65,6 +131,7 @@ struct ClioFloatingBottomBar: View {
                         .foregroundStyle(.primary)
                         .rotationEffect(.degrees(searchOpen ? 90 : 0))
                         .frame(width: 58, height: 58)
+                        .contentShape(Circle())
                         .clioLiquidGlass(
                             Circle(),
                             config: mat,
@@ -123,7 +190,7 @@ struct ClioFloatingBottomBar: View {
         }
     }
 
-    private func tabButton(tab: (id: Int, icon: String, label: String), isDocked: Bool, pillAlpha: Double) -> some View {
+    private func tabButton(tab: (id: Int, icon: String, label: String), isDocked: Bool, pillAlpha: Double = 0.14) -> some View {
         let isSelected = selectedTab == tab.id && !searchOpen
         let labelMode = appState.settings.navigationLabels
 
@@ -147,14 +214,11 @@ struct ClioFloatingBottomBar: View {
             .foregroundStyle(isSelected ? (isDocked ? Color.accentColor : .primary) : .secondary)
             .frame(maxWidth: .infinity)
             .frame(height: 48)
+            .contentShape(Rectangle())
             .background {
-                if isSelected {
+                if isSelected && isDocked {
                     Capsule()
-                        .fill(isDocked ? Color.accentColor.opacity(pillAlpha) : Color.primary.opacity(pillAlpha))
-                        .overlay(
-                            Capsule()
-                                .strokeBorder(Color.white.opacity(isDocked ? 0 : 0.28), lineWidth: 0.6)
-                        )
+                        .fill(Color.accentColor.opacity(pillAlpha))
                         .matchedGeometryEffect(id: "active-tab-pill", in: tabNamespace)
                 }
             }

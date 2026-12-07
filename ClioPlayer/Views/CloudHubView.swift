@@ -70,12 +70,14 @@ struct CloudHubView: View {
                 .padding(.horizontal, 18)
                 .padding(.top, 6)
 
-                TabView(selection: $selectedTab) {
-                    generalCloudTab.tag(0)
-                    neteaseCloudTab.tag(1)
-                    qqCloudTab.tag(2)
+                Group {
+                    switch selectedTab {
+                    case 0: generalCloudTab
+                    case 1: neteaseCloudTab
+                    default: qqCloudTab
+                    }
                 }
-                .tabViewStyle(.page(indexDisplayMode: .never))
+                .animation(ClioSpring.snappy, value: selectedTab)
             }
             .background(Color(.systemGroupedBackground))
             .navigationTitle("云端")

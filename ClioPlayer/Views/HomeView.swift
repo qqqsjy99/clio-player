@@ -479,10 +479,10 @@ struct HomeView: View {
                     }
                     Spacer(minLength: 4)
                     Image(systemName: "play.fill")
-                        .font(.caption.bold())
+                        .font(.system(size: 12, weight: .bold))
                         .foregroundStyle(.white)
-                        .frame(width: 30, height: 30)
-                        .background(tint, in: Circle())
+                        .frame(width: 44, height: 30)
+                        .background(tint, in: Capsule())
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 10)
@@ -490,7 +490,8 @@ struct HomeView: View {
             }
             .frame(width: 174)
             .background(Color(.secondarySystemGroupedBackground))
-            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
             .shadow(color: Color.black.opacity(0.06), radius: 8, y: 4)
         }
         .buttonStyle(ClioPressScaleButtonStyle())
@@ -534,7 +535,8 @@ struct HomeView: View {
                                     .padding(12)
                                 }
                                 .frame(width: 280, height: 132)
-                                .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+                                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                                .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
                             }
                             .buttonStyle(ClioPressScaleButtonStyle())
                         }
@@ -673,28 +675,29 @@ struct HomeView: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 14) {
                         ForEach(0..<4, id: \.self) { _ in
-                            RoundedRectangle(cornerRadius: 16)
+                            RoundedRectangle(cornerRadius: 14)
                                 .fill(Color.secondary.opacity(0.12))
-                                .frame(width: 136, height: 170)
+                                .frame(width: 124, height: 158)
                         }
                     }
                     .padding(.horizontal, 18)
                 }
             } else {
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 14) {
+                    HStack(spacing: 15) {
                         ForEach(appState.recommendedPlaylists) { playlist in
                             Button {
                                 selectedPlaylist = playlist
                             } label: {
-                                VStack(alignment: .leading, spacing: 6) {
-                                    CoverArtworkView(urlString: playlist.artworkURL, size: 136, cornerRadius: 16)
+                                VStack(alignment: .leading, spacing: 8) {
+                                    CoverArtworkView(urlString: playlist.artworkURL, size: 124, cornerRadius: 14)
                                     Text(playlist.title)
                                         .font(.caption.weight(.medium))
                                         .foregroundStyle(.primary)
                                         .lineLimit(2)
-                                        .frame(width: 136, alignment: .leading)
+                                        .frame(width: 124, alignment: .leading)
                                 }
+                                .contentShape(Rectangle())
                             }
                             .buttonStyle(ClioPressScaleButtonStyle())
                         }
@@ -760,10 +763,11 @@ struct HomeView: View {
                     }
                 } label: {
                     Image(systemName: "play.fill")
-                        .font(.caption.bold())
+                        .font(.system(size: 12, weight: .bold))
                         .foregroundStyle(.white)
-                        .frame(width: 32, height: 32)
-                        .background(tint, in: Circle())
+                        .frame(width: 44, height: 30)
+                        .background(tint, in: Capsule())
+                        .contentShape(Capsule())
                 }
                 .buttonStyle(ClioPressScaleButtonStyle(scale: 0.88))
             }
@@ -827,10 +831,10 @@ struct HomeView: View {
                 startPoint: .topLeading,
                 endPoint: .bottomTrailing
             ),
-            in: RoundedRectangle(cornerRadius: 22, style: .continuous)
+            in: RoundedRectangle(cornerRadius: 18, style: .continuous)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 22, style: .continuous)
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
                 .strokeBorder(tint.opacity(0.18), lineWidth: 0.7)
         )
     }

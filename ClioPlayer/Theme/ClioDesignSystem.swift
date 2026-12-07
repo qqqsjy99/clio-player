@@ -122,14 +122,14 @@ struct ClioLiquidGlassModifier<S: InsettableShape>: ViewModifier {
                         shape.fill(.thinMaterial)
                         shape.fill(Color.white.opacity(min(0.12, config.surfaceAlpha * 0.35)))
                     } else {
-                        // 苹果液态玻璃：高透 ultraThinMaterial，绝不叠加浑浊灰白实色底
+                        // 苹果液态玻璃：即使在 macOS 15 / iOS 18 也能看清立体折射胶囊与边缘镜面高光
                         shape.fill(.ultraThinMaterial)
                         shape.fill(
                             LinearGradient(
                                 colors: [
-                                    Color.white.opacity(0.16 * refStrength * boost),
-                                    Color.white.opacity(0.02),
-                                    Color.white.opacity(0.09 * refStrength)
+                                    Color.white.opacity(0.32 * refStrength * boost),
+                                    Color(red: 0.72, green: 0.85, blue: 1.0).opacity(0.08 * refStrength),
+                                    Color.white.opacity(0.18 * refStrength)
                                 ],
                                 startPoint: .topLeading,
                                 endPoint: .bottomTrailing
@@ -143,37 +143,40 @@ struct ClioLiquidGlassModifier<S: InsettableShape>: ViewModifier {
                             .strokeBorder(
                                 AngularGradient(
                                     colors: [
-                                        Color(red: 0.45, green: 0.82, blue: 1.0).opacity(0.24 * refStrength),
-                                        Color.white.opacity(0.28 * hi),
-                                        Color(red: 1.0, green: 0.65, blue: 0.85).opacity(0.20 * refStrength),
-                                        Color.white.opacity(0.12 * hi),
-                                        Color(red: 0.45, green: 0.82, blue: 1.0).opacity(0.24 * refStrength)
+                                        Color(red: 0.35, green: 0.76, blue: 1.0).opacity(0.36 * refStrength),
+                                        Color.white.opacity(0.45 * hi),
+                                        Color(red: 1.0, green: 0.56, blue: 0.82).opacity(0.30 * refStrength),
+                                        Color.white.opacity(0.22 * hi),
+                                        Color(red: 0.35, green: 0.76, blue: 1.0).opacity(0.36 * refStrength)
                                     ],
                                     center: .center
                                 ),
-                                lineWidth: thick * 1.15
+                                lineWidth: thick * 1.4
                             )
-                            .blur(radius: 0.9)
+                            .blur(radius: 1.0)
                     }
                 }
             }
             .overlay {
-                // 3. Apple Specular Rim 双角镜面高光描边
-                shape.strokeBorder(
-                    LinearGradient(
-                        colors: [
-                            Color.white.opacity(0.82 * hi),
-                            Color.white.opacity(0.22 * hi),
-                            Color.white.opacity(0.06 * hi),
-                            Color.white.opacity(0.38 * hi)
-                        ],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    ),
-                    lineWidth: style == .liquidGlass ? max(0.85, thick * 0.8) : 0.65
-                )
+                // 3. Apple Specular Rim 双角镜面高光描边 + 浅色背景下微暗描边保证轮廓清晰
+                ZStack {
+                    shape.strokeBorder(Color.black.opacity(0.08), lineWidth: 0.6)
+                    shape.strokeBorder(
+                        LinearGradient(
+                            colors: [
+                                Color.white.opacity(0.92 * hi),
+                                Color.white.opacity(0.30 * hi),
+                                Color.white.opacity(0.10 * hi),
+                                Color.white.opacity(0.50 * hi)
+                            ],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        ),
+                        lineWidth: style == .liquidGlass ? max(1.1, thick * 0.95) : 0.75
+                    )
+                }
             }
-            .shadow(color: Color.black.opacity(style == .liquidGlass ? 0.12 : 0.10), radius: shadowRadius, x: 0, y: 6)
+            .shadow(color: Color.black.opacity(style == .liquidGlass ? 0.16 : 0.11), radius: shadowRadius, x: 0, y: 6)
     }
 }
 
