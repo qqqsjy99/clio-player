@@ -122,11 +122,14 @@ struct ContentView: View {
                             showFullPlayer = true
                         }
                     }
+                    .frame(maxWidth: isFloating ? 520 : .infinity)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
 
                 ClioFloatingBottomBar(selectedTab: $selectedTab, searchOpen: $searchOpen)
+                    .frame(maxWidth: isFloating ? 520 : .infinity)
             }
+            .frame(maxWidth: .infinity)
             .padding(.bottom, bottomPad)
             .zIndex(3)
         }
