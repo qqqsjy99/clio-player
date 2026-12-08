@@ -302,57 +302,94 @@ actor ArtworkPaletteCache {
     ]
 }
 
-/// 播放器全屏流体光晕背景
+/// 1:1 复原 Android PlayerBackground.kt 的 3 球 12 秒极光轨道流光背景（支持纯流光与流光模糊两种模式）
 struct FluidArtworkBackground: View {
     let artworkURL: String
     var blurScale: Double = 1.0
+    var showArtworkBlurBase: Bool = false
     @State private var palette: [Color] = ArtworkPaletteCache.defaultPalette
-    @State private var drift = false
 
     var body: some View {
-        GeometryReader { geo in
-            ZStack {
-                Color.black
-                palette[2].opacity(0.85)
+        ZStack {
+            // 深色莫奈基底
+            palette[2]
 
-                Circle()
-                    .fill(palette[0].opacity(0.82))
-                    .frame(width: geo.size.width * 1.15, height: geo.size.width * 1.15)
-                    .blur(radius: 90 * max(0.4, blurScale))
-                    .offset(
-                        x: drift ? -geo.size.width * 0.22 : geo.size.width * 0.18,
-                        y: drift ? -geo.size.height * 0.18 : -geo.size.height * 0.04
-                    )
-
-                Circle()
-                    .fill(palette[1].opacity(0.75))
-                    .frame(width: geo.size.width * 1.05, height: geo.size.width * 1.05)
-                    .blur(radius: 100 * max(0.4, blurScale))
-                    .offset(
-                        x: drift ? geo.size.width * 0.24 : -geo.size.width * 0.20,
-                        y: drift ? geo.size.height * 0.22 : geo.size.height * 0.06
-                    )
-
-                LinearGradient(
-                    colors: [
-                        Color.black.opacity(0.18),
-                        Color.black.opacity(0.32),
-                        Color.black.opacity(0.55)
-                    ],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
+            // 流光模糊模式：底层叠加高饱和柔化封面纹理（1:1 对齐 APK fluidBlur）
+            if showArtworkBlurBase, let url = URL(string: artworkURL), !artworkURL.isEmpty {
+                AsyncImage(url: url, transaction: Transaction(animation: .easeInOut(duration: 0.6))) { phase in
+                    if case .success(let img) = phase {
+                        img.resizable()
+                            .scaledToFill()
+                            .scaleEffect(1.32)
+                            .blur(radius: 58 * max(0.5, blurScale))
+                            .saturation(1.25)
+                            .opacity(0.62)
+                    }
+                }
+                .ignoresSafeArea()
             }
-            .frame(width: geo.size.width, height: geo.size.height)
-            .clipped()
-            .animation(.easeInOut(duration: 0.9), value: palette)
+
+            // 1:1 复原 PlayerBackground.kt 的 3 球 12 秒圆周轨道极光（TimelineView 60fps 丝滑驱动）
+            TimelineView(.animation) { timeline in
+                Canvas { ctx, size in
+                    let t = timeline.date.timeIntervalSinceReferenceDate
+                    let phase = (t * (2.0 * .pi / 12.0)).truncatingRemainder(dividingBy: 2.0 * .pi)
+                    let radius = max(size.width * 0.85, size.height * 0.55) * max(0.75, min(1.35, blurScale))
+
+                    let c0 = CGPoint(
+                        x: size.width * (0.22 + 0.25 * sin(phase)),
+                        y: size.height * (0.25 + 0.18 * cos(phase))
+                    )
+                    let c1 = CGPoint(
+                        x: size.width * (0.78 + 0.20 * cos(phase)),
+                        y: size.height * (0.50 + 0.30 * sin(phase))
+                    )
+                    let c2 = CGPoint(
+                        x: size.width * (0.38 + 0.28 * cos(phase)),
+                        y: size.height * (0.85 + 0.18 * sin(phase))
+                    )
+
+                    let orbAlpha: Double = showArtworkBlurBase ? 0.58 : 0.72
+                    let orbs: [(CGPoint, Color)] = [
+                        (c0, palette[0]),
+                        (c1, palette[1]),
+                        (c2, palette[2].opacity(0.9))
+                    ]
+                    for (center, color) in orbs {
+                        let grad = Gradient(stops: [
+                            .init(color: color.opacity(orbAlpha), location: 0.0),
+                            .init(color: color.opacity(orbAlpha * 0.69), location: 0.35),
+                            .init(color: color.opacity(orbAlpha * 0.22), location: 0.70),
+                            .init(color: .clear, location: 1.0)
+                        ])
+                        ctx.fill(
+                            Path(ellipseIn: CGRect(
+                                x: center.x - radius,
+                                y: center.y - radius,
+                                width: radius * 2,
+                                height: radius * 2
+                            )),
+                            with: .radialGradient(grad, center: center, startRadius: 0, endRadius: radius)
+                        )
+                    }
+                }
+            }
+            .ignoresSafeArea()
+
+            // 细腻暗角遮罩，保证白色歌词与控件高对比度可读
+            LinearGradient(
+                colors: [
+                    Color.black.opacity(0.14),
+                    Color.black.opacity(0.24),
+                    Color.black.opacity(0.46)
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            .ignoresSafeArea()
         }
         .ignoresSafeArea()
-        .onAppear {
-            withAnimation(ClioSpring.fluidOrb) {
-                drift = true
-            }
-        }
+        .animation(.easeInOut(duration: 1.0), value: palette)
         .task(id: artworkURL) {
             let next = await ArtworkPaletteCache.shared.palette(for: artworkURL)
             await MainActor.run {

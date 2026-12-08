@@ -644,12 +644,6 @@ struct HomeView: View {
                             }
                             .padding(.vertical, 7)
                             .frame(width: 292)
-
-                            if rowIdx < column.count - 1 {
-                                Divider()
-                                    .opacity(0.45)
-                                    .padding(.leading, 64)
-                            }
                         }
                     }
                 }
@@ -1118,6 +1112,7 @@ struct PlaylistDetailSheet: View {
                             }
                             .buttonStyle(.plain)
                         }
+                        .listRowSeparator(.hidden)
                     }
                 }
             }

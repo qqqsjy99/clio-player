@@ -281,9 +281,6 @@ struct LibraryView: View {
                                             Label("删除本地文件", systemImage: "trash")
                                         }
                                     }
-                                    if idx < sortedSongs.count - 1 {
-                                        Divider().padding(.leading, 70)
-                                    }
                                 }
                             }
                             .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
@@ -383,9 +380,6 @@ struct LibraryView: View {
                             .padding(.vertical, 10)
                         }
                         .buttonStyle(.plain)
-                        if idx < artists.count - 1 {
-                            Divider().padding(.leading, 70)
-                        }
                     }
                 }
                 .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
@@ -426,7 +420,7 @@ struct LibraryView: View {
                                 )
                             } label: {
                                 HStack(spacing: 12) {
-                                    CoverArtworkView(urlString: plSongs.first?.artworkURL ?? "", size: 46, cornerRadius: 11)
+                                    CoverArtworkView(urlString: plSongs.first?.artworkURL ?? "", size: 46, cornerRadius: 12)
                                     VStack(alignment: .leading, spacing: 2) {
                                         Text(pl.name).font(.body.weight(.medium)).foregroundStyle(.primary)
                                         Text("\(pl.songIds.count) 首歌曲").font(.caption).foregroundStyle(.secondary)
@@ -438,9 +432,6 @@ struct LibraryView: View {
                                 .padding(.vertical, 10)
                             }
                             .buttonStyle(.plain)
-                            if idx < appState.userPlaylists.count - 1 {
-                                Divider().padding(.leading, 70)
-                            }
                         }
                     }
                     .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 22, style: .continuous))

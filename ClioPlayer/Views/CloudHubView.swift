@@ -201,12 +201,9 @@ struct CloudHubView: View {
                             .foregroundStyle(.secondary)
                             .padding(.horizontal, 18)
                     } else {
-                        VStack(spacing: 0) {
+                        VStack(spacing: 2) {
                             ForEach(Array(appState.recentSongs.prefix(3).enumerated()), id: \.element.id) { idx, song in
                                 songRow(song: song, list: appState.recentSongs, index: idx)
-                                if idx < min(3, appState.recentSongs.count) - 1 {
-                                    Divider().padding(.leading, 68)
-                                }
                             }
                         }
                         .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
@@ -266,9 +263,6 @@ struct CloudHubView: View {
                                     } label: {
                                         Label("删除歌单", systemImage: "trash")
                                     }
-                                }
-                                if idx < appState.userPlaylists.count - 1 {
-                                    Divider().padding(.leading, 68)
                                 }
                             }
                         }
@@ -422,9 +416,6 @@ struct CloudHubView: View {
                         VStack(spacing: 0) {
                             ForEach(Array(appState.qqRecommendedSongs.prefix(10).enumerated()), id: \.element.id) { idx, song in
                                 songRow(song: song, list: appState.qqRecommendedSongs, index: idx)
-                                if idx < min(10, appState.qqRecommendedSongs.count) - 1 {
-                                    Divider().padding(.leading, 68)
-                                }
                             }
                         }
                         .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
@@ -571,8 +562,10 @@ struct SongCollectionDetailView: View {
                             }
                             .buttonStyle(.plain)
                         }
+                        .listRowSeparator(.hidden)
                     }
                 }
+                .listRowSeparator(.hidden)
             }
         }
         .searchable(text: $searchText, prompt: "在列表内搜索")
@@ -646,6 +639,7 @@ struct ArtistCollectionListView: View {
                         }
                     }
                 }
+                .listRowSeparator(.hidden)
             }
         }
         .navigationTitle(title)

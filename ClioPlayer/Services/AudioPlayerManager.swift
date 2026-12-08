@@ -70,6 +70,15 @@ final class AudioPlayerManager: ObservableObject {
         applyEffectiveVolume()
     }
 
+    /// 切歌时立刻停止旧声音并重置进度，避免解析新直链期间还响着上一首歌
+    func prepareForNewTrack(durationMs: Int64) {
+        fadeTask?.cancel()
+        player.pause()
+        isPlaying = false
+        currentTimeMs = 0
+        self.durationMs = max(0, durationMs)
+    }
+
     func playURL(_ url: URL, song: Song, quality: StreamQuality, seekMs: Int64 = 0, autoPlay: Bool = true) {
         activeQuality = quality
         currentTrackDetails = nil

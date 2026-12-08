@@ -483,6 +483,9 @@ final class AppState: ObservableObject {
         playbackError = nil
         playTask?.cancel()
         isResolvingStream = true
+        if seekMs == 0 {
+            audio.prepareForNewTrack(durationMs: song.durationMs)
+        }
 
         let requestedQ: StreamQuality = {
             if isCellularNetwork && !settings.cellularFollowDefault {

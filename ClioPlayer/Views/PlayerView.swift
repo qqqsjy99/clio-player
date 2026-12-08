@@ -816,7 +816,11 @@ private struct PlayerContentStage: View {
                 audio.togglePlayPause()
             } label: {
                 Group {
-                    if #available(iOS 17.0, *) {
+                    if appState.isResolvingStream {
+                        ProgressView()
+                            .tint(.white)
+                            .scaleEffect(1.15)
+                    } else if #available(iOS 17.0, *) {
                         Image(systemName: audio.isPlaying ? "pause.fill" : "play.fill")
                             .contentTransition(.symbolEffect(.replace))
                     } else {
@@ -1050,26 +1054,42 @@ private struct PlayerContentStage: View {
     ) -> some View {
         ZStack {
             switch style {
-            case .fluid, .fluidBlur:
+            case .fluid:
                 FluidArtworkBackground(
                     artworkURL: song.artworkURL,
-                    blurScale: style == .fluidBlur ? blurAmount * 1.45 : blurAmount
+                    blurScale: blurAmount,
+                    showArtworkBlurBase: false
+                )
+            case .fluidBlur:
+                FluidArtworkBackground(
+                    artworkURL: song.artworkURL,
+                    blurScale: blurAmount,
+                    showArtworkBlurBase: true
                 )
             case .blur, .fullscreen:
                 ZStack {
-                    Color(red: 0.08, green: 0.09, blue: 0.13)
+                    Color(red: 0.06, green: 0.07, blue: 0.10)
                     if let url = URL(string: song.artworkURL), !song.artworkURL.isEmpty {
-                        AsyncImage(url: url) { phase in
+                        AsyncImage(url: url, transaction: Transaction(animation: .easeInOut(duration: 0.5))) { phase in
                             if case .success(let img) = phase {
                                 img.resizable()
                                     .scaledToFill()
-                                    .blur(radius: style == .fullscreen ? 16 * blurAmount : 52 * blurAmount)
-                                    .scaleEffect(1.25)
-                                    .opacity(0.78)
+                                    .scaleEffect(style == .fullscreen ? 1.08 : 1.35)
+                                    .blur(radius: style == .fullscreen ? 14 * blurAmount : 62 * blurAmount)
+                                    .saturation(style == .fullscreen ? 1.08 : 1.28)
+                                    .opacity(style == .fullscreen ? 0.88 : 0.82)
                             }
                         }
                     }
-                    Color.black.opacity(style == .fullscreen ? 0.44 : 0.36)
+                    LinearGradient(
+                        colors: [
+                            Color.black.opacity(style == .fullscreen ? 0.34 : 0.22),
+                            Color.black.opacity(style == .fullscreen ? 0.42 : 0.34),
+                            Color.black.opacity(style == .fullscreen ? 0.62 : 0.52)
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
                 }
                 .ignoresSafeArea()
             case .solid:

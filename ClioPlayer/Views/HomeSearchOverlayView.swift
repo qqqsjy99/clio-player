@@ -306,6 +306,7 @@ struct NativeSearchTabView: View {
                                 }
                                 .buttonStyle(.plain)
                             }
+                            .listRowSeparator(.hidden)
                         }
                     }
                     .listStyle(.plain)
