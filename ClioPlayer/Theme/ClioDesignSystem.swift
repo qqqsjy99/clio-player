@@ -2,10 +2,10 @@ import SwiftUI
 import UIKit
 
 enum ClioSpring {
-    static let snappy = Animation.spring(response: 0.32, dampingFraction: 0.80)
-    static let bouncy = Animation.spring(response: 0.40, dampingFraction: 0.72)
-    static let liquid = Animation.interactiveSpring(response: 0.36, dampingFraction: 0.76, blendDuration: 0.25)
-    static let playerExpand = Animation.spring(response: 0.44, dampingFraction: 0.84)
+    static let snappy = Animation.spring(response: 0.30, dampingFraction: 0.84)
+    static let bouncy = Animation.spring(response: 0.38, dampingFraction: 0.78)
+    static let liquid = Animation.interactiveSpring(response: 0.34, dampingFraction: 0.80, blendDuration: 0.22)
+    static let playerExpand = Animation.spring(response: 0.42, dampingFraction: 0.86)
     static let fluidOrb = Animation.easeInOut(duration: 9.0).repeatForever(autoreverses: true)
 }
 
@@ -448,14 +448,15 @@ struct ClioSettingsRow: View {
     }
 }
 
-/// 缩放按压动效按钮样式
+/// 缩放按压动效按钮样式（干脆回弹 + 柔和按压反馈）
 struct ClioPressScaleButtonStyle: ButtonStyle {
     var scale: CGFloat = 0.94
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .scaleEffect(configuration.isPressed ? scale : 1.0)
-            .animation(.spring(response: 0.22, dampingFraction: 0.70), value: configuration.isPressed)
+            .opacity(configuration.isPressed ? 0.86 : 1.0)
+            .animation(.spring(response: 0.20, dampingFraction: 0.76), value: configuration.isPressed)
     }
 }
 

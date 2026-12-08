@@ -803,19 +803,26 @@ private struct PlayerContentStage: View {
                 ClioHaptics.medium()
                 audio.togglePlayPause()
             } label: {
-                Image(systemName: audio.isPlaying ? "pause.fill" : "play.fill")
-                    .font(.system(size: 34, weight: .bold))
-                    .foregroundStyle(.white)
-                    .frame(width: isMaterial ? 76 : 68, height: 68)
-                    .background(
-                        RoundedRectangle(cornerRadius: playCorner, style: .continuous)
-                            .fill(Color.white.opacity(isMaterial ? 0.24 : 0.18))
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: playCorner, style: .continuous)
-                            .strokeBorder(Color.white.opacity(0.32), lineWidth: 0.8)
-                    )
-                    .animation(ClioSpring.snappy, value: audio.isPlaying)
+                Group {
+                    if #available(iOS 17.0, *) {
+                        Image(systemName: audio.isPlaying ? "pause.fill" : "play.fill")
+                            .contentTransition(.symbolEffect(.replace))
+                    } else {
+                        Image(systemName: audio.isPlaying ? "pause.fill" : "play.fill")
+                    }
+                }
+                .font(.system(size: 32, weight: .bold))
+                .foregroundStyle(.white)
+                .frame(width: isMaterial ? 76 : 68, height: 68)
+                .background(
+                    RoundedRectangle(cornerRadius: playCorner, style: .continuous)
+                        .fill(Color.white.opacity(isMaterial ? 0.24 : 0.18))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: playCorner, style: .continuous)
+                        .strokeBorder(Color.white.opacity(0.30), lineWidth: 0.7)
+                )
+                .animation(ClioSpring.snappy, value: audio.isPlaying)
             }
             .buttonStyle(ClioPressScaleButtonStyle(scale: 0.88))
 

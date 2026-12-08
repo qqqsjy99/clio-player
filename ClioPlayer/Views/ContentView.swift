@@ -196,17 +196,19 @@ struct CoverArtworkView: View {
         let keepAspect = appState.settings.adaptIrregularCovers
         Group {
             if let url = URL(string: urlString), !urlString.isEmpty {
-                AsyncImage(url: url) { phase in
+                AsyncImage(url: url, transaction: Transaction(animation: .easeInOut(duration: 0.22))) { phase in
                     switch phase {
                     case .success(let image):
                         if keepAspect {
                             image
                                 .resizable()
                                 .scaledToFit()
+                                .transition(.opacity)
                         } else {
                             image
                                 .resizable()
                                 .scaledToFill()
+                                .transition(.opacity)
                         }
                     default:
                         placeholder
@@ -219,19 +221,19 @@ struct CoverArtworkView: View {
         .frame(width: size, height: size)
         .background(keepAspect ? Color.black.opacity(0.08) : Color.clear)
         .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.07), lineWidth: 0.5)
+        )
     }
 
     private var placeholder: some View {
         ZStack {
-            LinearGradient(
-                colors: [Color.accentColor.opacity(0.22), Color.secondary.opacity(0.14)],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
+            Color.secondary.opacity(0.12)
             if urlString.isEmpty {
                 Image(systemName: "music.note")
-                    .font(.system(size: size * 0.36))
-                    .foregroundStyle(.secondary)
+                    .font(.system(size: size * 0.34, weight: .light))
+                    .foregroundStyle(.secondary.opacity(0.65))
             }
         }
     }

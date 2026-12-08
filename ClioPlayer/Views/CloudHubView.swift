@@ -248,7 +248,7 @@ struct CloudHubView: View {
                                     )
                                 } label: {
                                     HStack(spacing: 12) {
-                                        CoverArtworkView(urlString: plSongs.first?.artworkURL ?? "", size: 46, cornerRadius: 11)
+                                        CoverArtworkView(urlString: plSongs.first?.artworkURL ?? "", size: 46, cornerRadius: 12)
                                         VStack(alignment: .leading, spacing: 2) {
                                             Text(pl.name).font(.body.weight(.medium)).foregroundStyle(.primary)
                                             Text("\(pl.songIds.count) 首歌曲").font(.caption).foregroundStyle(.secondary)
@@ -357,7 +357,7 @@ struct CloudHubView: View {
                                     selectedPlaylist = pl
                                 } label: {
                                     HStack(spacing: 12) {
-                                        CoverArtworkView(urlString: pl.artworkURL, size: 48, cornerRadius: 11)
+                                        CoverArtworkView(urlString: pl.artworkURL, size: 48, cornerRadius: 12)
                                         VStack(alignment: .leading, spacing: 2) {
                                             Text(pl.title).font(.body.weight(.medium)).foregroundStyle(.primary).lineLimit(1)
                                             Text(pl.subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
@@ -443,18 +443,23 @@ struct CloudHubView: View {
     private func quickTile(title: String, count: String, icon: String, color: Color) -> some View {
         HStack(spacing: 12) {
             Image(systemName: icon)
-                .font(.title3)
-                .foregroundStyle(.white)
-                .frame(width: 40, height: 40)
-                .background(color.gradient, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .font(.system(size: 18, weight: .medium))
+                .foregroundStyle(color)
+                .frame(width: 38, height: 38)
+                .background(color.opacity(0.12), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
                 Text(count).font(.caption).foregroundStyle(.secondary)
             }
             Spacer()
         }
-        .padding(12)
-        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.05), lineWidth: 0.5)
+        )
     }
 
     private func songRow(song: Song, list: [Song], index: Int) -> some View {
@@ -463,7 +468,7 @@ struct CloudHubView: View {
                 appState.play(songs: list, startIndex: index)
             } label: {
                 HStack(spacing: 12) {
-                    CoverArtworkView(urlString: song.artworkURL, size: 44, cornerRadius: 10)
+                    CoverArtworkView(urlString: song.artworkURL, size: 46, cornerRadius: 12)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(song.title).font(.body.weight(.medium)).foregroundStyle(.primary).lineLimit(1)
                         Text("\(song.artist) · \(song.provider.displayName)")
@@ -546,7 +551,7 @@ struct SongCollectionDetailView: View {
                                 appState.play(songs: filtered, startIndex: idx)
                             } label: {
                                 HStack(spacing: 12) {
-                                    CoverArtworkView(urlString: song.artworkURL, size: 44, cornerRadius: 10)
+                                    CoverArtworkView(urlString: song.artworkURL, size: 46, cornerRadius: 12)
                                     VStack(alignment: .leading, spacing: 2) {
                                         Text(song.title).lineLimit(1)
                                         Text(song.artist).font(.caption).foregroundStyle(.secondary).lineLimit(1)

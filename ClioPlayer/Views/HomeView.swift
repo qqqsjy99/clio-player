@@ -626,7 +626,7 @@ struct HomeView: View {
                                     appState.play(songs: songs, startIndex: globalIdx)
                                 } label: {
                                     HStack(spacing: 10) {
-                                        CoverArtworkView(urlString: song.artworkURL, size: 48, cornerRadius: 11)
+                                        CoverArtworkView(urlString: song.artworkURL, size: 48, cornerRadius: 12)
                                         VStack(alignment: .leading, spacing: 2) {
                                             Text(song.title)
                                                 .font(.subheadline.weight(.semibold))
@@ -655,7 +655,11 @@ struct HomeView: View {
                             }
                             .padding(6)
                             .frame(width: 294)
-                            .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                    .strokeBorder(Color.primary.opacity(0.05), lineWidth: 0.5)
+                            )
                         }
                     }
                 }
