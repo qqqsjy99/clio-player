@@ -238,7 +238,7 @@ struct ClioSheetDivider: View {
         Rectangle()
             .fill(colorScheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.06))
             .frame(height: 0.5)
-            .padding(.leading, 60)
+            .padding(.leading, 56)
     }
 }
 
@@ -281,13 +281,9 @@ struct ClioSheetActionRow<Trailing: View>: View {
 
         let rowContent = HStack(spacing: 14) {
             Image(systemName: icon)
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(iconColor)
-                .frame(width: 34, height: 34)
-                .background(
-                    RoundedRectangle(cornerRadius: 11, style: .continuous)
-                        .fill(iconColor.opacity(colorScheme == .dark ? 0.18 : 0.12))
-                )
+                .font(.system(size: 18, weight: .regular))
+                .foregroundStyle(destructive ? Color.red : Color.primary.opacity(0.84))
+                .frame(width: 26, alignment: .center)
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
@@ -308,12 +304,12 @@ struct ClioSheetActionRow<Trailing: View>: View {
 
             if showChevron {
                 Image(systemName: "chevron.right")
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(.tertiary)
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 12)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 13)
         .contentShape(Rectangle())
 
         if let action {
@@ -371,8 +367,8 @@ struct ClioQuickActionTile: View {
         Button(action: action) {
             VStack(spacing: 6) {
                 Image(systemName: icon)
-                    .font(.system(size: 18, weight: .semibold))
-                    .foregroundStyle(isActive ? activeColor : .primary)
+                    .font(.system(size: 17, weight: .regular))
+                    .foregroundStyle(isActive ? activeColor : .primary.opacity(0.88))
                 Text(title)
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(isActive ? activeColor : .secondary)
@@ -386,7 +382,7 @@ struct ClioQuickActionTile: View {
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .strokeBorder(border, lineWidth: 0.6)
+                    .strokeBorder(border, lineWidth: 0.45)
             )
         }
         .buttonStyle(ClioPressScaleButtonStyle(scale: 0.94))

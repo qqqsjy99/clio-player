@@ -364,104 +364,121 @@ private struct PlayerContentStage: View {
         }
     }
 
-    // MARK: - 3D Coverflow 封面舞台（跟手左右滑动直接切歌 + 3D 透视旋转 + 点击相邻封面切换）
+    // MARK: - 3D Coverflow 封面舞台（连续 3D 翻页动画 + 镜面倒影 + 滑动/点击无缝切歌）
     private func coverflowStage(size: CGFloat) -> some View {
         let queue = appState.queue
-        let curIdx = max(0, min(appState.currentIndex, max(0, queue.count - 1)))
-        let prevIdx: Int? = queue.count > 1 ? (curIdx > 0 ? curIdx - 1 : queue.count - 1) : nil
-        let nextIdx: Int? = queue.count > 1 ? (curIdx + 1 < queue.count ? curIdx + 1 : 0) : nil
+        let count = queue.count
+        let curIdx = max(0, min(appState.currentIndex, max(0, count - 1)))
 
-        let cardSize = size * 0.84
-        let sideStep = cardSize * 0.68
+        let cardSize = size * 0.82
+        let sideStep = cardSize * 0.64
+        let reflectionH = max(24, cardSize * 0.20)
         let corner = CGFloat(appState.settings.coverCornerRadius)
-        let progress = max(-1.0, min(1.0, coverDragX / max(1, sideStep)))
+        let dragProgress = max(-1.25, min(1.25, coverDragX / max(1, sideStep)))
+
+        let offsets: [Int] = count >= 5 ? [-2, -1, 0, 1, 2] : (count >= 3 ? [-1, 0, 1] : (count == 2 ? [0, 1] : [0]))
+
+        func songForOffset(_ rel: Int) -> Song {
+            guard count > 0 else { return song }
+            let idx = (curIdx + rel % count + count) % count
+            return queue[idx]
+        }
+
+        func commitSwitch(forward: Bool) {
+            guard count > 1 else {
+                withAnimation(ClioSpring.bouncy) { coverDragX = 0 }
+                return
+            }
+            ClioHaptics.light()
+            let targetX: CGFloat = forward ? -sideStep : sideStep
+            withAnimation(.spring(response: 0.28, dampingFraction: 0.88)) {
+                coverDragX = targetX
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.23) {
+                var tx = Transaction()
+                tx.disablesAnimations = true
+                withTransaction(tx) {
+                    coverDragX = 0
+                }
+                if forward {
+                    appState.playNext()
+                } else {
+                    appState.playPrevious()
+                }
+            }
+        }
 
         return ZStack {
-            // 上一首封面（左侧 3D 透视）
-            if let pIdx = prevIdx {
-                let pSong = queue[pIdx]
-                let pScale = 0.78 + max(0, progress) * 0.22
-                let pAngle = 28.0 - max(0, progress) * 28.0
-                let pOpacity = 0.68 + max(0, progress) * 0.32
-                CoverArtworkView(urlString: pSong.artworkURL, size: cardSize, cornerRadius: corner)
-                    .scaleEffect(pScale)
-                    .rotation3DEffect(.degrees(pAngle), axis: (x: 0, y: 1, z: 0), perspective: 0.55)
-                    .offset(x: -sideStep + coverDragX)
-                    .opacity(pOpacity)
-                    .shadow(color: .black.opacity(0.26), radius: 14, y: 8)
-                    .zIndex(progress > 0.35 ? 2 : 0)
-                    .onTapGesture {
-                        ClioHaptics.light()
-                        appState.playPrevious()
-                    }
-            }
+            ForEach(offsets, id: \.self) { rel in
+                let item = songForOffset(rel)
+                let pos = CGFloat(rel) + dragProgress
+                let absPos = abs(pos)
+                let scale = max(0.62, 1.0 - min(1.0, absPos) * 0.22 - max(0, absPos - 1.0) * 0.12)
+                let angle = Double(max(-1.0, min(1.0, -pos))) * 42.0
+                let opacity = max(0.0, 1.0 - min(1.0, absPos) * 0.30 - max(0, absPos - 1.0) * 0.55)
+                let xOffset = pos * sideStep
+                let z = 10.0 - Double(absPos) * 4.0
 
-            // 下一首封面（右侧 3D 透视）
-            if let nIdx = nextIdx {
-                let nSong = queue[nIdx]
-                let nScale = 0.78 + max(0, -progress) * 0.22
-                let nAngle = -28.0 + max(0, -progress) * 28.0
-                let nOpacity = 0.68 + max(0, -progress) * 0.32
-                CoverArtworkView(urlString: nSong.artworkURL, size: cardSize, cornerRadius: corner)
-                    .scaleEffect(nScale)
-                    .rotation3DEffect(.degrees(nAngle), axis: (x: 0, y: 1, z: 0), perspective: 0.55)
-                    .offset(x: sideStep + coverDragX)
-                    .opacity(nOpacity)
-                    .shadow(color: .black.opacity(0.26), radius: 14, y: 8)
-                    .zIndex(progress < -0.35 ? 2 : 0)
-                    .onTapGesture {
-                        ClioHaptics.light()
-                        appState.playNext()
-                    }
-            }
+                VStack(spacing: 4) {
+                    CoverArtworkView(urlString: item.artworkURL, size: cardSize, cornerRadius: corner)
+                        .shadow(color: .black.opacity(absPos < 0.4 ? 0.42 : 0.22), radius: absPos < 0.4 ? 22 : 10, y: 10)
 
-            // 当前封面（居中主焦点）
-            let cScale = 1.0 - abs(progress) * 0.18
-            let cAngle = Double(-progress) * 24.0
-            CoverArtworkView(urlString: song.artworkURL, size: cardSize, cornerRadius: corner)
-                .scaleEffect(cScale)
-                .rotation3DEffect(.degrees(cAngle), axis: (x: 0, y: 1, z: 0), perspective: 0.55)
-                .offset(x: coverDragX)
-                .shadow(color: .black.opacity(0.42), radius: 22, y: 12)
-                .zIndex(abs(progress) > 0.35 ? 1 : 3)
-                .onTapGesture {
-                    withAnimation(ClioSpring.snappy) { showLyrics = true }
+                    // 苹果经典 Coverflow 底部柔化镜面倒影
+                    CoverArtworkView(urlString: item.artworkURL, size: cardSize, cornerRadius: corner)
+                        .scaleEffect(y: -1)
+                        .frame(width: cardSize, height: reflectionH, alignment: .top)
+                        .clipped()
+                        .opacity(0.24)
+                        .mask(
+                            LinearGradient(
+                                colors: [.white, .clear],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                        )
+                        .allowsHitTesting(false)
                 }
+                .scaleEffect(scale)
+                .rotation3DEffect(.degrees(angle), axis: (x: 0, y: 1, z: 0), perspective: 0.48)
+                .offset(x: xOffset)
+                .opacity(opacity)
+                .zIndex(z)
+                .onTapGesture {
+                    if rel == 0 {
+                        withAnimation(ClioSpring.snappy) { showLyrics = true }
+                    } else if rel > 0 {
+                        commitSwitch(forward: true)
+                    } else {
+                        commitSwitch(forward: false)
+                    }
+                }
+            }
         }
         .frame(maxWidth: .infinity)
-        .frame(height: cardSize + 32)
+        .frame(height: cardSize + reflectionH + 24)
         .contentShape(Rectangle())
         .clipped()
         .gesture(
-            DragGesture(minimumDistance: 10)
+            DragGesture(minimumDistance: 8)
                 .onChanged { value in
-                    if abs(value.translation.width) > abs(value.translation.height) * 0.8 {
+                    if abs(value.translation.width) > abs(value.translation.height) * 0.75 {
                         coverDragX = value.translation.width
                     }
                 }
                 .onEnded { value in
                     let dx = value.translation.width
                     let predicted = value.predictedEndTranslation.width
-                    if dx < -54 || predicted < -105 {
-                        ClioHaptics.light()
-                        withAnimation(.spring(response: 0.32, dampingFraction: 0.84)) {
-                            coverDragX = 0
-                        }
-                        appState.playNext()
-                    } else if dx > 54 || predicted > 105 {
-                        ClioHaptics.light()
-                        withAnimation(.spring(response: 0.32, dampingFraction: 0.84)) {
-                            coverDragX = 0
-                        }
-                        appState.playPrevious()
+                    if dx < -46 || predicted < -95 {
+                        commitSwitch(forward: true)
+                    } else if dx > 46 || predicted > 95 {
+                        commitSwitch(forward: false)
                     } else {
-                        withAnimation(ClioSpring.bouncy) {
+                        withAnimation(.spring(response: 0.34, dampingFraction: 0.82)) {
                             coverDragX = 0
                         }
                     }
                 }
         )
-        .animation(ClioSpring.snappy, value: appState.currentIndex)
     }
 
     // MARK: - 平铺封面墙舞台

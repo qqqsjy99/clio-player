@@ -195,6 +195,8 @@ final class LxSourceEngine {
                     "albumName": song.album,
                     "interval": song.durationText,
                     "songmid": song.trackId,
+                    "strMediaMid": song.trackId,
+                    "copyrightId": song.trackId,
                     "hash": song.trackId,
                     "id": song.trackId,
                     "meta": [
@@ -247,25 +249,43 @@ final class LxSourceEngine {
         guard isLoaded else {
             return (false, "尚未导入有效 LX 音源脚本")
         }
-        let testSong = Song(
-            id: "netease:186016",
-            trackId: "186016",
-            title: "晴天",
-            artist: "周杰伦",
-            album: "叶惠美",
-            durationMs: 269000,
-            artworkURL: "",
-            provider: .netease,
-            localFileName: nil
-        )
+        let testSongs: [Song] = [
+            Song(
+                id: "netease:186016",
+                trackId: "186016",
+                title: "晴天",
+                artist: "周杰伦",
+                album: "叶惠美",
+                durationMs: 269000,
+                artworkURL: "",
+                provider: .netease,
+                localFileName: nil
+            ),
+            Song(
+                id: "qq:0039MnYb0qxYhV",
+                trackId: "0039MnYb0qxYhV",
+                title: "晴天",
+                artist: "周杰伦",
+                album: "叶惠美",
+                durationMs: 269000,
+                artworkURL: "",
+                provider: .qq,
+                localFileName: nil
+            )
+        ]
+
         let start = Date()
-        for q in [StreamQuality.exhigh, .lossless, .standard] {
-            if let url = await resolveStreamURL(song: testSong, quality: q) {
-                let ms = Int(Date().timeIntervalSince(start) * 1000)
-                return (true, "解析成功（\(q.displayName)，耗时 \(ms)ms）\n\(url.prefix(64))…")
+        for song in testSongs {
+            guard supports(provider: song.provider) else { continue }
+            for q in [StreamQuality.exhigh, .standard, .lossless] {
+                if let url = await resolveStreamURL(song: song, quality: q) {
+                    let ms = Int(Date().timeIntervalSince(start) * 1000)
+                    return (true, "解析成功（\(song.provider.displayName) · \(q.displayName)，耗时 \(ms)ms）\n\(url.prefix(64))…")
+                }
             }
         }
-        return (false, "测试歌曲未能解析出音频地址，请查看下方诊断日志确认脚本接口是否可用。")
+        let recent = diagnosticLogs().prefix(2).joined(separator: "\n")
+        return (false, "测试未能解析出音频地址（支持平台：\(supportedSourceList.joined(separator: ","))）\n\(recent)")
     }
 
     private func extractInitInfo(from ctx: JSContext) {

@@ -141,46 +141,37 @@ final class CloudMusicService {
     }
 
     func searchQq(query: String, cookie: String, limit: Int = 20) async -> [Song] {
-        guard let url = URL(string: "https://u.y.qq.com/cgi-bin/musicu.fcg") else { return [] }
-        let payload: [String: Any] = [
-            "comm": ["ct": 11, "cv": "1003006", "v": "1003006"],
-            "req": [
-                "module": "music.search.SearchCgiService",
-                "method": "DoSearchForQQMusicDesktop",
-                "param": [
-                    "query": query,
-                    "num_per_page": limit,
-                    "page_num": 1,
-                    "search_type": 0
-                ]
-            ]
-        ]
-        guard let body = try? JSONSerialization.data(withJSONObject: payload) else { return [] }
+        guard let encoded = query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+              let url = URL(string: "https://c.y.qq.com/soso/fcgi-bin/client_search_cp?p=1&n=\(limit)&w=\(encoded)&format=json&cr=1&g_tk=5381") else {
+            return []
+        }
         var req = URLRequest(url: url)
-        req.httpMethod = "POST"
-        req.httpBody = body
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue("https://y.qq.com/", forHTTPHeaderField: "Referer")
+        req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15", forHTTPHeaderField: "User-Agent")
         if !cookie.isEmpty { req.setValue(cookie, forHTTPHeaderField: "Cookie") }
 
         guard let (data, _) = try? await session.data(for: req),
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let r = json["req"] as? [String: Any],
-              let d = r["data"] as? [String: Any],
-              let bodyObj = d["body"] as? [String: Any],
-              let songObj = bodyObj["song"] as? [String: Any],
+              let d = json["data"] as? [String: Any],
+              let songObj = d["song"] as? [String: Any],
               let list = songObj["list"] as? [[String: Any]] else { return [] }
 
         return list.compactMap { item in
-            guard let mid = item["mid"] as? String, !mid.isEmpty,
-                  let title = item["name"] as? String ?? item["title"] as? String else { return nil }
+            let mid = (item["songmid"] as? String) ?? (item["mid"] as? String) ?? ""
+            let title = (item["songname"] as? String) ?? (item["name"] as? String) ?? (item["title"] as? String) ?? ""
+            guard !mid.isEmpty, !title.isEmpty else { return nil }
             let singers = (item["singer"] as? [[String: Any]] ?? [])
                 .compactMap { $0["name"] as? String }.joined(separator: " / ")
-            let albumObj = item["album"] as? [String: Any]
-            let album = albumObj?["name"] as? String ?? ""
-            let albumMid = albumObj?["mid"] as? String ?? ""
+            let album = (item["albumname"] as? String)
+                ?? ((item["album"] as? [String: Any])?["name"] as? String)
+                ?? ""
+            let albumMid = (item["albummid"] as? String)
+                ?? ((item["album"] as? [String: Any])?["mid"] as? String)
+                ?? ""
             let pic = albumMid.isEmpty ? "" : "https://y.qq.com/music/photo_new/T002R500x500M000\(albumMid).jpg"
             let interval = Int64(item["interval"] as? Int ?? 0) * 1000
+            let pay = item["pay"] as? [String: Any]
+            let isVip = (pay?["payplay"] as? Int ?? 0) == 1
             return Song(
                 id: "qq:\(mid)",
                 trackId: mid,
@@ -190,7 +181,8 @@ final class CloudMusicService {
                 durationMs: interval,
                 artworkURL: pic,
                 provider: .qq,
-                localFileName: nil
+                localFileName: nil,
+                isVip: isVip
             )
         }
     }
