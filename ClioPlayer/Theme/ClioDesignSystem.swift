@@ -314,17 +314,23 @@ struct FluidArtworkBackground: View {
             // 深色莫奈基底
             palette[2]
 
-            // 流光模糊模式：底层叠加高饱和柔化封面纹理（1:1 对齐 APK fluidBlur）
+            // 流光模糊模式：底层叠加高饱和重度柔化封面纹理（用 GeometryReader 严格锁死尺寸防撑爆容器）
             if showArtworkBlurBase, let url = URL(string: artworkURL), !artworkURL.isEmpty {
-                AsyncImage(url: url, transaction: Transaction(animation: .easeInOut(duration: 0.6))) { phase in
-                    if case .success(let img) = phase {
-                        img.resizable()
-                            .scaledToFill()
-                            .scaleEffect(1.32)
-                            .blur(radius: 58 * max(0.5, blurScale))
-                            .saturation(1.25)
-                            .opacity(0.62)
+                GeometryReader { bgGeo in
+                    AsyncImage(url: url, transaction: Transaction(animation: .easeInOut(duration: 0.6))) { phase in
+                        if case .success(let img) = phase {
+                            img.resizable()
+                                .scaledToFill()
+                                .frame(width: bgGeo.size.width, height: bgGeo.size.height)
+                                .scaleEffect(1.36)
+                                .blur(radius: 72 * max(0.5, blurScale))
+                                .saturation(1.30)
+                                .opacity(0.65)
+                                .clipped()
+                        }
                     }
+                    .frame(width: bgGeo.size.width, height: bgGeo.size.height)
+                    .clipped()
                 }
                 .ignoresSafeArea()
             }

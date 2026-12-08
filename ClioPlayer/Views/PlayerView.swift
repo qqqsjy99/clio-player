@@ -38,127 +38,121 @@ private struct PlayerContentStage: View {
     var body: some View {
         let settings = appState.settings
 
-        ZStack {
-            // 1. 全屏背景层与天气粒子层：严格位于安全区外部，彻底消除状态栏和底部 Home 条黑边
-            playerBackgroundView(
-                song: song,
-                style: settings.playerBackground,
-                lyricTheme: settings.lyricTheme,
-                showLyrics: showLyrics,
-                blurAmount: settings.playerBlurAmount
-            )
-            .ignoresSafeArea()
+        // 前景 GeometryReader 严格占据可见安全区，绝不被背景大图撑爆溢出屏幕！
+        GeometryReader { geo in
+            // 1:1 对齐 Android PlayerLayoutGeometry.isLandscapePlayerLayout：仅真正横屏宽屏才走双栏
+            let isLandscape = geo.size.width > geo.size.height && geo.size.width >= 600
+            let effectiveCoverTheme: CoverThemeStyle = {
+                if settings.coverTheme == .square && !settings.immersiveCover && isLandscape && settings.landscapeAutoCoverflow {
+                    return .coverflow
+                }
+                return settings.coverTheme
+            }()
+            // 沉浸式大封面：仅在竖屏 + 方形主题 + 未打开歌词页时铺顶展示，绝不再出现“两张脸重叠”
+            let useImmersiveCover = settings.immersiveCover && !isLandscape && !showLyrics && effectiveCoverTheme == .square
 
-            if settings.playerEffect != .none {
-                WeatherParticleOverlay(effect: settings.playerEffect)
-                    .ignoresSafeArea()
-                    .allowsHitTesting(false)
-            }
+            Group {
+                if useImmersiveCover {
+                    immersiveCoverLayout(geo: geo, settings: settings)
+                } else {
+                    VStack(spacing: isLandscape ? 6 : 12) {
+                        if !controlsHiddenByImmerse {
+                            topBar(song: song, settings: settings, isWide: isLandscape)
+                                .transition(.opacity.combined(with: .move(edge: .top)))
+                        }
 
-            // 2. 前景内容层：在安全区内精准布局，绝不裁切全屏背景
-            GeometryReader { geo in
-                let isWide = geo.size.width > 680
-                // 严格尊重用户选择的封面主题（方形 / Coverflow / 平铺墙绝不互相覆盖）
-                let effectiveCoverTheme: CoverThemeStyle = {
-                    if settings.coverTheme == .square && !settings.immersiveCover && isWide && settings.landscapeAutoCoverflow {
-                        return .coverflow
-                    }
-                    return settings.coverTheme
-                }()
-                // 沉浸式封面仅在「方形」主题下接管大封面布局；选择 Coverflow 或平铺墙时保留其专属舞台
-                let useImmersiveCover = settings.immersiveCover && !isWide && !showLyrics && effectiveCoverTheme == .square
-                let useWideImmersiveBackdrop = settings.immersiveCover && isWide
-                let useWideImmersiveCard = settings.immersiveCover && isWide && effectiveCoverTheme == .square
+                        if isLandscape {
+                            let leftWidth = min(420, max(280, geo.size.width * 0.44))
+                            let coverSize = min(230, max(130, geo.size.height * 0.32))
+                            HStack(spacing: 28) {
+                                VStack(spacing: 10) {
+                                    Spacer(minLength: 0)
+                                    coverStageRouter(
+                                        theme: effectiveCoverTheme,
+                                        song: song,
+                                        settings: settings,
+                                        size: coverSize,
+                                        isWide: true
+                                    )
+                                    titleRow(song: song)
+                                    progressSection(song: song, settings: settings)
+                                    transportControls(settings: settings)
+                                    if settings.showVolumeControl && geo.size.height >= 580 {
+                                        volumeBar
+                                    }
+                                    bottomToolbar(isWide: true)
+                                    Spacer(minLength: 0)
+                                }
+                                .frame(width: leftWidth)
 
-                ZStack {
-                    // iPad 宽屏沉浸封面：顶部全宽柔化大封面铺满状态栏并自然融入背景
-                    if useWideImmersiveBackdrop {
-                        wideImmersiveCoverBackdrop(geo: geo)
-                    }
-
-                    if useImmersiveCover {
-                        // MARK: - 沉浸式大封面模式（1:1 还原 APK immersiveCover：全宽铺顶、底缘柔融背景）
-                        immersiveCoverLayout(geo: geo, settings: settings)
-                    } else {
-                        VStack(spacing: 12) {
-                            if !controlsHiddenByImmerse {
-                                topBar(song: song, settings: settings, isWide: isWide)
-                                    .transition(.opacity.combined(with: .move(edge: .top)))
+                                lyricsStage(settings: settings)
+                                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                             }
-
-                            if isWide {
-                                HStack(spacing: 32) {
-                                    VStack(spacing: 16) {
-                                        Spacer(minLength: 4)
-                                        if useWideImmersiveCard {
-                                            wideImmersiveCoverCard(size: min(320, geo.size.height * 0.44))
-                                        } else {
-                                            coverStageRouter(
-                                                theme: effectiveCoverTheme,
-                                                song: song,
-                                                settings: settings,
-                                                size: min(280, geo.size.height * 0.38),
-                                                isWide: true
-                                            )
-                                        }
-                                        titleRow(song: song)
-                                        progressSection(song: song, settings: settings)
-                                        transportControls(settings: settings)
-                                        if settings.showVolumeControl {
-                                            volumeBar
-                                        }
-                                        bottomToolbar(isWide: true)
-                                    }
-                                    .frame(maxWidth: 450)
-
+                            .padding(.horizontal, 24)
+                            .padding(.bottom, 6)
+                        } else {
+                            let portraitCoverSize = min(340, geo.size.width - 64, geo.size.height * 0.42)
+                            let portraitMaxContentW = min(geo.size.width, 560)
+                            ZStack(alignment: .bottomTrailing) {
+                                if showLyrics {
                                     lyricsStage(settings: settings)
-                                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                        .transition(.opacity.combined(with: .scale(scale: 0.96)))
+                                } else {
+                                    coverStageRouter(
+                                        theme: effectiveCoverTheme,
+                                        song: song,
+                                        settings: settings,
+                                        size: max(180, portraitCoverSize),
+                                        isWide: false
+                                    )
                                 }
-                                .padding(.horizontal, 28)
-                                .padding(.bottom, 12)
-                            } else {
-                                ZStack(alignment: .bottomLeading) {
-                                    if showLyrics {
-                                        lyricsStage(settings: settings)
-                                            .transition(.opacity.combined(with: .scale(scale: 0.96)))
-                                    } else {
-                                        coverStageRouter(
-                                            theme: effectiveCoverTheme,
-                                            song: song,
-                                            settings: settings,
-                                            size: min(300, geo.size.width - 64),
-                                            isWide: false
-                                        )
-                                    }
-                                }
-                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            }
+                            .frame(maxWidth: portraitMaxContentW, maxHeight: .infinity)
 
-                                if !controlsHiddenByImmerse {
-                                    VStack(spacing: 12) {
-                                        titleRow(song: song)
-                                        progressSection(song: song, settings: settings)
-                                        transportControls(settings: settings)
-                                        if settings.showVolumeControl {
-                                            volumeBar
-                                        }
-                                        bottomToolbar(isWide: false)
+                            if !controlsHiddenByImmerse {
+                                VStack(spacing: 12) {
+                                    titleRow(song: song)
+                                    progressSection(song: song, settings: settings)
+                                    transportControls(settings: settings)
+                                    if settings.showVolumeControl {
+                                        volumeBar
                                     }
-                                    .transition(.opacity.combined(with: .move(edge: .bottom)))
+                                    bottomToolbar(isWide: false)
                                 }
+                                .frame(maxWidth: portraitMaxContentW)
+                                .transition(.opacity.combined(with: .move(edge: .bottom)))
                             }
                         }
-                        .frame(width: geo.size.width, height: geo.size.height)
-                        .offset(y: max(0, dismissDragY))
                     }
-                }
-                .contentShape(Rectangle())
-                .onTapGesture {
-                    if controlsHiddenByImmerse {
-                        withAnimation(ClioSpring.snappy) { controlsHiddenByImmerse = false }
-                        scheduleAutoImmerse()
-                    }
+                    .frame(width: geo.size.width, height: geo.size.height)
+                    .offset(y: max(0, dismissDragY))
                 }
             }
+            .frame(width: geo.size.width, height: geo.size.height)
+            .contentShape(Rectangle())
+            .onTapGesture {
+                if controlsHiddenByImmerse {
+                    withAnimation(ClioSpring.snappy) { controlsHiddenByImmerse = false }
+                    scheduleAutoImmerse()
+                }
+            }
+        }
+        // 全屏背景层与天气粒子层挂载在 .background 中：永远不会撑大前景尺寸，且 100% 铺满状态栏与底部 Home 条！
+        .background {
+            ZStack {
+                playerBackgroundView(
+                    song: song,
+                    style: settings.playerBackground,
+                    lyricTheme: settings.lyricTheme,
+                    showLyrics: showLyrics,
+                    blurAmount: settings.playerBlurAmount
+                )
+                if settings.playerEffect != .none {
+                    WeatherParticleOverlay(effect: settings.playerEffect)
+                        .allowsHitTesting(false)
+                }
+            }
+            .ignoresSafeArea()
         }
         .statusBarHidden(false)
         .gesture(
@@ -233,80 +227,20 @@ private struct PlayerContentStage: View {
         }
     }
 
-    // MARK: - iPad 宽屏沉浸式大封面铺顶柔光层 + 无边框渐隐大封面
-    private func wideImmersiveCoverBackdrop(geo: GeometryProxy) -> some View {
-        Group {
-            if let url = URL(string: song.artworkURL), !song.artworkURL.isEmpty {
-                AsyncImage(url: url) { phase in
-                    if case .success(let img) = phase {
-                        img.resizable().scaledToFill()
-                    } else {
-                        Color.clear
-                    }
-                }
-            } else {
-                Color.clear
-            }
-        }
-        .frame(width: geo.size.width, height: geo.size.height * 0.62)
-        .clipped()
-        .opacity(0.46)
-        .mask(
-            LinearGradient(
-                stops: [
-                    .init(color: .white, location: 0.0),
-                    .init(color: .white.opacity(0.75), location: 0.45),
-                    .init(color: .clear, location: 1.0)
-                ],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-        )
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .ignoresSafeArea()
-        .allowsHitTesting(false)
-    }
-
-    private func wideImmersiveCoverCard(size: CGFloat) -> some View {
-        Group {
-            if let url = URL(string: song.artworkURL), !song.artworkURL.isEmpty {
-                AsyncImage(url: url) { phase in
-                    if case .success(let img) = phase {
-                        img.resizable().scaledToFill()
-                    } else {
-                        Color.white.opacity(0.12)
-                    }
-                }
-            } else {
-                Color.white.opacity(0.12)
-            }
-        }
-        .frame(width: size, height: size)
-        .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
-        .mask(
-            LinearGradient(
-                stops: [
-                    .init(color: .white, location: 0.0),
-                    .init(color: .white, location: 0.72),
-                    .init(color: .clear, location: 1.0)
-                ],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-        )
-        .shadow(color: .black.opacity(0.32), radius: 24, y: 12)
-    }
-
     // MARK: - 沉浸式大封面全屏布局（严格锁定屏幕宽度 + 封面铺满状态栏渐隐无硬边）
     private func immersiveCoverLayout(geo: GeometryProxy, settings: AuraSettings) -> some View {
-        let coverH = max(geo.size.width, geo.size.height * 0.58)
+        let coverH = min(geo.size.height * 0.62, max(geo.size.width, geo.size.height * 0.52))
+        let maxContentW = min(geo.size.width, 560)
         return ZStack(alignment: .top) {
             // 顶部全宽大封面：真正铺满状态栏与 coverH 高度，再柔化底部边缘融入背景
             Group {
                 if let url = URL(string: song.artworkURL), !song.artworkURL.isEmpty {
                     AsyncImage(url: url) { phase in
                         if case .success(let img) = phase {
-                            img.resizable().scaledToFill()
+                            img.resizable()
+                                .scaledToFill()
+                                .frame(width: geo.size.width, height: coverH + geo.safeAreaInsets.top)
+                                .clipped()
                         } else {
                             Color.black.opacity(0.25)
                         }
@@ -336,13 +270,16 @@ private struct PlayerContentStage: View {
             VStack(spacing: 12) {
                 topBar(song: song, settings: settings, isWide: false)
                 Spacer()
-                titleRow(song: song)
-                progressSection(song: song, settings: settings)
-                transportControls(settings: settings)
-                if settings.showVolumeControl {
-                    volumeBar
+                VStack(spacing: 12) {
+                    titleRow(song: song)
+                    progressSection(song: song, settings: settings)
+                    transportControls(settings: settings)
+                    if settings.showVolumeControl {
+                        volumeBar
+                    }
+                    bottomToolbar(isWide: false)
                 }
-                bottomToolbar(isWide: false)
+                .frame(maxWidth: maxContentW)
             }
             .frame(width: geo.size.width, height: geo.size.height)
         }
@@ -1067,29 +1004,37 @@ private struct PlayerContentStage: View {
                     showArtworkBlurBase: true
                 )
             case .blur, .fullscreen:
-                ZStack {
-                    Color(red: 0.06, green: 0.07, blue: 0.10)
-                    if let url = URL(string: song.artworkURL), !song.artworkURL.isEmpty {
-                        AsyncImage(url: url, transaction: Transaction(animation: .easeInOut(duration: 0.5))) { phase in
-                            if case .success(let img) = phase {
-                                img.resizable()
-                                    .scaledToFill()
-                                    .scaleEffect(style == .fullscreen ? 1.08 : 1.35)
-                                    .blur(radius: style == .fullscreen ? 14 * blurAmount : 62 * blurAmount)
-                                    .saturation(style == .fullscreen ? 1.08 : 1.28)
-                                    .opacity(style == .fullscreen ? 0.88 : 0.82)
+                GeometryReader { bgGeo in
+                    ZStack {
+                        Color(red: 0.06, green: 0.07, blue: 0.10)
+                        if let url = URL(string: song.artworkURL), !song.artworkURL.isEmpty {
+                            AsyncImage(url: url, transaction: Transaction(animation: .easeInOut(duration: 0.5))) { phase in
+                                if case .success(let img) = phase {
+                                    img.resizable()
+                                        .scaledToFill()
+                                        .frame(width: bgGeo.size.width, height: bgGeo.size.height)
+                                        .scaleEffect(style == .fullscreen ? 1.06 : 1.38)
+                                        .blur(radius: style == .fullscreen ? 12 * blurAmount : 68 * blurAmount)
+                                        .saturation(style == .fullscreen ? 1.06 : 1.30)
+                                        .opacity(style == .fullscreen ? 0.88 : 0.84)
+                                        .clipped()
+                                }
                             }
+                            .frame(width: bgGeo.size.width, height: bgGeo.size.height)
+                            .clipped()
                         }
+                        LinearGradient(
+                            colors: [
+                                Color.black.opacity(style == .fullscreen ? 0.32 : 0.20),
+                                Color.black.opacity(style == .fullscreen ? 0.42 : 0.32),
+                                Color.black.opacity(style == .fullscreen ? 0.64 : 0.52)
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
                     }
-                    LinearGradient(
-                        colors: [
-                            Color.black.opacity(style == .fullscreen ? 0.34 : 0.22),
-                            Color.black.opacity(style == .fullscreen ? 0.42 : 0.34),
-                            Color.black.opacity(style == .fullscreen ? 0.62 : 0.52)
-                        ],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
+                    .frame(width: bgGeo.size.width, height: bgGeo.size.height)
+                    .clipped()
                 }
                 .ignoresSafeArea()
             case .solid:
