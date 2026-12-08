@@ -1337,7 +1337,7 @@ struct ImmersiveLyricsView: View {
         } else {
             ScrollViewReader { proxy in
                 ScrollView(showsIndicators: false) {
-                    LazyVStack(alignment: .leading, spacing: 22) {
+                    VStack(alignment: .leading, spacing: 22) {
                         ForEach(Array(lyrics.enumerated()), id: \.element.id) { idx, line in
                             let isActive = idx == activeIndex
                             let distance = abs(idx - activeIndex)
@@ -1367,7 +1367,12 @@ struct ImmersiveLyricsView: View {
                             .animation(ClioSpring.snappy, value: activeIndex)
                             .id(idx)
                             .contentShape(Rectangle())
-                            .onTapGesture { onSeek(line.timeMs) }
+                            .onTapGesture {
+                                onSeek(line.timeMs)
+                                withAnimation(.spring(response: 0.42, dampingFraction: 0.84)) {
+                                    proxy.scrollTo(idx, anchor: .center)
+                                }
+                            }
                             .onLongPressGesture {
                                 let copyText = (showTranslation && !(line.translation ?? "").isEmpty)
                                     ? "\(line.text)\n\(line.translation ?? "")"
@@ -1377,7 +1382,29 @@ struct ImmersiveLyricsView: View {
                         }
                     }
                     .padding(.horizontal, 24)
-                    .padding(.vertical, 80)
+                    .padding(.vertical, 120)
+                }
+                .mask(
+                    LinearGradient(
+                        stops: [
+                            .init(color: .clear, location: 0.0),
+                            .init(color: .white, location: 0.10),
+                            .init(color: .white, location: 0.88),
+                            .init(color: .clear, location: 1.0)
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                )
+                .onAppear {
+                    DispatchQueue.main.async {
+                        proxy.scrollTo(activeIndex, anchor: .center)
+                    }
+                }
+                .onChange(of: lyrics.count) { _ in
+                    DispatchQueue.main.async {
+                        proxy.scrollTo(activeIndex, anchor: .center)
+                    }
                 }
                 .onChange(of: activeIndex) { newIdx in
                     withAnimation(.spring(response: 0.45, dampingFraction: 0.84)) {
