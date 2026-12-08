@@ -202,28 +202,41 @@ private struct PlayerContentStage: View {
         }
     }
 
-    // MARK: - 沉浸式大封面全屏布局
+    // MARK: - 沉浸式大封面全屏布局（严格锁定屏幕宽度 + 封面铺满渐隐无硬边）
     private func immersiveCoverLayout(geo: GeometryProxy, settings: AuraSettings) -> some View {
-        ZStack(alignment: .top) {
-            // 顶部全宽大封面 + 底部边缘渐隐遮罩
-            CoverArtworkView(urlString: song.artworkURL, size: geo.size.width, cornerRadius: 0)
-                .frame(width: geo.size.width, height: geo.size.height * 0.58)
-                .clipped()
-                .mask(
-                    LinearGradient(
-                        stops: [
-                            .init(color: .white, location: 0.0),
-                            .init(color: .white, location: 0.68),
-                            .init(color: .clear, location: 1.0)
-                        ],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                )
-                .ignoresSafeArea(edges: .top)
-                .onTapGesture {
-                    withAnimation(ClioSpring.snappy) { showLyrics = true }
+        let coverH = max(geo.size.width, geo.size.height * 0.54)
+        return ZStack(alignment: .top) {
+            // 顶部全宽大封面：真正铺满 coverH 高度，再柔化底部边缘融入背景
+            Group {
+                if let url = URL(string: song.artworkURL), !song.artworkURL.isEmpty {
+                    AsyncImage(url: url) { phase in
+                        if case .success(let img) = phase {
+                            img.resizable().scaledToFill()
+                        } else {
+                            Color.black.opacity(0.25)
+                        }
+                    }
+                } else {
+                    Color.black.opacity(0.25)
                 }
+            }
+            .frame(width: geo.size.width, height: coverH)
+            .clipped()
+            .mask(
+                LinearGradient(
+                    stops: [
+                        .init(color: .white, location: 0.0),
+                        .init(color: .white, location: 0.56),
+                        .init(color: .clear, location: 1.0)
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+            )
+            .ignoresSafeArea(edges: .top)
+            .onTapGesture {
+                withAnimation(ClioSpring.snappy) { showLyrics = true }
+            }
 
             VStack(spacing: 12) {
                 topBar(song: song, settings: settings, isWide: false)
@@ -236,7 +249,10 @@ private struct PlayerContentStage: View {
                 }
                 bottomToolbar(isWide: false)
             }
+            .frame(width: geo.size.width, height: geo.size.height)
         }
+        .frame(width: geo.size.width, height: geo.size.height)
+        .clipped()
         .offset(y: max(0, dismissDragY))
     }
 
