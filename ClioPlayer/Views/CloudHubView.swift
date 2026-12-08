@@ -565,7 +565,6 @@ struct SongCollectionDetailView: View {
                         .listRowSeparator(.hidden)
                     }
                 }
-                .listRowSeparator(.hidden)
             }
         }
         .searchable(text: $searchText, prompt: "在列表内搜索")
