@@ -250,14 +250,24 @@ struct HomeView: View {
         .padding(.horizontal, 18)
     }
 
-    // MARK: - 网易云首页（按用户排序与显隐渲染）
+    // MARK: - 网易云首页（第一行官方海报轮播栏 + 1:1 对齐 APK 板块顺序）
     @ViewBuilder
     private var neteaseHomeSections: some View {
         let hidden = Set(appState.settings.neteaseHomeHidden)
-        let visibleIds = appState.settings.neteaseHomeOrder.filter { !hidden.contains($0) }
+        // 若仍为旧默认顺序，自动将官方海报轮播栏置顶为第一行
+        let rawOrder: [String] = {
+            let saved = appState.settings.neteaseHomeOrder
+            if saved == ["daily_radar", "singles", "recent", "banners", "recommend", "charts", "discover_albums"] {
+                return ["banners", "daily_radar", "singles", "recent", "recommend", "charts", "discover_albums"]
+            }
+            return saved
+        }()
+        let visibleIds = rawOrder.filter { !hidden.contains($0) }
 
         ForEach(visibleIds, id: \.self) { sectionId in
             switch sectionId {
+            case "banners":
+                bannerCarouselSection
             case "daily_radar":
                 spotlightSection
             case "singles":
@@ -266,8 +276,6 @@ struct HomeView: View {
                 if !appState.recentSongs.isEmpty {
                     recentSongsSection
                 }
-            case "banners":
-                bannerCarouselSection
             case "recommend":
                 recommendedPlaylistsSection
             case "charts":
@@ -497,53 +505,33 @@ struct HomeView: View {
         .buttonStyle(ClioPressScaleButtonStyle())
     }
 
-    // MARK: - 网易云推荐横幅堆叠轮播（banners）
+    // MARK: - 顶部第一行：官方海报来回切换轮播栏（1:1 复原 APK CloudHomeBannerStack）
     @ViewBuilder
     private var bannerCarouselSection: some View {
-        let items = Array(appState.recommendedPlaylists.prefix(4))
-        if !items.isEmpty {
-            VStack(alignment: .leading, spacing: 10) {
-                Text("网易云音乐推荐")
-                    .font(.title3.bold())
-                    .padding(.horizontal, 18)
-
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 12) {
-                        ForEach(items) { pl in
-                            Button {
-                                selectedPlaylist = pl
-                            } label: {
-                                ZStack(alignment: .bottomLeading) {
-                                    CoverArtworkView(urlString: pl.artworkURL, size: 280, cornerRadius: 20)
-                                        .frame(width: 280, height: 132)
-                                        .clipped()
-                                    LinearGradient(
-                                        colors: [.clear, .black.opacity(0.68)],
-                                        startPoint: .top,
-                                        endPoint: .bottom
-                                    )
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(pl.title)
-                                            .font(.subheadline.bold())
-                                            .foregroundStyle(.white)
-                                            .lineLimit(1)
-                                        Text(pl.subtitle)
-                                            .font(.caption2)
-                                            .foregroundStyle(.white.opacity(0.82))
-                                            .lineLimit(1)
-                                    }
-                                    .padding(12)
-                                }
-                                .frame(width: 280, height: 132)
-                                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-                                .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-                            }
-                            .buttonStyle(ClioPressScaleButtonStyle())
-                        }
-                    }
-                    .padding(.horizontal, 18)
+        let banners = appState.homeBanners
+        if !banners.isEmpty {
+            HomeBannerCarouselView(banners: banners) { banner in
+                if banner.targetType == 1000 && !banner.targetId.isEmpty {
+                    selectedPlaylist = CloudPlaylist(
+                        id: "netease:\(banner.targetId)",
+                        title: banner.typeTitle.isEmpty ? "精选歌单" : banner.typeTitle,
+                        subtitle: "网易云音乐推荐",
+                        artworkURL: banner.imageURL,
+                        provider: .netease,
+                        trackCount: 0
+                    )
+                } else if !banner.urlString.isEmpty, let url = URL(string: banner.urlString) {
+                    UIApplication.shared.open(url)
+                } else if let firstPl = appState.recommendedPlaylists.first {
+                    selectedPlaylist = firstPl
                 }
             }
+            .padding(.horizontal, 18)
+        } else if appState.isLoadingHome {
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .fill(Color.secondary.opacity(0.12))
+                .frame(height: 148)
+                .padding(.horizontal, 18)
         }
     }
 
@@ -610,30 +598,30 @@ struct HomeView: View {
         }
     }
 
-    /// 还原 APK 的 3 行一列横向歌曲滑动条（PopularSongStrip）+ 更多操作按钮
+    /// 1:1 复原 APK PopularSongStrip：无外框清爽 3 行一列横向歌曲滑动条
     private func threeRowSongStrip(songs: [Song]) -> some View {
         let chunks = stride(from: 0, to: songs.count, by: 3).map { start in
             Array(songs[start..<min(start + 3, songs.count)])
         }
         return ScrollView(.horizontal, showsIndicators: false) {
-            HStack(alignment: .top, spacing: 14) {
+            HStack(alignment: .top, spacing: 20) {
                 ForEach(Array(chunks.enumerated()), id: \.offset) { colIdx, column in
-                    VStack(spacing: 6) {
+                    VStack(spacing: 0) {
                         ForEach(Array(column.enumerated()), id: \.element.id) { rowIdx, song in
                             let globalIdx = colIdx * 3 + rowIdx
-                            HStack(spacing: 10) {
+                            HStack(spacing: 12) {
                                 Button {
                                     appState.play(songs: songs, startIndex: globalIdx)
                                 } label: {
-                                    HStack(spacing: 10) {
-                                        CoverArtworkView(urlString: song.artworkURL, size: 48, cornerRadius: 12)
-                                        VStack(alignment: .leading, spacing: 2) {
+                                    HStack(spacing: 12) {
+                                        CoverArtworkView(urlString: song.artworkURL, size: 52, cornerRadius: 12)
+                                        VStack(alignment: .leading, spacing: 3) {
                                             Text(song.title)
-                                                .font(.subheadline.weight(.semibold))
+                                                .font(.system(size: 15, weight: .semibold))
                                                 .foregroundStyle(.primary)
                                                 .lineLimit(1)
                                             Text(song.artist)
-                                                .font(.caption)
+                                                .font(.system(size: 12.5))
                                                 .foregroundStyle(.secondary)
                                                 .lineLimit(1)
                                         }
@@ -647,19 +635,21 @@ struct HomeView: View {
                                     actionSong = song
                                 } label: {
                                     Image(systemName: "ellipsis")
-                                        .font(.caption.weight(.semibold))
-                                        .foregroundStyle(.secondary)
-                                        .frame(width: 28, height: 28)
+                                        .font(.system(size: 13, weight: .medium))
+                                        .foregroundStyle(.secondary.opacity(0.85))
+                                        .frame(width: 30, height: 30)
+                                        .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
                             }
-                            .padding(6)
-                            .frame(width: 294)
-                            .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                                    .strokeBorder(Color.primary.opacity(0.05), lineWidth: 0.5)
-                            )
+                            .padding(.vertical, 7)
+                            .frame(width: 292)
+
+                            if rowIdx < column.count - 1 {
+                                Divider()
+                                    .opacity(0.45)
+                                    .padding(.leading, 64)
+                            }
                         }
                     }
                 }
@@ -1152,5 +1142,93 @@ struct PlaylistDetailSheet: View {
             }
         }
         .clioSheetPresentation(detents: [.large])
+    }
+}
+
+/// 1:1 复原 APK 顶部官方海报轮播栏（支持手势左右来回切换 + 5 秒自动轮播 + 底部圆点指示器）
+private struct HomeBannerCarouselView: View {
+    let banners: [CloudBanner]
+    let onTap: (CloudBanner) -> Void
+
+    @State private var currentIndex: Int = 0
+    @State private var autoTimer: Task<Void, Never>?
+
+    var body: some View {
+        let safeCount = banners.count
+        VStack(spacing: 8) {
+            TabView(selection: $currentIndex) {
+                ForEach(Array(banners.enumerated()), id: \.element.id) { idx, banner in
+                    Button {
+                        onTap(banner)
+                    } label: {
+                        ZStack(alignment: .bottomTrailing) {
+                            AsyncImage(url: URL(string: banner.imageURL), transaction: Transaction(animation: .easeInOut(duration: 0.25))) { phase in
+                                switch phase {
+                                case .success(let img):
+                                    img.resizable().scaledToFill()
+                                default:
+                                    Color.secondary.opacity(0.14)
+                                }
+                            }
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .clipped()
+
+                            if !banner.typeTitle.isEmpty {
+                                Text(banner.typeTitle)
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 9)
+                                    .padding(.vertical, 4)
+                                    .background(Color.black.opacity(0.48), in: Capsule())
+                                    .padding(10)
+                            }
+                        }
+                        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                                .strokeBorder(Color.primary.opacity(0.06), lineWidth: 0.5)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .tag(idx)
+                }
+            }
+            .tabViewStyle(.page(indexDisplayMode: .never))
+            .frame(height: 156)
+            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+
+            if safeCount > 1 {
+                HStack(spacing: 5) {
+                    ForEach(0..<safeCount, id: \.self) { idx in
+                        Capsule()
+                            .fill(idx == currentIndex ? Color.accentColor : Color.secondary.opacity(0.28))
+                            .frame(width: idx == currentIndex ? 16 : 6, height: 5)
+                            .animation(ClioSpring.snappy, value: currentIndex)
+                    }
+                }
+            }
+        }
+        .onAppear { startAutoPlay() }
+        .onDisappear { autoTimer?.cancel() }
+        .onChange(of: banners.count) { _ in
+            if currentIndex >= banners.count { currentIndex = 0 }
+            startAutoPlay()
+        }
+    }
+
+    private func startAutoPlay() {
+        autoTimer?.cancel()
+        guard banners.count > 1 else { return }
+        autoTimer = Task {
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 5_000_000_000)
+                guard !Task.isCancelled else { break }
+                await MainActor.run {
+                    withAnimation(.spring(response: 0.42, dampingFraction: 0.86)) {
+                        currentIndex = (currentIndex + 1) % max(1, banners.count)
+                    }
+                }
+            }
+        }
     }
 }

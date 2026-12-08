@@ -423,7 +423,7 @@ struct AuraSettings: Codable, Equatable {
     var showNeteaseVip: Bool = true
     var showQqVip: Bool = true
     var homeBannerStyle: HomeBannerStyle = .roundedCard
-    var neteaseHomeOrder: [String] = ["daily_radar", "singles", "recent", "banners", "recommend", "charts", "discover_albums"]
+    var neteaseHomeOrder: [String] = ["banners", "daily_radar", "singles", "recent", "recommend", "charts", "discover_albums"]
     var neteaseHomeHidden: [String] = []
     var qqHomeOrder: [String] = ["singles", "new_songs", "hot_playlists", "charts"]
     var qqHomeHidden: [String] = []

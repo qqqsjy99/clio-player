@@ -149,6 +149,15 @@ struct Song: Identifiable, Codable, Hashable {
     }
 }
 
+struct CloudBanner: Identifiable, Codable, Hashable {
+    let id: String
+    let imageURL: String
+    let typeTitle: String
+    let targetId: String
+    let targetType: Int
+    let urlString: String
+}
+
 struct CloudPlaylist: Identifiable, Codable, Hashable {
     let id: String
     let title: String

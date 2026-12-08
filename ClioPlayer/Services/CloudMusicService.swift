@@ -25,6 +25,32 @@ final class CloudMusicService {
         return await (playlistsTask, songsTask)
     }
 
+    func fetchNeteaseBanners(cookie: String) async -> [CloudBanner] {
+        guard let url = URL(string: "https://music.163.com/api/v2/banner/get?clientType=iphone") else { return [] }
+        var req = URLRequest(url: url)
+        req.setValue("https://music.163.com/", forHTTPHeaderField: "Referer")
+        if !cookie.isEmpty { req.setValue(cookie, forHTTPHeaderField: "Cookie") }
+        guard let (data, _) = try? await session.data(for: req),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let list = json["banners"] as? [[String: Any]] else { return [] }
+        return list.enumerated().compactMap { idx, item in
+            let pic = ((item["pic"] as? String) ?? (item["imageUrl"] as? String) ?? "").httpsURL
+            guard !pic.isEmpty else { return nil }
+            let targetId = item["targetId"] as? Int64 ?? Int64(item["targetId"] as? Int ?? 0)
+            let targetType = item["targetType"] as? Int ?? 0
+            let typeTitle = item["typeTitle"] as? String ?? "推荐"
+            let link = item["url"] as? String ?? ""
+            return CloudBanner(
+                id: "banner:\(idx):\(targetId):\(pic.hashValue)",
+                imageURL: pic,
+                typeTitle: typeTitle,
+                targetId: targetId > 0 ? "\(targetId)" : "",
+                targetType: targetType,
+                urlString: link
+            )
+        }
+    }
+
     func fetchNeteaseRecommendedPlaylists(cookie: String) async -> [CloudPlaylist] {
         // 动态轮换精选分类 + 随机分页偏移，确保每次刷新都有全新高质量歌单
         let categories = ["全部", "华语", "流行", "欧美", "日语", "电子", "说唱", "民谣", "轻音乐", "摇滚", "治愈", "夜晚"]

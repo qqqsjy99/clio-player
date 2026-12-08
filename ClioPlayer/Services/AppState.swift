@@ -65,6 +65,7 @@ final class AppState: ObservableObject {
     }
 
     // Home & Cloud
+    @Published var homeBanners: [CloudBanner] = []
     @Published var recommendedPlaylists: [CloudPlaylist] = []
     @Published var recommendedSongs: [Song] = []
     @Published var recentSongs: [Song] = []
@@ -272,10 +273,13 @@ final class AppState: ObservableObject {
     func refreshHome() async {
         isLoadingHome = true
         async let neteaseTask = CloudMusicService.shared.fetchNeteaseHome(cookie: neteaseCookie)
+        async let bannersTask = CloudMusicService.shared.fetchNeteaseBanners(cookie: neteaseCookie)
         async let chartsTask = CloudMusicService.shared.fetchNeteaseChartsWithPreview(baseCharts: cloudCharts, cookie: neteaseCookie)
         async let qqTask = CloudMusicService.shared.fetchQqHome(cookie: qqCookie)
         async let profileTask = CloudMusicService.shared.fetchNeteaseUserProfile(cookie: neteaseCookie)
 
+        let banners = await bannersTask
+        if !banners.isEmpty { homeBanners = banners }
         let result = await neteaseTask
         if !result.playlists.isEmpty { recommendedPlaylists = result.playlists }
         if !result.newSongs.isEmpty { recommendedSongs = result.newSongs }
