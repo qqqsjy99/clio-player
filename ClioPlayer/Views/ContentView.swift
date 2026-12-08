@@ -186,6 +186,109 @@ private struct NativeAppleMusicAccessoryBar: View {
     }
 }
 
+/// 同步内存图片缓存：海报与专辑封面一旦加载即驻留内存，切换/滑动/重排时第 0 帧直接渲染，彻底根治 AsyncImage 灰块闪烁
+final class ClioImageCache {
+    static let shared = ClioImageCache()
+
+    private let cache: NSCache<NSString, UIImage> = {
+        let c = NSCache<NSString, UIImage>()
+        c.countLimit = 180
+        c.totalCostLimit = 120 * 1024 * 1024
+        return c
+    }()
+
+    private let session: URLSession = {
+        let cfg = URLSessionConfiguration.default
+        cfg.urlCache = URLCache.shared
+        cfg.requestCachePolicy = .returnCacheDataElseLoad
+        cfg.httpMaximumConnectionsPerHost = 8
+        return URLSession(configuration: cfg)
+    }()
+
+    private var inflight: [String: Task<UIImage?, Never>] = [:]
+    private let lock = NSLock()
+
+    func image(for urlString: String) -> UIImage? {
+        guard !urlString.isEmpty else { return nil }
+        return cache.object(forKey: urlString as NSString)
+    }
+
+    func load(_ urlString: String) async -> UIImage? {
+        guard !urlString.isEmpty, let url = URL(string: urlString) else { return nil }
+        if let hit = cache.object(forKey: urlString as NSString) {
+            return hit
+        }
+
+        lock.lock()
+        if let existing = inflight[urlString] {
+            lock.unlock()
+            return await existing.value
+        }
+        let task = Task<UIImage?, Never> {
+            defer {
+                self.lock.lock()
+                self.inflight.removeValue(forKey: urlString)
+                self.lock.unlock()
+            }
+            guard let (data, _) = try? await self.session.data(from: url),
+                  let uiImage = UIImage(data: data) else {
+                return nil
+            }
+            let cost = data.count
+            self.cache.setObject(uiImage, forKey: urlString as NSString, cost: cost)
+            return uiImage
+        }
+        inflight[urlString] = task
+        lock.unlock()
+        return await task.value
+    }
+
+    func prefetch(_ urlStrings: [String]) {
+        for s in urlStrings where !s.isEmpty {
+            if cache.object(forKey: s as NSString) != nil { continue }
+            Task.detached(priority: .utility) {
+                _ = await self.load(s)
+            }
+        }
+    }
+}
+
+/// 零闪烁远程图片视图：命中内存缓存时同步渲染，绝不出现占位图闪动或淡入跳帧
+struct ClioRemoteImage<Placeholder: View>: View {
+    let urlString: String
+    var contentMode: ContentMode = .fill
+    @ViewBuilder let placeholder: () -> Placeholder
+
+    @State private var loadedURL: String = ""
+    @State private var loadedImage: UIImage?
+
+    var body: some View {
+        let img = ClioImageCache.shared.image(for: urlString) ?? (loadedURL == urlString ? loadedImage : nil)
+        Group {
+            if let img {
+                Image(uiImage: img)
+                    .resizable()
+                    .aspectRatio(contentMode: contentMode)
+            } else {
+                placeholder()
+            }
+        }
+        .task(id: urlString) {
+            guard !urlString.isEmpty else { return }
+            if let hit = ClioImageCache.shared.image(for: urlString) {
+                loadedURL = urlString
+                loadedImage = hit
+                return
+            }
+            let fetched = await ClioImageCache.shared.load(urlString)
+            if !Task.isCancelled {
+                loadedURL = urlString
+                loadedImage = fetched
+            }
+        }
+    }
+}
+
 struct CoverArtworkView: View {
     @EnvironmentObject private var appState: AppState
     let urlString: String
@@ -194,29 +297,11 @@ struct CoverArtworkView: View {
 
     var body: some View {
         let keepAspect = appState.settings.adaptIrregularCovers
-        Group {
-            if let url = URL(string: urlString), !urlString.isEmpty {
-                AsyncImage(url: url, transaction: Transaction(animation: .easeInOut(duration: 0.22))) { phase in
-                    switch phase {
-                    case .success(let image):
-                        if keepAspect {
-                            image
-                                .resizable()
-                                .scaledToFit()
-                                .transition(.opacity)
-                        } else {
-                            image
-                                .resizable()
-                                .scaledToFill()
-                                .transition(.opacity)
-                        }
-                    default:
-                        placeholder
-                    }
-                }
-            } else {
-                placeholder
-            }
+        ClioRemoteImage(
+            urlString: urlString,
+            contentMode: keepAspect ? .fit : .fill
+        ) {
+            placeholder
         }
         .frame(width: size, height: size)
         .background(keepAspect ? Color.black.opacity(0.08) : Color.clear)

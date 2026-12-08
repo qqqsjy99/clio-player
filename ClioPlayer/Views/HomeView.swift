@@ -1150,6 +1150,7 @@ private struct HomeBannerCarouselView: View {
     @State private var dragX: CGFloat = 0
     @State private var promote: CGFloat = 0
     @State private var isDragging: Bool = false
+    @State private var isTransitioning: Bool = false
     @State private var recentlySwitched: Bool = true
     @State private var hidePeekTask: Task<Void, Never>?
     @State private var autoSwitchTask: Task<Void, Never>?
@@ -1207,74 +1208,81 @@ private struct HomeBannerCarouselView: View {
             let dragRatio = max(-1, min(1, dragX / max(1, cardW)))
 
             VStack(spacing: 0) {
-                ZStack {
-                    // 第 4 张卡：晋升时在底层平滑淡入第 3 张位置
+                let visibleSlots: [(slot: Int, banner: CloudBanner)] = {
+                    guard count > 0 else { return [] }
+                    var list: [(Int, CloudBanner)] = []
                     if count >= 4 && effectivePromote > 0.01 && peek > 0.01 {
-                        let back3 = banners[(safeIndex + 3) % count]
-                        bannerCardView(back3, width: cardW, height: cardH)
-                            .blur(radius: blur2Base)
-                            .scaleEffect(scale2Base)
-                            .rotationEffect(.degrees(Double(rot2Base)))
-                            .offset(x: tx2Base, y: ty2Base)
-                            .opacity(alpha2Base * effectivePromote)
-                            .shadow(color: .black.opacity(0.08), radius: 3, y: 2)
-                            .zIndex(0)
+                        list.append((3, banners[(safeIndex + 3) % count]))
                     }
-
-                    // 第 3 张卡（强模糊 7.5pt -> 随晋升渐消到 2.5pt）
                     if count >= 3 && peek > 0.01 {
-                        let back2 = banners[(safeIndex + 2) % count]
-                        let rot2 = lerp(rot2Base, rot1Base, effectivePromote)
-                        let tx2 = lerp(tx2Base, tx1Base, effectivePromote)
-                        let ty2 = lerp(ty2Base, ty1Base, effectivePromote)
-                        let sc2 = lerp(scale2Base, scale1Base, effectivePromote)
-                        let al2 = lerp(alpha2Base, alpha1Base, effectivePromote)
-                        let bl2 = lerp(blur2Base, blur1Base, effectivePromote)
-                        bannerCardView(back2, width: cardW, height: cardH)
-                            .blur(radius: bl2 > 0.1 ? bl2 : 0)
-                            .scaleEffect(sc2)
-                            .rotationEffect(.degrees(Double(rot2)))
-                            .offset(x: tx2, y: ty2)
-                            .opacity(al2)
-                            .shadow(color: .black.opacity(0.10), radius: lerp(4, 6, effectivePromote), y: 3)
-                            .zIndex(1)
+                        list.append((2, banners[(safeIndex + 2) % count]))
                     }
-
-                    // 第 2 张卡（轻模糊 2.5pt -> 随晋升彻底清晰并居中放正）
                     if count >= 2 && (peek > 0.01 || effectivePromote > 0.01) {
-                        let back1 = banners[(safeIndex + 1) % count]
-                        let rot1 = lerp(rot1Base, 0, effectivePromote)
-                        let tx1 = lerp(tx1Base, 0, effectivePromote)
-                        let ty1 = lerp(ty1Base, 0, effectivePromote)
-                        let sc1 = lerp(scale1Base, 1.0, effectivePromote)
-                        let al1 = lerp(alpha1Base, 1.0, effectivePromote)
-                        let bl1 = lerp(blur1Base, 0, effectivePromote)
-                        bannerCardView(back1, width: cardW, height: cardH)
-                            .blur(radius: bl1 > 0.1 ? bl1 : 0)
-                            .scaleEffect(sc1)
-                            .rotationEffect(.degrees(Double(rot1)))
-                            .offset(x: tx1, y: ty1)
-                            .opacity(al1)
-                            .shadow(color: .black.opacity(0.14), radius: lerp(6, 8, effectivePromote), y: 4)
-                            .zIndex(2)
+                        list.append((1, banners[(safeIndex + 1) % count]))
                     }
+                    list.append((0, banners[safeIndex]))
+                    return list
+                }()
 
-                    // 第 1 张主海报（Front #1）
-                    if count > 0 {
-                        let current = banners[safeIndex]
-                        let activeScale = 1.0 + 0.012 * dragFan
-                        bannerCardView(current, width: cardW, height: cardH)
-                            .scaleEffect(activeScale)
-                            .rotationEffect(.degrees(Double(dragRatio * 5.5)))
-                            .offset(x: dragX, y: -7 * dragFan)
-                            .opacity(1.0 - abs(dragRatio) * 0.14)
-                            .shadow(color: .black.opacity(0.16), radius: 2 + 4 * peek + 6 * dragFan, y: 4)
-                            .zIndex(3)
-                            .onTapGesture {
-                                if !isDragging && abs(dragX) < 6 {
-                                    onTap(current)
+                ZStack {
+                    ForEach(visibleSlots, id: \.banner.id) { entry in
+                        let slot = entry.slot
+                        let banner = entry.banner
+                        switch slot {
+                        case 3:
+                            bannerCardView(banner, width: cardW, height: cardH)
+                                .blur(radius: blur2Base)
+                                .scaleEffect(scale2Base)
+                                .rotationEffect(.degrees(Double(rot2Base)))
+                                .offset(x: tx2Base, y: ty2Base)
+                                .opacity(alpha2Base * effectivePromote)
+                                .shadow(color: .black.opacity(0.08), radius: 3, y: 2)
+                                .zIndex(0)
+                        case 2:
+                            let rot2 = lerp(rot2Base, rot1Base, effectivePromote)
+                            let tx2 = lerp(tx2Base, tx1Base, effectivePromote)
+                            let ty2 = lerp(ty2Base, ty1Base, effectivePromote)
+                            let sc2 = lerp(scale2Base, scale1Base, effectivePromote)
+                            let al2 = lerp(alpha2Base, alpha1Base, effectivePromote)
+                            let bl2 = lerp(blur2Base, blur1Base, effectivePromote)
+                            bannerCardView(banner, width: cardW, height: cardH)
+                                .blur(radius: bl2 > 0.1 ? bl2 : 0)
+                                .scaleEffect(sc2)
+                                .rotationEffect(.degrees(Double(rot2)))
+                                .offset(x: tx2, y: ty2)
+                                .opacity(al2)
+                                .shadow(color: .black.opacity(0.10), radius: lerp(4, 6, effectivePromote), y: 3)
+                                .zIndex(1)
+                        case 1:
+                            let rot1 = lerp(rot1Base, 0, effectivePromote)
+                            let tx1 = lerp(tx1Base, 0, effectivePromote)
+                            let ty1 = lerp(ty1Base, 0, effectivePromote)
+                            let sc1 = lerp(scale1Base, 1.0, effectivePromote)
+                            let al1 = lerp(alpha1Base, 1.0, effectivePromote)
+                            let bl1 = lerp(blur1Base, 0, effectivePromote)
+                            bannerCardView(banner, width: cardW, height: cardH)
+                                .blur(radius: bl1 > 0.1 ? bl1 : 0)
+                                .scaleEffect(sc1)
+                                .rotationEffect(.degrees(Double(rot1)))
+                                .offset(x: tx1, y: ty1)
+                                .opacity(al1)
+                                .shadow(color: .black.opacity(0.14), radius: lerp(6, 8, effectivePromote), y: 4)
+                                .zIndex(2)
+                        default:
+                            let activeScale = 1.0 + 0.012 * dragFan
+                            bannerCardView(banner, width: cardW, height: cardH)
+                                .scaleEffect(activeScale)
+                                .rotationEffect(.degrees(Double(dragRatio * 5.5)))
+                                .offset(x: dragX, y: -7 * dragFan)
+                                .opacity(1.0 - abs(dragRatio) * 0.14)
+                                .shadow(color: .black.opacity(0.16), radius: 2 + 4 * peek + 6 * dragFan, y: 4)
+                                .zIndex(3)
+                                .onTapGesture {
+                                    if !isDragging && !isTransitioning && abs(dragX) < 6 {
+                                        onTap(banner)
+                                    }
                                 }
-                            }
+                        }
                     }
                 }
                 .frame(maxWidth: .infinity)
@@ -1285,7 +1293,7 @@ private struct HomeBannerCarouselView: View {
                 .gesture(
                     DragGesture(minimumDistance: 10)
                         .onChanged { value in
-                            guard count > 1 else { return }
+                            guard count > 1, !isTransitioning else { return }
                             if abs(value.translation.width) > abs(value.translation.height) * 0.7 {
                                 if !isDragging {
                                     withAnimation(.easeOut(duration: 0.16)) {
@@ -1299,7 +1307,7 @@ private struct HomeBannerCarouselView: View {
                             }
                         }
                         .onEnded { _ in
-                            guard count > 1 else { return }
+                            guard count > 1, !isTransitioning else { return }
                             let dx = dragX
                             withAnimation(.easeOut(duration: 0.24)) {
                                 isDragging = false
@@ -1361,8 +1369,12 @@ private struct HomeBannerCarouselView: View {
         .animation(.easeInOut(duration: 0.28), value: recentlySwitched)
         .animation(.easeInOut(duration: 0.18), value: isDragging)
         .onAppear {
+            ClioImageCache.shared.prefetch(banners.map(\.imageURL))
             scheduleHidePeek()
             startAutoSwitch()
+        }
+        .onChange(of: banners.count) { _ in
+            ClioImageCache.shared.prefetch(banners.map(\.imageURL))
         }
         .onDisappear {
             hidePeekTask?.cancel()
@@ -1372,14 +1384,8 @@ private struct HomeBannerCarouselView: View {
 
     private func bannerCardView(_ banner: CloudBanner, width: CGFloat, height: CGFloat) -> some View {
         ZStack(alignment: .bottomTrailing) {
-            AsyncImage(url: URL(string: banner.imageURL), transaction: Transaction(animation: .easeInOut(duration: 0.25))) { phase in
-                switch phase {
-                case .success(let img):
-                    img.resizable()
-                        .scaledToFill()
-                default:
-                    Color.secondary.opacity(0.14)
-                }
+            ClioRemoteImage(urlString: banner.imageURL, contentMode: .fill) {
+                Color.secondary.opacity(0.14)
             }
             .frame(width: width, height: height)
             .clipped()
@@ -1399,18 +1405,21 @@ private struct HomeBannerCarouselView: View {
     }
 
     private func flyOutAndPromote(exitSign: CGFloat, exitDistance: CGFloat) {
+        guard !isTransitioning, banners.count > 1 else { return }
+        isTransitioning = true
         ClioHaptics.light()
-        withAnimation(.easeInOut(duration: 0.21)) {
+        withAnimation(.easeInOut(duration: 0.22)) {
             dragX = exitSign * exitDistance
             promote = 1.0
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.21) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.23) {
             var tx = Transaction()
             tx.disablesAnimations = true
             withTransaction(tx) {
                 index = (index + 1) % max(1, banners.count)
                 dragX = 0
                 promote = 0
+                isTransitioning = false
             }
         }
     }

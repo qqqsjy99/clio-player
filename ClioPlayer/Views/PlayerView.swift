@@ -59,6 +59,8 @@ private struct PlayerContentStage: View {
                     VStack(spacing: isLandscape ? 6 : 12) {
                         if !controlsHiddenByImmerse {
                             topBar(song: song, settings: settings, isWide: isLandscape)
+                                .contentShape(Rectangle())
+                                .gesture(dismissDragGesture)
                                 .transition(.opacity.combined(with: .move(edge: .top)))
                         }
 
@@ -85,6 +87,8 @@ private struct PlayerContentStage: View {
                                     Spacer(minLength: 0)
                                 }
                                 .frame(width: leftWidth)
+                                .contentShape(Rectangle())
+                                .simultaneousGesture(dismissDragGesture)
 
                                 lyricsStage(settings: settings)
                                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -95,7 +99,7 @@ private struct PlayerContentStage: View {
                             let portraitCoverSize = min(340, geo.size.width - 64, geo.size.height * 0.42)
                             let portraitMaxContentW = min(geo.size.width, 560)
 
-                            // 竖屏切换到歌词页时：顶部平滑滑入迷你封面+歌名栏（封面从正中缩放上推至此）
+                            // 竖屏切换到歌词页时：顶部平滑滑入迷你封面+歌名栏（封面从正中缩放上推至此，支持直接下滑收起）
                             if showLyrics && !controlsHiddenByImmerse {
                                 HStack(spacing: 12) {
                                     CoverArtworkView(urlString: song.artworkURL, size: 46, cornerRadius: 10)
@@ -135,6 +139,8 @@ private struct PlayerContentStage: View {
                                 .padding(.horizontal, 24)
                                 .padding(.top, 2)
                                 .frame(maxWidth: portraitMaxContentW)
+                                .contentShape(Rectangle())
+                                .gesture(dismissDragGesture)
                                 .transition(.move(edge: .top).combined(with: .opacity))
                             }
 
@@ -174,6 +180,8 @@ private struct PlayerContentStage: View {
                                     bottomToolbar(isWide: false)
                                 }
                                 .frame(maxWidth: portraitMaxContentW)
+                                .contentShape(Rectangle())
+                                .simultaneousGesture(dismissDragGesture)
                                 .transition(.opacity.combined(with: .move(edge: .bottom)))
                             }
                         }
@@ -209,21 +217,7 @@ private struct PlayerContentStage: View {
             .ignoresSafeArea()
         }
         .statusBarHidden(false)
-        .gesture(
-            DragGesture(minimumDistance: 24)
-                .onChanged { value in
-                    if value.translation.height > abs(value.translation.width) && !showLyrics {
-                        dismissDragY = value.translation.height
-                    }
-                }
-                .onEnded { value in
-                    if value.translation.height > 120 && !showLyrics {
-                        dismissAction()
-                    } else {
-                        withAnimation(ClioSpring.snappy) { dismissDragY = 0 }
-                    }
-                }
-        )
+        .gesture(dismissDragGesture)
         .onChange(of: song.id) { _ in
             lyricOffsetMs = 0
         }
@@ -266,6 +260,24 @@ private struct PlayerContentStage: View {
         }
     }
 
+    private var dismissDragGesture: some Gesture {
+        DragGesture(minimumDistance: 14)
+            .onChanged { value in
+                if value.translation.height > abs(value.translation.width) * 1.15 && value.translation.height > 0 {
+                    dismissDragY = value.translation.height
+                }
+            }
+            .onEnded { value in
+                let dy = value.translation.height
+                let predicted = value.predictedEndTranslation.height
+                if (dy > 100 || predicted > 210) && dy > abs(value.translation.width) {
+                    dismissAction()
+                } else {
+                    withAnimation(ClioSpring.snappy) { dismissDragY = 0 }
+                }
+            }
+    }
+
     private func scheduleAutoImmerse() {
         autoImmerseTask?.cancel()
         guard appState.settings.lyricAutoImmerse && showLyrics else { return }
@@ -287,21 +299,8 @@ private struct PlayerContentStage: View {
         let maxContentW = min(geo.size.width, 560)
         return ZStack(alignment: .top) {
             // 顶部全宽大封面：真正铺满状态栏与 coverH 高度，再柔化底部边缘融入背景
-            Group {
-                if let url = URL(string: song.artworkURL), !song.artworkURL.isEmpty {
-                    AsyncImage(url: url) { phase in
-                        if case .success(let img) = phase {
-                            img.resizable()
-                                .scaledToFill()
-                                .frame(width: geo.size.width, height: coverH + geo.safeAreaInsets.top)
-                                .clipped()
-                        } else {
-                            Color.black.opacity(0.25)
-                        }
-                    }
-                } else {
-                    Color.black.opacity(0.25)
-                }
+            ClioRemoteImage(urlString: song.artworkURL, contentMode: .fill) {
+                Color.black.opacity(0.25)
             }
             .frame(width: geo.size.width, height: coverH + geo.safeAreaInsets.top)
             .clipped()
@@ -360,7 +359,7 @@ private struct PlayerContentStage: View {
         }
     }
 
-    // MARK: - 3D Coverflow 封面舞台（零闪烁连续物理弹簧翻页 + 稳定曲目 ID + 镜面倒影）
+    // MARK: - 3D Coverflow 封面舞台（零闪烁连续物理弹簧翻页 + 稳定曲目 ID + 镜面倒影 + 纵向直通下滑收起）
     private func coverflowStage(size: CGFloat) -> some View {
         CoverflowCarouselView(
             queue: appState.queue.isEmpty ? [song] : appState.queue,
@@ -374,6 +373,16 @@ private struct PlayerContentStage: View {
             },
             onTapCurrent: {
                 withAnimation(.spring(response: 0.44, dampingFraction: 0.86)) { showLyrics = true }
+            },
+            onDismissChanged: { dy in
+                dismissDragY = dy
+            },
+            onDismissEnded: { shouldDismiss in
+                if shouldDismiss {
+                    dismissAction()
+                } else {
+                    withAnimation(ClioSpring.snappy) { dismissDragY = 0 }
+                }
             }
         )
     }
@@ -406,17 +415,13 @@ private struct PlayerContentStage: View {
         }
     }
 
-    // MARK: - 顶部栏
+    // MARK: - 顶部栏（横竖屏均保留下拉手势条，随时可下滑收起播放页）
     private func topBar(song: Song, settings: AuraSettings, isWide: Bool) -> some View {
-        VStack(spacing: 8) {
-            if !isWide {
-                Capsule()
-                    .fill(Color.white.opacity(0.38))
-                    .frame(width: 40, height: 5)
-                    .padding(.top, 10)
-            } else {
-                Spacer().frame(height: 8)
-            }
+        VStack(spacing: isWide ? 4 : 8) {
+            Capsule()
+                .fill(Color.white.opacity(0.38))
+                .frame(width: 40, height: 5)
+                .padding(.top, isWide ? 6 : 10)
 
             HStack {
                 Button {
@@ -468,71 +473,38 @@ private struct PlayerContentStage: View {
         }
     }
 
-    // MARK: - 封面左右滑切歌 + 8 种切歌过渡动画
+    // MARK: - 方形封面连续轮播舞台（零闪烁物理弹簧滑切 + 预加载邻曲封面 + 纵向直通下滑收起）
     private func coverSwipeStage(song: Song, settings: AuraSettings, size: CGFloat, isWide: Bool) -> some View {
-        let previewForward = coverDragX < -15
-        let adjacent = coverDragX == 0 ? nil : appState.adjacentSong(forward: previewForward)
-        let swipeProgress = min(1.0, abs(coverDragX) / 140.0)
-
-        return ZStack {
-            if let adj = adjacent {
-                CoverArtworkView(
-                    urlString: adj.artworkURL,
-                    size: size * 0.96,
-                    cornerRadius: CGFloat(settings.coverCornerRadius)
-                )
-                .scaleEffect(0.86 + 0.14 * swipeProgress)
-                .opacity(swipeProgress * 0.92)
-                .offset(x: (previewForward ? 90 : -90) * (1.0 - swipeProgress))
-            }
-
-            CoverArtworkView(
-                urlString: song.artworkURL,
-                size: size,
-                cornerRadius: CGFloat(settings.coverCornerRadius)
-            )
-            .id(song.id)
-            .transition(coverTransition(for: settings.coverAnimation))
-            .scaleEffect(audio.isPlaying ? (1.0 - swipeProgress * 0.08) : 0.92)
-            .rotationEffect(.degrees(Double(coverDragX) * 0.025))
-            .offset(x: coverDragX * 0.75)
-            .opacity(1.0 - swipeProgress * 0.35)
-            .shadow(
-                color: .black.opacity(audio.isPlaying ? 0.38 : 0.22),
-                radius: audio.isPlaying ? 26 : 12,
-                y: 14
-            )
-            .animation(ClioSpring.bouncy, value: audio.isPlaying)
-            .animation(ClioSpring.playerExpand, value: song.id)
-        }
-        .frame(maxWidth: .infinity, maxHeight: isWide ? size + 24 : .infinity)
-        .contentShape(Rectangle())
-        .onTapGesture {
-            if !isWide {
-                withAnimation(.spring(response: 0.44, dampingFraction: 0.86)) { showLyrics = true }
-            }
-        }
-        .gesture(
-            DragGesture(minimumDistance: 16)
-                .onChanged { value in
-                    guard settings.swipeCoverToSwitch else { return }
-                    if abs(value.translation.width) > abs(value.translation.height) {
-                        coverDragX = max(-180, min(180, value.translation.width))
-                    }
+        let queue = appState.queue.isEmpty ? [song] : appState.queue
+        let curIdx = appState.queue.isEmpty ? 0 : max(0, min(appState.currentIndex, queue.count - 1))
+        return SquareCoverCarouselView(
+            queue: queue,
+            currentIndex: curIdx,
+            size: size,
+            cornerRadius: CGFloat(settings.coverCornerRadius),
+            isPlaying: audio.isPlaying,
+            swipeEnabled: settings.swipeCoverToSwitch,
+            isWide: isWide,
+            onSelectIndex: { targetIdx in
+                if targetIdx != appState.currentIndex {
+                    appState.playAt(index: targetIdx)
                 }
-                .onEnded { value in
-                    guard settings.swipeCoverToSwitch else { return }
-                    if value.translation.width < -75 {
-                        ClioHaptics.medium()
-                        appState.playNext()
-                    } else if value.translation.width > 75 {
-                        ClioHaptics.medium()
-                        appState.playPrevious()
-                    }
-                    withAnimation(ClioSpring.liquid) {
-                        coverDragX = 0
-                    }
+            },
+            onTapCurrent: {
+                if !isWide {
+                    withAnimation(.spring(response: 0.44, dampingFraction: 0.86)) { showLyrics = true }
                 }
+            },
+            onDismissChanged: { dy in
+                dismissDragY = dy
+            },
+            onDismissEnded: { shouldDismiss in
+                if shouldDismiss {
+                    dismissAction()
+                } else {
+                    withAnimation(ClioSpring.snappy) { dismissDragY = 0 }
+                }
+            }
         )
     }
 
@@ -2087,6 +2059,147 @@ private struct ClioWordLyricRowView: View {
     }
 }
 
+/// 零闪烁方形封面连续轮播舞台：3 卡连续物理弹簧跟手切歌 + 邻曲封面内存预热 + 纵向手势透传下滑收起
+private struct SquareCoverCarouselView: View {
+    let queue: [Song]
+    let currentIndex: Int
+    let size: CGFloat
+    let cornerRadius: CGFloat
+    let isPlaying: Bool
+    let swipeEnabled: Bool
+    let isWide: Bool
+    let onSelectIndex: (Int) -> Void
+    let onTapCurrent: () -> Void
+    let onDismissChanged: (CGFloat) -> Void
+    let onDismissEnded: (Bool) -> Void
+
+    @State private var animatedIndex: Double = 0
+    @State private var dragDelta: CGFloat = 0
+    @State private var dragAxis: Int = 0 // 0=未定 1=横向切歌 2=纵向下滑收起
+
+    var body: some View {
+        let count = queue.count
+        let stepW = max(180, size * 1.12)
+        let activeFloat = animatedIndex - Double(dragDelta / stepW)
+        let centerInt = Int(round(activeFloat))
+        let low = max(0, centerInt - 1)
+        let high = min(max(0, count - 1), centerInt + 1)
+        let visibleIndices = low <= high ? Array(low...high) : []
+
+        ZStack {
+            ForEach(visibleIndices, id: \.self) { idx in
+                let item = queue[idx]
+                let pos = CGFloat(Double(idx) - activeFloat)
+                let absPos = abs(pos)
+                let playScale: CGFloat = (idx == currentIndex && absPos < 0.15) ? (isPlaying ? 1.0 : 0.93) : 1.0
+                let cardScale = max(0.84, (1.0 - min(1.0, absPos) * 0.12) * playScale)
+                let opacity = max(0.0, 1.0 - min(1.0, absPos) * 0.35)
+                let tilt = Double(max(-1.0, min(1.0, -pos))) * 3.2
+
+                CoverArtworkView(
+                    urlString: item.artworkURL,
+                    size: size,
+                    cornerRadius: cornerRadius
+                )
+                .scaleEffect(cardScale)
+                .rotationEffect(.degrees(tilt))
+                .offset(x: pos * stepW)
+                .opacity(opacity)
+                .shadow(
+                    color: .black.opacity(absPos < 0.35 ? (isPlaying ? 0.38 : 0.22) : 0.16),
+                    radius: absPos < 0.35 ? (isPlaying ? 26 : 12) : 10,
+                    y: 12
+                )
+                .zIndex(10.0 - Double(absPos) * 5.0)
+                .animation(ClioSpring.bouncy, value: isPlaying)
+                .onTapGesture {
+                    if idx == currentIndex {
+                        onTapCurrent()
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: isWide ? size + 24 : .infinity)
+        .contentShape(Rectangle())
+        .clipped()
+        .onAppear {
+            animatedIndex = Double(currentIndex)
+            prefetchNeighbors(around: currentIndex)
+        }
+        .onChange(of: currentIndex) { newVal in
+            prefetchNeighbors(around: newVal)
+            if abs(animatedIndex - Double(newVal)) > 0.01 {
+                withAnimation(.spring(response: 0.36, dampingFraction: 0.86)) {
+                    animatedIndex = Double(newVal)
+                }
+            }
+        }
+        .gesture(
+            DragGesture(minimumDistance: 10)
+                .onChanged { value in
+                    let dx = value.translation.width
+                    let dy = value.translation.height
+                    if dragAxis == 0 {
+                        if abs(dx) >= abs(dy) * 0.9 && swipeEnabled && count > 1 {
+                            dragAxis = 1
+                        } else if dy > abs(dx) * 1.1 && dy > 0 {
+                            dragAxis = 2
+                        }
+                    }
+                    if dragAxis == 1 {
+                        dragDelta = max(-stepW * 1.05, min(stepW * 1.05, dx))
+                    } else if dragAxis == 2 {
+                        onDismissChanged(max(0, dy))
+                    }
+                }
+                .onEnded { value in
+                    let axis = dragAxis
+                    dragAxis = 0
+                    if axis == 2 {
+                        let dy = value.translation.height
+                        let predicted = value.predictedEndTranslation.height
+                        onDismissEnded(dy > 100 || predicted > 210)
+                        return
+                    }
+                    guard axis == 1 else { return }
+                    let dx = value.translation.width
+                    let predicted = value.predictedEndTranslation.width
+                    var target = currentIndex
+                    if (dx < -55 || predicted < -120) && currentIndex + 1 < count {
+                        target = currentIndex + 1
+                    } else if (dx > 55 || predicted > 120) && currentIndex - 1 >= 0 {
+                        target = currentIndex - 1
+                    }
+                    if target != currentIndex {
+                        ClioHaptics.medium()
+                        let startFloat = animatedIndex - Double(dragDelta / stepW)
+                        var tx = Transaction()
+                        tx.disablesAnimations = true
+                        withTransaction(tx) {
+                            animatedIndex = startFloat
+                            dragDelta = 0
+                        }
+                        withAnimation(.spring(response: 0.36, dampingFraction: 0.86)) {
+                            animatedIndex = Double(target)
+                        }
+                        onSelectIndex(target)
+                    } else {
+                        withAnimation(.spring(response: 0.34, dampingFraction: 0.82)) {
+                            dragDelta = 0
+                        }
+                    }
+                }
+        )
+    }
+
+    private func prefetchNeighbors(around idx: Int) {
+        guard !queue.isEmpty else { return }
+        let lo = max(0, idx - 2)
+        let hi = min(queue.count - 1, idx + 2)
+        ClioImageCache.shared.prefetch(queue[lo...hi].map(\.artworkURL))
+    }
+}
+
 /// 零闪烁 3D Coverflow 轮播舞台：以歌曲队列索引+ID作为稳定视图身份，单次物理弹簧过渡，彻底消除切歌末帧闪烁
 private struct CoverflowCarouselView: View {
     let queue: [Song]
@@ -2095,9 +2208,12 @@ private struct CoverflowCarouselView: View {
     let cornerRadius: CGFloat
     let onSelectIndex: (Int) -> Void
     let onTapCurrent: () -> Void
+    let onDismissChanged: (CGFloat) -> Void
+    let onDismissEnded: (Bool) -> Void
 
     @State private var animatedIndex: Double = 0
     @State private var dragDelta: CGFloat = 0
+    @State private var dragAxis: Int = 0 // 0=未定 1=横向 2=纵向下滑收起
 
     var body: some View {
         let count = queue.count
@@ -2163,8 +2279,10 @@ private struct CoverflowCarouselView: View {
         .clipped()
         .onAppear {
             animatedIndex = Double(currentIndex)
+            prefetchNeighbors(around: currentIndex)
         }
         .onChange(of: currentIndex) { newVal in
+            prefetchNeighbors(around: newVal)
             if abs(animatedIndex - Double(newVal)) > 0.01 {
                 withAnimation(.spring(response: 0.36, dampingFraction: 0.86)) {
                     animatedIndex = Double(newVal)
@@ -2174,11 +2292,31 @@ private struct CoverflowCarouselView: View {
         .gesture(
             DragGesture(minimumDistance: 8)
                 .onChanged { value in
-                    if abs(value.translation.width) > abs(value.translation.height) * 0.75 {
-                        dragDelta = value.translation.width
+                    let dx = value.translation.width
+                    let dy = value.translation.height
+                    if dragAxis == 0 {
+                        if abs(dx) >= abs(dy) * 0.85 {
+                            dragAxis = 1
+                        } else if dy > abs(dx) * 1.1 && dy > 0 {
+                            dragAxis = 2
+                        }
+                    }
+                    if dragAxis == 1 {
+                        dragDelta = dx
+                    } else if dragAxis == 2 {
+                        onDismissChanged(max(0, dy))
                     }
                 }
                 .onEnded { value in
+                    let axis = dragAxis
+                    dragAxis = 0
+                    if axis == 2 {
+                        let dy = value.translation.height
+                        let predicted = value.predictedEndTranslation.height
+                        onDismissEnded(dy > 100 || predicted > 210)
+                        return
+                    }
+                    guard axis == 1 else { return }
                     let dx = value.translation.width
                     let predicted = value.predictedEndTranslation.width
                     var target = currentIndex
@@ -2208,5 +2346,12 @@ private struct CoverflowCarouselView: View {
                     }
                 }
         )
+    }
+
+    private func prefetchNeighbors(around idx: Int) {
+        guard !queue.isEmpty else { return }
+        let lo = max(0, idx - 2)
+        let hi = min(queue.count - 1, idx + 2)
+        ClioImageCache.shared.prefetch(queue[lo...hi].map(\.artworkURL))
     }
 }
