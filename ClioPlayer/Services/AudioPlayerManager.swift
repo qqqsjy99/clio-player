@@ -123,6 +123,15 @@ final class AudioPlayerManager: ObservableObject {
         applyEffectiveVolume()
     }
 
+    /// 供 60/120fps 逐字歌词 TimelineView 实时采样，零 50ms 定时器延迟
+    func livePlaybackTimeMs() -> Int64 {
+        let sec = player.currentTime().seconds
+        if sec.isFinite && sec >= 0 {
+            return Int64(sec * 1000.0)
+        }
+        return currentTimeMs
+    }
+
     func togglePlayPause() {
         let shouldPlay = !(isPlaying || desiredPlayState)
         desiredPlayState = shouldPlay

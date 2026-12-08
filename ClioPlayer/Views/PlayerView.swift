@@ -575,6 +575,8 @@ private struct PlayerContentStage: View {
             ImmersiveLyricsView(
                 lyrics: appState.lyrics,
                 currentTimeMs: audio.currentTimeMs,
+                isPlaying: audio.isPlaying,
+                liveTimeMs: { audio.livePlaybackTimeMs() },
                 immersiveBlur: settings.immersiveLyrics,
                 showTranslation: settings.showLyricTranslation,
                 baseFontSize: settings.lyricFontSize,
@@ -1437,9 +1439,43 @@ struct PlayerActionsSheet: View {
                             .transition(.opacity.combined(with: .scale(scale: 0.94)))
                     }
 
-                    // 3. 音源与音质
+                    // 3. 音源、下载与音质
                     if !song.isLocal {
-                        ClioSheetCardGroup(title: "音源与音质") {
+                        let isDownloading = appState.downloadingSongIds.contains(song.id)
+                        let downloaded = appState.isSongDownloaded(song)
+                        ClioSheetCardGroup(title: "音源与下载") {
+                            Menu {
+                                ForEach([StreamQuality.standard, .higher, .exhigh, .lossless, .hires]) { q in
+                                    Button("\(q.displayName) · \(q.badgeText)") {
+                                        ClioHaptics.medium()
+                                        showToast("开始下载（\(q.displayName)）…")
+                                        Task {
+                                            let res = await appState.downloadSong(song, quality: q)
+                                            showToast(res.message)
+                                        }
+                                    }
+                                }
+                            } label: {
+                                ClioSheetActionRow(
+                                    icon: downloaded ? "checkmark.circle" : "arrow.down.circle",
+                                    title: isDownloading ? "正在下载…" : (downloaded ? "重新下载到本地" : "下载歌曲到本地"),
+                                    subtitle: downloaded ? "已保存到本地音乐库，可离线播放" : "选择音质下载至「本地」与系统「文件」",
+                                    tint: accent,
+                                    showChevron: !isDownloading,
+                                    trailing: {
+                                        if isDownloading {
+                                            ProgressView().controlSize(.small)
+                                        } else if downloaded {
+                                            ClioValuePill(text: "已下载", tint: .green)
+                                        }
+                                    }
+                                )
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(isDownloading)
+
+                            ClioSheetDivider()
+
                             Menu {
                                 ForEach(StreamQuality.allCases) { q in
                                     Button {
@@ -1735,10 +1771,12 @@ struct PlayerActionsSheet: View {
     }
 }
 
-/// 沉浸式逐字卡拉OK歌词页：支持 YRC 逐字高亮、LRC 自动滚动居中、柔焦模糊、长按复制与点击跳转
+/// 沉浸式逐字卡拉OK歌词页：60/120fps TimelineView 实时采样 AVPlayer 毫秒进度，支持真 YRC 逐字与 LRC 连续柔光扫过
 struct ImmersiveLyricsView: View {
     let lyrics: [LyricLine]
     let currentTimeMs: Int64
+    let isPlaying: Bool
+    let liveTimeMs: () -> Int64
     let immersiveBlur: Bool
     let showTranslation: Bool
     let baseFontSize: Double
@@ -1769,11 +1807,16 @@ struct ImmersiveLyricsView: View {
                             let isActive = idx == activeIndex
                             let distance = abs(idx - activeIndex)
                             VStack(alignment: .leading, spacing: 5) {
-                                renderedLineText(line: line, isActive: isActive)
-                                    .shadow(
-                                        color: isActive ? lyricTheme.highlightColor.opacity(0.35) : .clear,
-                                        radius: isActive ? 8 : 0
-                                    )
+                                if isActive {
+                                    TimelineView(.animation(paused: !isPlaying)) { _ in
+                                        let nowMs = liveTimeMs()
+                                        activeLineView(line: line, nowMs: nowMs)
+                                    }
+                                } else {
+                                    Text(line.text)
+                                        .font(.system(size: CGFloat(max(14, baseFontSize - 2)), weight: .semibold))
+                                        .foregroundStyle(Color.white.opacity(0.36))
+                                }
 
                                 if showTranslation, let trans = line.translation, !trans.isEmpty {
                                     Text(trans)
@@ -1842,30 +1885,60 @@ struct ImmersiveLyricsView: View {
         }
     }
 
-    private func renderedLineText(line: LyricLine, isActive: Bool) -> Text {
-        let size = CGFloat(isActive ? baseFontSize + 2 : max(14, baseFontSize - 2))
-        let weight: Font.Weight = isActive ? .bold : .semibold
+    @ViewBuilder
+    private func activeLineView(line: LyricLine, nowMs: Int64) -> some View {
+        let size = CGFloat(baseFontSize + 2)
+        if !line.words.isEmpty {
+            // 真实 YRC 逐字时间戳：120fps 毫秒级平滑逐字点亮
+            yrcWordText(line: line, nowMs: nowMs, size: size)
+                .shadow(color: lyricTheme.highlightColor.opacity(0.32), radius: 8)
+        } else {
+            // 行级 LRC：Apple Music 风格 60/120fps 连续柔光渐变扫过（精准贴合真实行进度，绝不跳顿）
+            let effectiveDur = max(600.0, Double(line.durationMs) * 0.92)
+            let progress = max(0.0, min(1.0, Double(nowMs - line.timeMs) / effectiveDur))
+            let feather = 0.14
+            let lead = max(0.0, min(1.0, progress))
+            let tail = max(0.0, min(1.0, progress + feather))
 
-        guard isActive && !line.words.isEmpty else {
-            return Text(line.text)
-                .font(.system(size: size, weight: weight))
-                .foregroundColor(isActive ? lyricTheme.highlightColor : Color.white.opacity(0.38))
+            Text(line.text)
+                .font(.system(size: size, weight: .bold))
+                .foregroundStyle(Color.white.opacity(0.36))
+                .overlay(alignment: .leading) {
+                    Text(line.text)
+                        .font(.system(size: size, weight: .bold))
+                        .foregroundStyle(lyricTheme.highlightColor)
+                        .shadow(color: lyricTheme.highlightColor.opacity(0.30), radius: 7)
+                        .mask(
+                            LinearGradient(
+                                stops: [
+                                    .init(color: .white, location: 0.0),
+                                    .init(color: .white, location: lead),
+                                    .init(color: .clear, location: tail),
+                                    .init(color: .clear, location: 1.0)
+                                ],
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            )
+                        )
+                }
         }
+    }
 
+    private func yrcWordText(line: LyricLine, nowMs: Int64, size: CGFloat) -> Text {
         var combined = Text("")
         for word in line.words {
-            let elapsed = currentTimeMs - word.startMs
+            let elapsed = nowMs - word.startMs
             let progress = max(0.0, min(1.0, Double(elapsed) / Double(max(1, word.durationMs))))
             let wordColor: Color
             if progress >= 0.99 {
                 wordColor = lyricTheme.highlightColor
-            } else if progress > 0.01 {
-                wordColor = lyricTheme.highlightColor.opacity(0.36 + 0.64 * progress)
+            } else if progress > 0.001 {
+                wordColor = lyricTheme.highlightColor.opacity(0.34 + 0.66 * progress)
             } else {
-                wordColor = Color.white.opacity(0.32)
+                wordColor = Color.white.opacity(0.34)
             }
             combined = combined + Text(word.text)
-                .font(.system(size: size, weight: weight))
+                .font(.system(size: size, weight: .bold))
                 .foregroundColor(wordColor)
         }
         return combined

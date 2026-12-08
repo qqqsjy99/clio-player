@@ -706,51 +706,8 @@ final class CloudMusicService {
         return rawLines.enumerated().map { idx, item in
             let nextTime = idx + 1 < rawLines.count ? rawLines[idx + 1].0 : (item.0 + 4000)
             let dur = max(600, nextTime - item.0)
-            let synthesizedWords = synthesizeWords(for: item.1, startMs: item.0, durationMs: dur)
-            return LyricLine(timeMs: item.0, durationMs: dur, text: item.1, translation: item.2, words: synthesizedWords)
+            return LyricLine(timeMs: item.0, durationMs: dur, text: item.1, translation: item.2, words: [])
         }
-    }
-
-    /// 为仅含 LRC 行时间戳的歌词按字/词权重合成流畅的逐字卡拉 OK 时间轴
-    private func synthesizeWords(for text: String, startMs: Int64, durationMs: Int64) -> [LyricWord] {
-        guard !text.isEmpty else { return [] }
-        // 拆分为中文单字或英文词组（保留空格与标点）
-        var tokens: [String] = []
-        var buffer = ""
-        for ch in text {
-            if ch.isASCII && (ch.isLetter || ch.isNumber || ch == "'") {
-                buffer.append(ch)
-            } else {
-                if !buffer.isEmpty {
-                    tokens.append(buffer)
-                    buffer = ""
-                }
-                tokens.append(String(ch))
-            }
-        }
-        if !buffer.isEmpty { tokens.append(buffer) }
-        guard !tokens.isEmpty else { return [] }
-
-        // 有效演唱时长占行间隔的 86%（上限 6.5 秒，避免间奏把单字拉太慢）
-        let effectiveDur = min(max(600, Int64(Double(durationMs) * 0.86)), 6500)
-        let weights: [Double] = tokens.map { token in
-            if token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return 0.25 }
-            if token.count > 1 { return max(1.0, Double(token.count) * 0.45) }
-            if let scalar = token.unicodeScalars.first, CharacterSet.punctuationCharacters.contains(scalar) {
-                return 0.35
-            }
-            return 1.0
-        }
-        let totalWeight = max(0.1, weights.reduce(0, +))
-
-        var words: [LyricWord] = []
-        var cursor: Double = Double(startMs)
-        for (i, token) in tokens.enumerated() {
-            let wDur = max(60.0, Double(effectiveDur) * (weights[i] / totalWeight))
-            words.append(LyricWord(startMs: Int64(cursor), durationMs: Int64(wDur), text: token))
-            cursor += wDur
-        }
-        return words
     }
 
     private func parseLRCMap(_ lrc: String) -> [Int64: String] {

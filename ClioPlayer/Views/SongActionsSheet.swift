@@ -90,9 +90,43 @@ struct SongActionsSheet: View {
                             .transition(.opacity.combined(with: .scale(scale: 0.94)))
                     }
 
-                    // 3. 音源与快捷操作
+                    // 3. 音源、下载与快捷操作
                     if !song.isLocal {
-                        ClioSheetCardGroup(title: "音源") {
+                        let isDownloading = appState.downloadingSongIds.contains(song.id)
+                        let downloaded = appState.isSongDownloaded(song)
+                        ClioSheetCardGroup(title: "音源与下载") {
+                            Menu {
+                                ForEach([StreamQuality.standard, .higher, .exhigh, .lossless, .hires]) { q in
+                                    Button("\(q.displayName) · \(q.badgeText)") {
+                                        ClioHaptics.medium()
+                                        showToast("开始下载（\(q.displayName)）…")
+                                        Task {
+                                            let res = await appState.downloadSong(song, quality: q)
+                                            showToast(res.message)
+                                        }
+                                    }
+                                }
+                            } label: {
+                                ClioSheetActionRow(
+                                    icon: downloaded ? "checkmark.circle" : "arrow.down.circle",
+                                    title: isDownloading ? "正在下载…" : (downloaded ? "重新下载到本地" : "下载歌曲到本地"),
+                                    subtitle: downloaded ? "已保存到本地音乐库，可离线播放" : "选择音质下载至「本地」与系统「文件」",
+                                    tint: accent,
+                                    showChevron: !isDownloading,
+                                    trailing: {
+                                        if isDownloading {
+                                            ProgressView().controlSize(.small)
+                                        } else if downloaded {
+                                            ClioValuePill(text: "已下载", tint: .green)
+                                        }
+                                    }
+                                )
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(isDownloading)
+
+                            ClioSheetDivider()
+
                             ClioSheetActionRow(
                                 icon: "arrow.triangle.swap",
                                 title: "智能换源",

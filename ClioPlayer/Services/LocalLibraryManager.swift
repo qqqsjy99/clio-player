@@ -71,6 +71,43 @@ final class LocalLibraryManager {
         }
     }
 
+    func saveDownloadedTrack(
+        from tempURL: URL,
+        song: Song,
+        quality: StreamQuality,
+        fileExtension: String
+    ) throws -> Song {
+        let invalid = CharacterSet(charactersIn: "/\\:?%*|\"<>")
+        let cleanTitle = song.title.components(separatedBy: invalid).joined(separator: "_").trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanArtist = song.artist.components(separatedBy: invalid).joined(separator: "_").trimmingCharacters(in: .whitespacesAndNewlines)
+        let baseName = [cleanArtist, cleanTitle].filter { !$0.isEmpty }.joined(separator: " - ")
+        let safeBase = baseName.isEmpty ? song.trackId : baseName
+        let ext = fileExtension.isEmpty ? "mp3" : fileExtension.lowercased()
+        let fileName = "\(safeBase) [\(quality.badgeText)].\(ext)"
+        let destURL = musicDir.appendingPathComponent(fileName)
+
+        if fileManager.fileExists(atPath: destURL.path) {
+            try fileManager.removeItem(at: destURL)
+        }
+        try fileManager.moveItem(at: tempURL, to: destURL)
+
+        let asset = AVURLAsset(url: destURL)
+        let durSec = CMTimeGetSeconds(asset.duration)
+        let resolvedDur = (durSec.isFinite && durSec > 1) ? Int64(durSec * 1000) : song.durationMs
+
+        return Song(
+            id: "local:\(fileName)",
+            trackId: fileName,
+            title: song.title,
+            artist: song.artist,
+            album: song.album.isEmpty ? "已下载音乐" : song.album,
+            durationMs: resolvedDur,
+            artworkURL: song.artworkURL,
+            provider: .local,
+            localFileName: fileName
+        )
+    }
+
     private func extractMetadata(from url: URL, fileName: String) async -> Song {
         let asset = AVURLAsset(url: url)
         let durationSeconds = (try? await asset.load(.duration).seconds) ?? 0

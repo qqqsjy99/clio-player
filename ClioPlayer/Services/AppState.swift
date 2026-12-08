@@ -108,6 +108,7 @@ final class AppState: ObservableObject {
     @Published var neteaseCookie: String = ""
     @Published var qqCookie: String = ""
     @Published var lxScriptName: String = ""
+    @Published var downloadingSongIds: Set<String> = []
 
     private var playTask: Task<Void, Never>?
     private var searchTask: Task<Void, Never>?
@@ -611,6 +612,63 @@ final class AppState: ObservableObject {
     }
 
     // MARK: - Accounts & LX
+
+    func isSongDownloaded(_ song: Song) -> Bool {
+        if song.isLocal { return true }
+        let t = song.title.lowercased()
+        let a = song.artist.lowercased()
+        return localSongs.contains { local in
+            local.title.lowercased() == t && (a.isEmpty || local.artist.lowercased() == a)
+        }
+    }
+
+    func downloadSong(_ song: Song, quality: StreamQuality? = nil) async -> (success: Bool, message: String) {
+        if song.isLocal {
+            return (true, "该歌曲已在本地音乐库中")
+        }
+        guard !downloadingSongIds.contains(song.id) else {
+            return (false, "正在下载中，请稍候…")
+        }
+        downloadingSongIds.insert(song.id)
+        defer { downloadingSongIds.remove(song.id) }
+
+        let targetQ = quality ?? (song.provider == .qq ? settings.qqQuality : preferredQuality)
+        guard let resolved = await CloudMusicService.shared.resolvePlayableStream(
+            for: song,
+            requestedQuality: targetQ,
+            neteaseCookie: neteaseCookie
+        ) else {
+            return (false, "未能解析到可下载的音频地址")
+        }
+
+        do {
+            var req = URLRequest(url: resolved.url, timeoutInterval: 60)
+            req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)", forHTTPHeaderField: "User-Agent")
+            let (tempURL, response) = try await URLSession.shared.download(for: req)
+            let mime = (response as? HTTPURLResponse)?.mimeType?.lowercased() ?? ""
+            let urlExt = resolved.url.pathExtension.lowercased()
+            let ext: String = {
+                if ["flac", "mp3", "m4a", "aac", "wav", "ogg"].contains(urlExt) { return urlExt }
+                if mime.contains("flac") { return "flac" }
+                if mime.contains("mp4") || mime.contains("m4a") || mime.contains("aac") { return "m4a" }
+                if mime.contains("wav") { return "wav" }
+                return (resolved.actualQuality == .lossless || resolved.actualQuality == .hires) ? "flac" : "mp3"
+            }()
+
+            let saved = try LocalLibraryManager.shared.saveDownloadedTrack(
+                from: tempURL,
+                song: song,
+                quality: resolved.actualQuality,
+                fileExtension: ext
+            )
+            localSongs.removeAll { $0.id == saved.id }
+            localSongs.insert(saved, at: 0)
+            LocalLibraryManager.shared.saveSongs(localSongs)
+            return (true, "已下载到本地（\(resolved.actualQuality.displayName) · .\(ext)），可在「本地」或系统「文件」App 中查看")
+        } catch {
+            return (false, "下载失败：\(error.localizedDescription)")
+        }
+    }
 
     func saveNeteaseCookie(_ cookie: String) {
         neteaseCookie = cookie
