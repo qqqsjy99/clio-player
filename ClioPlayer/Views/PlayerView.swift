@@ -517,9 +517,9 @@ private struct PlayerContentStage: View {
         }
     }
 
-    // MARK: - 逐字歌词舞台 + 左下角悬浮玻璃歌词选项菜单
+    // MARK: - 逐字歌词舞台 + 右下角悬浮玻璃歌词选项菜单
     private func lyricsStage(settings: AuraSettings) -> some View {
-        ZStack(alignment: .bottomLeading) {
+        ZStack(alignment: .bottomTrailing) {
             ImmersiveLyricsView(
                 lyrics: appState.lyrics,
                 currentTimeMs: audio.currentTimeMs,
@@ -609,11 +609,12 @@ private struct PlayerContentStage: View {
                         .background(Color.white.opacity(0.16), in: Circle())
                         .overlay(Circle().strokeBorder(Color.white.opacity(0.38), lineWidth: 0.7))
                 }
-                .padding(.leading, 20)
+                .padding(.trailing, 20)
                 .padding(.bottom, 10)
                 .transition(.opacity)
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     // MARK: - 标题 + 歌手 + 红心
@@ -1700,6 +1701,7 @@ struct ImmersiveLyricsView: View {
                     .foregroundStyle(.white.opacity(0.62))
                 Spacer()
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             ScrollViewReader { proxy in
                 ScrollView(showsIndicators: false) {

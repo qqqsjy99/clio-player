@@ -440,11 +440,37 @@ final class CloudMusicService {
         return body.httpsURL
     }
 
-    // MARK: - Lyrics (支持 YRC 逐字歌词 + LRC 逐行 + 翻译)
+    // MARK: - Lyrics (全平台：网易云 YRC 逐字 + QQ 音乐原生歌词 + 跨平台同名精准兜底)
 
     func fetchLyrics(for song: Song) async -> [LyricLine] {
-        guard song.provider == .netease,
-              let url = URL(string: "https://music.163.com/api/song/lyric?id=\(song.trackId)&lv=1&tv=1&yv=1") else {
+        // 1. 网易云音乐：直接按 trackId 拉取 YRC 逐字 + LRC + 翻译
+        if song.provider == .netease {
+            let lines = await fetchNeteaseLyrics(trackId: song.trackId)
+            if !lines.isEmpty { return lines }
+        }
+
+        // 2. QQ 音乐：优先调用 QQ 官方歌词接口，失败时自动跨平台匹配网易云逐字歌词
+        if song.provider == .qq {
+            let qqLines = await fetchQqLyrics(songMid: song.trackId)
+            if !qqLines.isEmpty { return qqLines }
+        }
+
+        // 3. 跨平台精准匹配兜底（QQ 音乐无歌词或本地/第三方音源曲目）
+        let keyword = [song.title, song.artist]
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+        guard !keyword.isEmpty else { return [] }
+        let candidates = await searchNetease(query: keyword, cookie: "", limit: 8)
+        if let best = bestLyricMatch(for: song, in: candidates) {
+            return await fetchNeteaseLyrics(trackId: best.trackId)
+        }
+        return []
+    }
+
+    private func fetchNeteaseLyrics(trackId: String) async -> [LyricLine] {
+        guard !trackId.isEmpty,
+              let url = URL(string: "https://music.163.com/api/song/lyric?id=\(trackId)&lv=1&tv=1&yv=1") else {
             return []
         }
         var req = URLRequest(url: url)
@@ -459,6 +485,73 @@ final class CloudMusicService {
             if !yrcLines.isEmpty { return yrcLines }
         }
         return parseLRC(lrcText, translation: tlyricText)
+    }
+
+    private func fetchQqLyrics(songMid: String) async -> [LyricLine] {
+        let mid = songMid.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !mid.isEmpty,
+              let encodedMid = mid.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+              let url = URL(string: "https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg?songmid=\(encodedMid)&format=json&nobase64=1&g_tk=5381") else {
+            return []
+        }
+        var req = URLRequest(url: url)
+        req.setValue("https://y.qq.com/", forHTTPHeaderField: "Referer")
+        req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15", forHTTPHeaderField: "User-Agent")
+        guard let (data, _) = try? await session.data(for: req),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return []
+        }
+        let rawLrc = decodeQqLyricField(json["lyric"] as? String ?? "")
+        let rawTrans = decodeQqLyricField(json["trans"] as? String ?? "")
+        guard !rawLrc.isEmpty else { return [] }
+        return parseLRC(rawLrc, translation: rawTrans)
+    }
+
+    private func decodeQqLyricField(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "" }
+        let decoded: String
+        if trimmed.contains("[0") || trimmed.contains("[ti:") || trimmed.contains("[ar:") {
+            decoded = trimmed
+        } else if let b64Data = Data(base64Encoded: trimmed),
+                  let str = String(data: b64Data, encoding: .utf8) {
+            decoded = str
+        } else {
+            decoded = trimmed
+        }
+        return decoded
+            .replacingOccurrences(of: "&apos;", with: "'")
+            .replacingOccurrences(of: "&quot;", with: "\"")
+            .replacingOccurrences(of: "&amp;", with: "&")
+            .replacingOccurrences(of: "&#10;", with: "\n")
+            .replacingOccurrences(of: "&#13;", with: "")
+    }
+
+    private func bestLyricMatch(for song: Song, in candidates: [Song]) -> Song? {
+        let targetTitle = song.title.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        let targetArtist = song.artist.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        return candidates.max { a, b in
+            lyricMatchScore(a, targetTitle: targetTitle, targetArtist: targetArtist, targetDuration: song.durationMs)
+                < lyricMatchScore(b, targetTitle: targetTitle, targetArtist: targetArtist, targetDuration: song.durationMs)
+        }
+    }
+
+    private func lyricMatchScore(_ candidate: Song, targetTitle: String, targetArtist: String, targetDuration: Int64) -> Int {
+        var score = 0
+        let cTitle = candidate.title.lowercased()
+        let cArtist = candidate.artist.lowercased()
+        if cTitle == targetTitle { score += 50 }
+        else if cTitle.contains(targetTitle) || targetTitle.contains(cTitle) { score += 25 }
+        if !targetArtist.isEmpty {
+            if cArtist == targetArtist { score += 40 }
+            else if cArtist.contains(targetArtist) || targetArtist.contains(cArtist) { score += 20 }
+        }
+        if targetDuration > 0 && candidate.durationMs > 0 {
+            let diff = abs(targetDuration - candidate.durationMs)
+            if diff <= 3000 { score += 20 }
+            else if diff <= 8000 { score += 10 }
+        }
+        return score
     }
 
     private func parseYRC(_ yrc: String, translation: String) -> [LyricLine] {
