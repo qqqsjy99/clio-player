@@ -28,6 +28,7 @@ private struct PlayerContentStage: View {
     @State private var isScrubbing = false
     @State private var scrubTimeMs: Double = 0
     @State private var dismissDragY: CGFloat = 0
+    @State private var hasDismissed = false
     @State private var coverDragX: CGFloat = 0
     @State private var copiedLyricTip: String?
     @State private var controlsHiddenByImmerse = false
@@ -59,8 +60,6 @@ private struct PlayerContentStage: View {
                     VStack(spacing: isLandscape ? 6 : 12) {
                         if !controlsHiddenByImmerse {
                             topBar(song: song, settings: settings, isWide: isLandscape)
-                                .contentShape(Rectangle())
-                                .gesture(dismissDragGesture)
                                 .transition(.opacity.combined(with: .move(edge: .top)))
                         }
 
@@ -87,8 +86,6 @@ private struct PlayerContentStage: View {
                                     Spacer(minLength: 0)
                                 }
                                 .frame(width: leftWidth)
-                                .contentShape(Rectangle())
-                                .simultaneousGesture(dismissDragGesture)
 
                                 lyricsStage(settings: settings)
                                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -115,6 +112,9 @@ private struct PlayerContentStage: View {
                     scheduleAutoImmerse()
                 }
             }
+            // 唯一且位于未偏移外层的全局坐标系下滑收起手势（1:1 复原 PlayerDismissGesture.kt）：
+            // 绝不嵌套、绝不因自身 offset 导致坐标反馈死循环卡死！
+            .simultaneousGesture(playerDismissGesture(in: geo, isLandscape: isLandscape))
         }
         // 全屏背景层与天气粒子层挂载在 .background 中：永远不会撑大前景尺寸，且 100% 铺满状态栏与底部 Home 条！
         .background {
@@ -134,7 +134,6 @@ private struct PlayerContentStage: View {
             .ignoresSafeArea()
         }
         .statusBarHidden(false)
-        .gesture(dismissDragGesture)
         .onChange(of: song.id) { _ in
             lyricOffsetMs = 0
         }
@@ -177,19 +176,47 @@ private struct PlayerContentStage: View {
         }
     }
 
-    private var dismissDragGesture: some Gesture {
-        DragGesture(minimumDistance: 14)
+    private func triggerSafeDismiss() {
+        guard !hasDismissed else { return }
+        hasDismissed = true
+        dismissDragY = 0
+        dismissAction()
+    }
+
+    /// 1:1 复原 Android PlayerDismissGesture.kt：
+    /// 使用 .global 坐标系且仅挂在未位移的外层，彻底消除位移反馈死循环与嵌套手势卡死。
+    private func playerDismissGesture(in geo: GeometryProxy, isLandscape: Bool) -> some Gesture {
+        DragGesture(minimumDistance: 16, coordinateSpace: .global)
             .onChanged { value in
-                if value.translation.height > abs(value.translation.width) * 1.15 && value.translation.height > 0 {
-                    dismissDragY = value.translation.height
+                guard !hasDismissed else { return }
+                let dx = value.translation.width
+                let dy = value.translation.height
+                // 仅响应明确的向下拖动（不抢歌词上下滚动与封面左右切歌）
+                guard dy > abs(dx) * 1.35 && dy > 10 else { return }
+                let startY = value.startLocation.y - geo.safeAreaInsets.top
+                let startX = value.startLocation.x
+                let allowedZone: Bool = {
+                    if isLandscape {
+                        // 横屏：顶部栏（<= 84pt）或左侧控制栏（左半屏）允许下滑收起；右侧歌词滚动区保留给歌词
+                        return startY <= 84 || startX <= geo.size.width * 0.46
+                    } else if showLyrics {
+                        // 竖屏歌词态：顶部栏+迷你封面歌名区（<= 170pt）或底部控制区允许下滑收起；中间留给歌词滚动
+                        return startY <= 170 || startY >= geo.size.height - 230
+                    } else {
+                        return true
+                    }
+                }()
+                if allowedZone {
+                    dismissDragY = dy
                 }
             }
             .onEnded { value in
-                let dy = value.translation.height
+                guard !hasDismissed else { return }
+                let dy = dismissDragY
                 let predicted = value.predictedEndTranslation.height
-                if (dy > 100 || predicted > 210) && dy > abs(value.translation.width) {
-                    dismissAction()
-                } else {
+                if dy > 0 && (dy > 110 || (dy > 24 && predicted > 240)) {
+                    triggerSafeDismiss()
+                } else if dismissDragY != 0 {
                     withAnimation(ClioSpring.snappy) { dismissDragY = 0 }
                 }
             }
@@ -210,131 +237,50 @@ private struct PlayerContentStage: View {
         }
     }
 
-    // MARK: - 1:1 复原 Android APK PlayerHost.kt 竖屏连续上推坐标过渡（封面缩小上推 + 歌名歌手上推 + 歌词自底上推）
+    // MARK: - 1:1 复原 Android APK PlayerHost.kt 竖屏 Animatable 120fps 连续上推过渡
     private func portraitContinuousStage(
         geo: GeometryProxy,
         settings: AuraSettings,
         effectiveCoverTheme: CoverThemeStyle
     ) -> some View {
-        let p: CGFloat = showLyrics ? 1.0 : 0.0
         let colW = min(geo.size.width, 560)
-        // 可用高度（扣除外部 topBar 约 62pt 与间距）
         let stageH = max(420, geo.size.height - (controlsHiddenByImmerse ? 12 : 70))
         let controlsH: CGFloat = controlsHiddenByImmerse ? 0 : (settings.showVolumeControl ? 236 : 196)
-        let titleH: CGFloat = 54
-
-        let smallSize: CGFloat = 52
-        let smallX: CGFloat = 24
-        let smallY: CGFloat = 4
-
-        let availCoverH = max(180, stageH - controlsH - titleH - 22)
+        let availCoverH = max(180, stageH - controlsH - 54 - 22)
         let bigSize = min(336, colW - 56, max(180, availCoverH - 18))
-        let bigX = (colW - bigSize) / 2
-        let bigY = max(8, (availCoverH - bigSize) * 0.44)
 
-        let curCoverSize = bigSize + (smallSize - bigSize) * p
-        let curCoverX = bigX + (smallX - bigX) * p
-        let curCoverY = bigY + (smallY - bigY) * p
-        let curCoverRadius = CGFloat(settings.coverCornerRadius) + (10 - CGFloat(settings.coverCornerRadius)) * p
-
-        let expandedTitleX: CGFloat = 24
-        let expandedTitleY = bigY + bigSize + 14
-        let expandedTitleW = max(120, colW - 48)
-
-        let compactTitleX = smallX + smallSize + 12
-        let compactTitleY = smallY + (smallSize - 46) / 2
-        let compactTitleW = max(120, colW - compactTitleX - 24)
-
-        let curTitleX = expandedTitleX + (compactTitleX - expandedTitleX) * p
-        let curTitleY = expandedTitleY + (compactTitleY - expandedTitleY) * p
-        let curTitleW = expandedTitleW + (compactTitleW - expandedTitleW) * p
-
-        let lyricsTop = controlsHiddenByImmerse ? 8 : (smallY + smallSize + 12)
-        let lyricsH = max(120, stageH - controlsH - lyricsTop - 6)
-
-        return ZStack(alignment: .topLeading) {
-            // 1. 歌词舞台：1:1 复原 PlayerHost.kt translationY = (1 - p) * 28pt 自底部上推淡入
-            lyricsStage(settings: settings)
-                .frame(width: colW, height: lyricsH)
-                .offset(x: 0, y: lyricsTop + (1.0 - p) * 32)
-                .opacity(Double(p))
-                .allowsHitTesting(showLyrics)
-
-            // 2. 交互式封面轮播舞台（未展开歌词时可左右滑切歌 / 3D Coverflow / 平铺墙）
-            coverStageRouter(
-                theme: effectiveCoverTheme,
-                song: song,
-                settings: settings,
-                size: bigSize,
-                isWide: false
-            )
-            .frame(width: colW, height: bigSize + 24)
-            .offset(x: 0, y: bigY - 12)
-            .opacity(showLyrics ? 0.0 : 1.0)
-            .animation(.easeOut(duration: 0.08), value: showLyrics)
-            .allowsHitTesting(!showLyrics)
-
-            // 3. 连续变形 Hero 封面：切歌词时从 (bigX, bigY, bigSize) 1:1 丝滑缩小上推到 (smallX, smallY, smallSize)，零重影
-            if !controlsHiddenByImmerse {
-                CoverArtworkView(
-                    urlString: song.artworkURL,
-                    size: curCoverSize,
-                    cornerRadius: curCoverRadius
+        return PortraitLyricsMorphView(
+            progress: showLyrics ? 1.0 : 0.0,
+            song: song,
+            isFavorite: appState.isFavorite(song),
+            colW: colW,
+            stageH: stageH,
+            controlsH: controlsH,
+            bigSize: bigSize,
+            coverCornerRadius: CGFloat(settings.coverCornerRadius),
+            controlsHidden: controlsHiddenByImmerse,
+            onToggleFavorite: {
+                ClioHaptics.light()
+                appState.toggleFavorite(song)
+            },
+            onCloseLyrics: {
+                withAnimation(.spring(response: 0.44, dampingFraction: 0.86)) {
+                    showLyrics = false
+                }
+            },
+            coverCarousel: {
+                coverStageRouter(
+                    theme: effectiveCoverTheme,
+                    song: song,
+                    settings: settings,
+                    size: bigSize,
+                    isWide: false
                 )
-                .shadow(color: .black.opacity(0.30), radius: 10 + (1.0 - p) * 14, y: 6 + (1.0 - p) * 8)
-                .offset(x: curCoverX, y: curCoverY)
-                .opacity(showLyrics ? 1.0 : 0.0)
-                .allowsHitTesting(showLyrics)
-                .onTapGesture {
-                    withAnimation(.spring(response: 0.42, dampingFraction: 0.86)) {
-                        showLyrics = false
-                    }
-                }
-                .gesture(dismissDragGesture)
-            }
-
-            // 4. 连续上推歌名 / 歌手 / 收藏行：从封面正下方一路顺滑推至顶部缩小封面右侧！
-            if !controlsHiddenByImmerse {
-                HStack(spacing: 10) {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(song.title)
-                            .font(.system(size: 22 - 5 * p, weight: .bold))
-                            .foregroundStyle(.white)
-                            .lineLimit(1)
-                        Text(song.artist)
-                            .font(.system(size: 15 - 2 * p))
-                            .foregroundStyle(.white.opacity(0.76))
-                            .lineLimit(1)
-                    }
-                    Spacer(minLength: 8)
-                    let isFav = appState.isFavorite(song)
-                    Button {
-                        ClioHaptics.light()
-                        appState.toggleFavorite(song)
-                    } label: {
-                        Image(systemName: isFav ? "heart.fill" : "heart")
-                            .font(.system(size: 20 - 2 * p, weight: .semibold))
-                            .foregroundStyle(isFav ? Color.red : Color.white.opacity(0.86))
-                            .frame(width: 38, height: 38)
-                            .background(Color.white.opacity(0.14), in: Circle())
-                    }
-                    .buttonStyle(ClioPressScaleButtonStyle(scale: 0.88))
-                }
-                .frame(width: curTitleW, height: titleH)
-                .contentShape(Rectangle())
-                .offset(x: curTitleX, y: curTitleY)
-                .onTapGesture {
-                    if showLyrics {
-                        withAnimation(.spring(response: 0.42, dampingFraction: 0.86)) {
-                            showLyrics = false
-                        }
-                    }
-                }
-                .gesture(dismissDragGesture)
-            }
-
-            // 5. 底部控制区固定在底端，稳定承托并支持下滑收起
-            if !controlsHiddenByImmerse {
+            },
+            lyricsContent: {
+                lyricsStage(settings: settings)
+            },
+            bottomControls: {
                 VStack(spacing: 12) {
                     progressSection(song: song, settings: settings)
                     transportControls(settings: settings)
@@ -343,16 +289,9 @@ private struct PlayerContentStage: View {
                     }
                     bottomToolbar(isWide: false)
                 }
-                .frame(width: colW)
-                .frame(maxHeight: .infinity, alignment: .bottom)
-                .contentShape(Rectangle())
-                .simultaneousGesture(dismissDragGesture)
-                .transition(.opacity.combined(with: .move(edge: .bottom)))
             }
-        }
-        .frame(width: colW, height: stageH)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .animation(.spring(response: 0.42, dampingFraction: 0.86), value: showLyrics)
+        )
+        .animation(.spring(response: 0.44, dampingFraction: 0.86), value: showLyrics)
     }
 
     // MARK: - 沉浸式大封面全屏布局（严格锁定屏幕宽度 + 封面铺满状态栏渐隐无硬边）
@@ -436,16 +375,8 @@ private struct PlayerContentStage: View {
             onTapCurrent: {
                 withAnimation(.spring(response: 0.44, dampingFraction: 0.86)) { showLyrics = true }
             },
-            onDismissChanged: { dy in
-                dismissDragY = dy
-            },
-            onDismissEnded: { shouldDismiss in
-                if shouldDismiss {
-                    dismissAction()
-                } else {
-                    withAnimation(ClioSpring.snappy) { dismissDragY = 0 }
-                }
-            }
+            onDismissChanged: { _ in },
+            onDismissEnded: { _ in }
         )
     }
 
@@ -557,16 +488,8 @@ private struct PlayerContentStage: View {
                     withAnimation(.spring(response: 0.44, dampingFraction: 0.86)) { showLyrics = true }
                 }
             },
-            onDismissChanged: { dy in
-                dismissDragY = dy
-            },
-            onDismissEnded: { shouldDismiss in
-                if shouldDismiss {
-                    dismissAction()
-                } else {
-                    withAnimation(ClioSpring.snappy) { dismissDragY = 0 }
-                }
-            }
+            onDismissChanged: { _ in },
+            onDismissEnded: { _ in }
         )
     }
 
@@ -2118,6 +2041,145 @@ private struct ClioWordLyricRowView: View {
             rowIdx += 1
         }
         return rows
+    }
+}
+
+/// 1:1 复刻 Android APK PlayerHost.kt 的 Animatable 连续上推容器：
+/// 通过 animatableData 逐帧驱动 60/120fps 连续插值，实现“大图缩小上推左上角 + 歌名歌手同步上推 + 歌词自下而上平滑推入”。
+private struct PortraitLyricsMorphView<CoverCarousel: View, LyricsContent: View, BottomControls: View>: View, Animatable {
+    var progress: CGFloat
+    let song: Song
+    let isFavorite: Bool
+    let colW: CGFloat
+    let stageH: CGFloat
+    let controlsH: CGFloat
+    let bigSize: CGFloat
+    let coverCornerRadius: CGFloat
+    let controlsHidden: Bool
+    let onToggleFavorite: () -> Void
+    let onCloseLyrics: () -> Void
+    @ViewBuilder let coverCarousel: () -> CoverCarousel
+    @ViewBuilder let lyricsContent: () -> LyricsContent
+    @ViewBuilder let bottomControls: () -> BottomControls
+
+    var animatableData: CGFloat {
+        get { progress }
+        set { progress = newValue }
+    }
+
+    var body: some View {
+        let p = max(0, min(1, progress))
+        let titleH: CGFloat = 54
+        let smallSize: CGFloat = 52
+        let smallX: CGFloat = 24
+        let smallY: CGFloat = 4
+
+        let availCoverH = max(180, stageH - controlsH - titleH - 22)
+        let bigX = (colW - bigSize) / 2
+        let bigY = max(8, (availCoverH - bigSize) * 0.44)
+
+        let coverScale = 1.0 + ((smallSize / max(1, bigSize)) - 1.0) * p
+        let curCoverX = bigX + (smallX - bigX) * p
+        let curCoverY = bigY + (smallY - bigY) * p
+
+        let expandedTitleX: CGFloat = 24
+        let expandedTitleY = bigY + bigSize + 14
+        let expandedTitleW = max(120, colW - 48)
+
+        let compactTitleX = smallX + smallSize + 12
+        let compactTitleY = smallY + (smallSize - 46) / 2
+        let compactTitleW = max(120, colW - compactTitleX - 24)
+
+        let curTitleX = expandedTitleX + (compactTitleX - expandedTitleX) * p
+        let curTitleY = expandedTitleY + (compactTitleY - expandedTitleY) * p
+        let curTitleW = expandedTitleW + (compactTitleW - expandedTitleW) * p
+        let titleScale = 1.0 - 0.16 * p
+
+        let lyricsTop = controlsHidden ? 8 : (smallY + smallSize + 12)
+        let lyricsH = max(120, stageH - controlsH - lyricsTop - 6)
+        let lyricsAlpha = max(0, min(1, (p - 0.08) / 0.72))
+        let lyricsOffsetY = (1.0 - p) * 150
+        let lyricsBlur = (1.0 - p) * 8
+
+        ZStack(alignment: .topLeading) {
+            // 1. 歌词舞台：随 p 逐帧从下方 150pt 顺滑上推并去模糊淡入
+            if p > 0.02 {
+                lyricsContent()
+                    .frame(width: colW, height: lyricsH)
+                    .offset(x: 0, y: lyricsTop + lyricsOffsetY)
+                    .opacity(Double(lyricsAlpha))
+                    .blur(radius: lyricsBlur > 0.2 ? lyricsBlur : 0)
+                    .allowsHitTesting(p > 0.5)
+            }
+
+            // 2. 交互式封面轮播（静止封面态显示，开始上推瞬间无缝交棒给 Hero 封面，零重影）
+            coverCarousel()
+                .frame(width: colW, height: bigSize + 24)
+                .offset(x: 0, y: bigY - 12)
+                .opacity(p <= 0.01 ? 1.0 : 0.0)
+                .allowsHitTesting(p <= 0.01)
+
+            // 3. GPU 120fps 连续缩小上推 Hero 封面（固定 bigSize + topLeading scaleEffect，丝滑不跳帧）
+            if !controlsHidden && p > 0.01 {
+                CoverArtworkView(
+                    urlString: song.artworkURL,
+                    size: bigSize,
+                    cornerRadius: coverCornerRadius
+                )
+                .scaleEffect(coverScale, anchor: .topLeading)
+                .shadow(color: .black.opacity(0.32), radius: 10 + (1.0 - p) * 14, y: 6 + (1.0 - p) * 8)
+                .offset(x: curCoverX, y: curCoverY)
+                .allowsHitTesting(p > 0.5)
+                .onTapGesture {
+                    onCloseLyrics()
+                }
+            }
+
+            // 4. 同一行歌名 / 歌手 / 收藏按钮：从封面正下方一路逐帧上推到缩小封面右侧
+            if !controlsHidden {
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(song.title)
+                            .font(.system(size: 22, weight: .bold))
+                            .foregroundStyle(.white)
+                            .lineLimit(1)
+                        Text(song.artist)
+                            .font(.system(size: 15))
+                            .foregroundStyle(.white.opacity(0.76))
+                            .lineLimit(1)
+                    }
+                    .scaleEffect(titleScale, anchor: .leading)
+
+                    Spacer(minLength: 8)
+
+                    Button(action: onToggleFavorite) {
+                        Image(systemName: isFavorite ? "heart.fill" : "heart")
+                            .font(.system(size: 20, weight: .semibold))
+                            .foregroundStyle(isFavorite ? Color.red : Color.white.opacity(0.86))
+                            .frame(width: 38, height: 38)
+                            .background(Color.white.opacity(0.14), in: Circle())
+                    }
+                    .buttonStyle(ClioPressScaleButtonStyle(scale: 0.88))
+                }
+                .frame(width: curTitleW, height: titleH)
+                .contentShape(Rectangle())
+                .offset(x: curTitleX, y: curTitleY)
+                .onTapGesture {
+                    if p > 0.5 {
+                        onCloseLyrics()
+                    }
+                }
+            }
+
+            // 5. 底部控制区固定承托
+            if !controlsHidden {
+                bottomControls()
+                    .frame(width: colW)
+                    .frame(maxHeight: .infinity, alignment: .bottom)
+            }
+        }
+        .frame(width: colW, height: stageH)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 
