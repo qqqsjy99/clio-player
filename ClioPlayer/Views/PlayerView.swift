@@ -34,6 +34,7 @@ private struct PlayerContentStage: View {
     @State private var autoImmerseTask: Task<Void, Never>?
     @State private var isTranslatingLlm = false
     @State private var lyricOffsetMs: Int64 = 0
+    @Namespace private var lyricTransitionNS
 
     var body: some View {
         let settings = appState.settings
@@ -93,10 +94,54 @@ private struct PlayerContentStage: View {
                         } else {
                             let portraitCoverSize = min(340, geo.size.width - 64, geo.size.height * 0.42)
                             let portraitMaxContentW = min(geo.size.width, 560)
+
+                            // 竖屏切换到歌词页时：顶部平滑滑入迷你封面+歌名栏（封面从正中缩放上推至此）
+                            if showLyrics && !controlsHiddenByImmerse {
+                                HStack(spacing: 12) {
+                                    CoverArtworkView(urlString: song.artworkURL, size: 46, cornerRadius: 10)
+                                        .matchedGeometryEffect(id: "portrait-hero-cover", in: lyricTransitionNS)
+                                        .shadow(color: .black.opacity(0.28), radius: 8, y: 4)
+                                        .onTapGesture {
+                                            withAnimation(.spring(response: 0.44, dampingFraction: 0.86)) {
+                                                showLyrics = false
+                                            }
+                                        }
+
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(song.title)
+                                            .font(.system(size: 16, weight: .bold))
+                                            .foregroundStyle(.white)
+                                            .lineLimit(1)
+                                        Text(song.artist)
+                                            .font(.system(size: 13))
+                                            .foregroundStyle(.white.opacity(0.76))
+                                            .lineLimit(1)
+                                    }
+                                    Spacer(minLength: 8)
+
+                                    let isFav = appState.isFavorite(song)
+                                    Button {
+                                        ClioHaptics.light()
+                                        appState.toggleFavorite(song)
+                                    } label: {
+                                        Image(systemName: isFav ? "heart.fill" : "heart")
+                                            .font(.system(size: 18, weight: .semibold))
+                                            .foregroundStyle(isFav ? Color.red : Color.white.opacity(0.86))
+                                            .frame(width: 36, height: 36)
+                                            .background(Color.white.opacity(0.14), in: Circle())
+                                    }
+                                    .buttonStyle(ClioPressScaleButtonStyle(scale: 0.88))
+                                }
+                                .padding(.horizontal, 24)
+                                .padding(.top, 2)
+                                .frame(maxWidth: portraitMaxContentW)
+                                .transition(.move(edge: .top).combined(with: .opacity))
+                            }
+
                             ZStack(alignment: .bottomTrailing) {
                                 if showLyrics {
                                     lyricsStage(settings: settings)
-                                        .transition(.opacity.combined(with: .scale(scale: 0.96)))
+                                        .transition(.move(edge: .bottom).combined(with: .opacity))
                                 } else {
                                     coverStageRouter(
                                         theme: effectiveCoverTheme,
@@ -105,13 +150,22 @@ private struct PlayerContentStage: View {
                                         size: max(180, portraitCoverSize),
                                         isWide: false
                                     )
+                                    .matchedGeometryEffect(
+                                        id: effectiveCoverTheme == .square ? "portrait-hero-cover" : "portrait-stage-other",
+                                        in: lyricTransitionNS
+                                    )
+                                    .transition(.move(edge: .top).combined(with: .opacity))
                                 }
                             }
                             .frame(maxWidth: portraitMaxContentW, maxHeight: .infinity)
+                            .clipped()
 
                             if !controlsHiddenByImmerse {
                                 VStack(spacing: 12) {
-                                    titleRow(song: song)
+                                    if !showLyrics {
+                                        titleRow(song: song)
+                                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                                    }
                                     progressSection(song: song, settings: settings)
                                     transportControls(settings: settings)
                                     if settings.showVolumeControl {
@@ -264,7 +318,7 @@ private struct PlayerContentStage: View {
             )
             .ignoresSafeArea(edges: .top)
             .onTapGesture {
-                withAnimation(ClioSpring.snappy) { showLyrics = true }
+                withAnimation(.spring(response: 0.44, dampingFraction: 0.86)) { showLyrics = true }
             }
 
             VStack(spacing: 12) {
@@ -319,7 +373,7 @@ private struct PlayerContentStage: View {
                 }
             },
             onTapCurrent: {
-                withAnimation(ClioSpring.snappy) { showLyrics = true }
+                withAnimation(.spring(response: 0.44, dampingFraction: 0.86)) { showLyrics = true }
             }
         )
     }
@@ -455,7 +509,7 @@ private struct PlayerContentStage: View {
         .contentShape(Rectangle())
         .onTapGesture {
             if !isWide {
-                withAnimation(ClioSpring.snappy) { showLyrics = true }
+                withAnimation(.spring(response: 0.44, dampingFraction: 0.86)) { showLyrics = true }
             }
         }
         .gesture(
@@ -820,7 +874,7 @@ private struct PlayerContentStage: View {
         HStack {
             if !isWide {
                 Button {
-                    withAnimation(ClioSpring.snappy) { showLyrics.toggle() }
+                    withAnimation(.spring(response: 0.44, dampingFraction: 0.86)) { showLyrics.toggle() }
                 } label: {
                     Image(systemName: showLyrics ? "quote.bubble.fill" : "quote.bubble")
                         .font(.title3)

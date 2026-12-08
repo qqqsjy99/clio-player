@@ -426,10 +426,19 @@ final class CloudMusicService {
 
     // MARK: - Stream Resolution with Fast Auto-Fallback
 
+    func invalidateStreamCache(for songId: String) {
+        cacheLock.lock()
+        let prefix = "\(songId):"
+        streamCache = streamCache.filter { !$0.key.hasPrefix(prefix) }
+        cacheLock.unlock()
+    }
+
     func resolvePlayableStream(
         for song: Song,
         requestedQuality: StreamQuality,
-        neteaseCookie: String
+        neteaseCookie: String,
+        bypassCache: Bool = false,
+        excludeURL: URL? = nil
     ) async -> (url: URL, actualQuality: StreamQuality, sourceLabel: String)? {
         if song.isLocal {
             if let fileURL = LocalLibraryManager.shared.localFileURL(for: song) {
@@ -439,12 +448,14 @@ final class CloudMusicService {
         }
 
         let cacheKey = "\(song.id):\(requestedQuality.rawValue)"
-        cacheLock.lock()
-        if let hit = streamCache[cacheKey], hit.expiry > Date() {
+        if !bypassCache {
+            cacheLock.lock()
+            if let hit = streamCache[cacheKey], hit.expiry > Date(), hit.url != excludeURL {
+                cacheLock.unlock()
+                return (hit.url, hit.quality, hit.label)
+            }
             cacheLock.unlock()
-            return (hit.url, hit.quality, hit.label)
         }
-        cacheLock.unlock()
 
         func cacheAndReturn(_ url: URL, _ q: StreamQuality, _ label: String) -> (URL, StreamQuality, String) {
             cacheLock.lock()
@@ -455,7 +466,7 @@ final class CloudMusicService {
 
         let ladder = StreamQuality.fallbackLadder(from: requestedQuality)
 
-        // 1. 优先走已导入的自定义 LX 音源（前 2 档并发竞速，首选成功直接采用，首选失败瞬间秒切次选！）
+        // 1. 优先走已导入的自定义 LX 音源（前 2 档并发竞速，保留原始 http/https 协议，绝不强改导致 CDN TLS 失败！）
         if LxSourceEngine.shared.supports(provider: song.provider) {
             let declared = Set(LxSourceEngine.shared.supportedLxQualities(for: song.provider))
             var seenLx = Set<String>()
@@ -471,35 +482,34 @@ final class CloudMusicService {
             if tryList.isEmpty { tryList = [.lossless, .exhigh, .standard] }
 
             let racePair = Array(tryList.prefix(2))
-            let raced: [(Int, StreamQuality, URL)] = await withTaskGroup(of: (Int, StreamQuality, URL)?.self) { group in
+            let raced: (StreamQuality, URL)? = await withTaskGroup(of: (Int, StreamQuality, URL)?.self) { group in
                 for (idx, q) in racePair.enumerated() {
                     group.addTask {
                         if let lxUrl = await LxSourceEngine.shared.resolveStreamURL(song: song, quality: q),
-                           let parsed = URL(string: lxUrl.httpsURL) {
+                           let parsed = URL(string: lxUrl),
+                           parsed != excludeURL {
                             return (idx, q, parsed)
                         }
                         return nil
                     }
                 }
-                var hits: [(Int, StreamQuality, URL)] = []
+                // 极速首包策略：任一档位成功立即采用并取消其余慢请求，绝不为了高音质超时干等数秒！
                 for await item in group {
                     if let item {
-                        hits.append(item)
-                        if item.0 == 0 {
-                            group.cancelAll()
-                            break
-                        }
+                        group.cancelAll()
+                        return (item.1, item.2)
                     }
                 }
-                return hits
+                return nil
             }
-            if let best = raced.min(by: { $0.0 < $1.0 }) {
-                return cacheAndReturn(best.2, best.1, "LX 音源")
+            if let raced {
+                return cacheAndReturn(raced.1, raced.0, "LX 音源")
             }
             if tryList.count > 2 {
                 let q = tryList[2]
                 if let lxUrl = await LxSourceEngine.shared.resolveStreamURL(song: song, quality: q),
-                   let parsed = URL(string: lxUrl.httpsURL) {
+                   let parsed = URL(string: lxUrl),
+                   parsed != excludeURL {
                     return cacheAndReturn(parsed, q, "LX 音源")
                 }
             }
@@ -513,7 +523,8 @@ final class CloudMusicService {
                 let brKey = (q == .standard) ? 128 : (q == .exhigh ? 320 : 999)
                 if !seenBr.insert(brKey).inserted { continue }
                 if let neUrl = await resolveNeteaseDirect(trackId: song.trackId, quality: q, cookie: neteaseCookie),
-                   let parsed = URL(string: neUrl) {
+                   let parsed = URL(string: neUrl),
+                   parsed != excludeURL {
                     LxSourceEngine.shared.appendLog("网易云直连成功 [\(q.displayName)] \(song.title)")
                     return cacheAndReturn(parsed, q, "网易云直连")
                 }
@@ -522,7 +533,8 @@ final class CloudMusicService {
 
         if song.provider == .kuwo,
            let kwUrl = await resolveKuwoPublic(rid: song.trackId),
-           let parsed = URL(string: kwUrl) {
+           let parsed = URL(string: kwUrl),
+           parsed != excludeURL {
             LxSourceEngine.shared.appendLog("酷我公开源成功 \(song.title)")
             return cacheAndReturn(parsed, .standard, "酷我公开源")
         }
@@ -555,12 +567,14 @@ final class CloudMusicService {
         for match in crossCandidates {
             if LxSourceEngine.shared.supports(provider: match.provider),
                let lxUrl = await LxSourceEngine.shared.resolveStreamURL(song: match, quality: .exhigh),
-               let parsed = URL(string: lxUrl.httpsURL) {
+               let parsed = URL(string: lxUrl),
+               parsed != excludeURL {
                 return (parsed, .exhigh, "LX 跨平台")
             }
             if match.provider == .netease,
                let neUrl = await resolveNeteaseDirect(trackId: match.trackId, quality: .exhigh, cookie: neteaseCookie),
-               let parsed = URL(string: neUrl) {
+               let parsed = URL(string: neUrl),
+               parsed != excludeURL {
                 LxSourceEngine.shared.appendLog("跨平台直连成功 \(match.title)")
                 return (parsed, .exhigh, "跨平台直连")
             }
@@ -596,7 +610,7 @@ final class CloudMusicService {
         if first["freeTrialInfo"] != nil && !(first["freeTrialInfo"] is NSNull) {
             return nil
         }
-        return streamUrl.httpsURL
+        return streamUrl
     }
 
     private func resolveKuwoPublic(rid: String) async -> String? {
@@ -607,7 +621,7 @@ final class CloudMusicService {
         guard let (data, _) = try? await session.data(for: req),
               let body = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
               body.hasPrefix("http") else { return nil }
-        return body.httpsURL
+        return body
     }
 
     // MARK: - Lyrics (全平台：网易云 YRC 逐字 + QQ 音乐原生歌词 + 跨平台同名精准兜底)

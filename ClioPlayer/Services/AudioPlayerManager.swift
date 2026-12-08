@@ -24,9 +24,13 @@ final class AudioPlayerManager: ObservableObject {
     private var playbackRate: Float = 1.0
     private var timeObserver: Any?
     private var endObserver: Any?
+    private var failedObserver: Any?
     private var timeControlObserver: NSKeyValueObservation?
+    private var itemStatusObserver: NSKeyValueObservation?
     private var desiredPlayState: Bool = false
     private var fadeTask: Task<Void, Never>?
+    private var stallWatchdogTask: Task<Void, Never>?
+    private var activeURL: URL?
 
     // 音频设置同步参数
     var fadeEnabled: Bool = true
@@ -41,6 +45,7 @@ final class AudioPlayerManager: ObservableObject {
     var onTrackEnded: (() -> Void)?
     var onNextCommand: (() -> Void)?
     var onPreviousCommand: (() -> Void)?
+    var onPlaybackFailed: ((URL, String) -> Void)?
 
     init() {
         configureAudioSession()
@@ -51,7 +56,9 @@ final class AudioPlayerManager: ObservableObject {
     deinit {
         if let timeObserver { player.removeTimeObserver(timeObserver) }
         if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
+        if let failedObserver { NotificationCenter.default.removeObserver(failedObserver) }
         timeControlObserver?.invalidate()
+        itemStatusObserver?.invalidate()
     }
 
     func applyAudioSettings(_ settings: AuraSettings) {
@@ -73,6 +80,10 @@ final class AudioPlayerManager: ObservableObject {
     /// 切歌时立刻停止旧声音并重置进度，避免解析新直链期间还响着上一首歌
     func prepareForNewTrack(durationMs: Int64) {
         fadeTask?.cancel()
+        stallWatchdogTask?.cancel()
+        itemStatusObserver?.invalidate()
+        itemStatusObserver = nil
+        activeURL = nil
         player.pause()
         isPlaying = false
         currentTimeMs = 0
@@ -80,18 +91,52 @@ final class AudioPlayerManager: ObservableObject {
     }
 
     func playURL(_ url: URL, song: Song, quality: StreamQuality, seekMs: Int64 = 0, autoPlay: Bool = true) {
+        stallWatchdogTask?.cancel()
+        itemStatusObserver?.invalidate()
+        itemStatusObserver = nil
+        activeURL = url
         activeQuality = quality
         currentTrackDetails = nil
-        let asset = AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
-        let item = AVPlayerItem(asset: asset)
-        player.replaceCurrentItem(with: item)
 
-        Task {
-            let details = await Self.inspectAudioAsset(asset, url: url)
-            await MainActor.run {
-                self.currentTrackDetails = details
+        // 仅对本地文件启用 PreferPreciseDurationAndTimingKey；在线流媒体绝不开启，
+        // 否则 AVFoundation 会强制预扫整首 MP3/FLAC 导致起播极慢甚至彻底卡住不播放！
+        let assetOptions: [String: Any]? = url.isFileURL
+            ? [AVURLAssetPreferPreciseDurationAndTimingKey: true]
+            : ["AVURLAssetHTTPHeaderFieldsKey": [
+                "User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15"
+            ]]
+        let asset = AVURLAsset(url: url, options: assetOptions)
+        let item = AVPlayerItem(asset: asset)
+        // 快速起播缓冲策略：仅需 1.2 秒前向缓冲即立刻出声，大幅缩短在线起播等待
+        item.preferredForwardBufferDuration = 1.2
+        player.automaticallyWaitsToMinimizeStalling = true
+
+        // 监听当前播放项加载失败，防止死链/格式错误导致静默卡死
+        itemStatusObserver = item.observe(\.status, options: [.new]) { [weak self] observedItem, _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.activeURL == url else { return }
+                switch observedItem.status {
+                case .readyToPlay:
+                    self.stallWatchdogTask?.cancel()
+                    Task {
+                        let details = await Self.inspectAudioAsset(asset, url: url)
+                        await MainActor.run {
+                            if self.activeURL == url {
+                                self.currentTrackDetails = details
+                            }
+                        }
+                    }
+                case .failed:
+                    self.stallWatchdogTask?.cancel()
+                    let msg = observedItem.error?.localizedDescription ?? "音频流加载失败"
+                    self.onPlaybackFailed?(url, msg)
+                default:
+                    break
+                }
             }
         }
+
+        player.replaceCurrentItem(with: item)
 
         if seekMs > 0 {
             let target = CMTime(value: seekMs, timescale: 1000)
@@ -111,6 +156,21 @@ final class AudioPlayerManager: ObservableObject {
                 player.play()
                 player.rate = playbackRate
                 isPlaying = true
+            }
+            // 7 秒起播看门狗：若在线流长时间卡在 0ms 且未进入播放态，主动触发自动降级/换源重试
+            if !url.isFileURL {
+                let startSeek = seekMs
+                stallWatchdogTask = Task { [weak self] in
+                    try? await Task.sleep(nanoseconds: 7_000_000_000)
+                    guard !Task.isCancelled else { return }
+                    await MainActor.run {
+                        guard let self, self.activeURL == url, self.desiredPlayState else { return }
+                        let progressed = self.livePlaybackTimeMs() > startSeek + 300
+                        if !progressed && self.player.timeControlStatus != .playing {
+                            self.onPlaybackFailed?(url, "音频流缓冲超时，正在切换备用音源")
+                        }
+                    }
+                }
             }
         } else {
             player.pause()
@@ -404,6 +464,18 @@ final class AudioPlayerManager: ObservableObject {
         ) { [weak self] _ in
             Task { @MainActor in
                 self?.onTrackEnded?()
+            }
+        }
+
+        failedObserver = NotificationCenter.default.addObserver(
+            forName: .AVPlayerItemFailedToPlayToEndTime,
+            object: nil,
+            queue: .main
+        ) { [weak self] notif in
+            Task { @MainActor in
+                guard let self, let url = self.activeURL else { return }
+                let err = (notif.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? Error)?.localizedDescription ?? "流媒体播放中断"
+                self.onPlaybackFailed?(url, err)
             }
         }
     }

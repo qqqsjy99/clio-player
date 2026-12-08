@@ -113,6 +113,7 @@ final class AppState: ObservableObject {
 
     private var playTask: Task<Void, Never>?
     private var searchTask: Task<Void, Never>?
+    private var fallbackRetrySongId: String?
 
     var currentSong: Song? {
         guard queue.indices.contains(currentIndex) else { return nil }
@@ -162,6 +163,9 @@ final class AppState: ObservableObject {
         }
         audio.onPreviousCommand = { [weak self] in
             self?.playPrevious()
+        }
+        audio.onPlaybackFailed = { [weak self] failedURL, reason in
+            self?.handlePlaybackFailure(failedURL: failedURL, reason: reason)
         }
     }
 
@@ -479,6 +483,7 @@ final class AppState: ObservableObject {
         guard queue.indices.contains(index) else { return }
         currentIndex = index
         let song = queue[index]
+        fallbackRetrySongId = nil
         lyrics = []
         playbackError = nil
         playTask?.cancel()
@@ -508,6 +513,19 @@ final class AppState: ObservableObject {
                 activeSourceLabel = resolved.sourceLabel
                 audio.playURL(resolved.url, song: song, quality: resolved.actualQuality, seekMs: seekMs, autoPlay: autoPlay)
                 recordRecent(song)
+                // 后台静默预解析队列下一首直链到内存缓存，切歌 0ms 秒播！
+                if let nextSong = adjacentSong(forward: true), nextSong.id != song.id, !nextSong.isLocal {
+                    let nextQ = nextSong.provider == .qq ? settings.qqQuality : preferredQuality
+                    let cookie = neteaseCookie
+                    Task.detached(priority: .utility) {
+                        try? await Task.sleep(nanoseconds: 1_500_000_000)
+                        _ = await CloudMusicService.shared.resolvePlayableStream(
+                            for: nextSong,
+                            requestedQuality: nextQ,
+                            neteaseCookie: cookie
+                        )
+                    }
+                }
             } else {
                 activeSourceLabel = ""
                 playbackError = "暂无可用音源，请在「设置 → 音源管理」查看诊断日志或测试音源"
@@ -522,6 +540,41 @@ final class AppState: ObservableObject {
             }
             if !Task.isCancelled, currentSong?.id == song.id {
                 lyrics = fetchedLyrics
+            }
+        }
+    }
+
+    private func handlePlaybackFailure(failedURL: URL, reason: String) {
+        guard let song = currentSong, !song.isLocal else {
+            playbackError = reason
+            return
+        }
+        CloudMusicService.shared.invalidateStreamCache(for: song.id)
+        LxSourceEngine.shared.appendLog("播放失败自动换源: \(song.title) (\(reason))")
+
+        // 每首歌最多自动降级换源重试一次，避免死循环；彻底杜绝卡住不播放！
+        guard fallbackRetrySongId != song.id else {
+            playbackError = "播放失败（\(reason)），请切歌或切换音质重试"
+            return
+        }
+        fallbackRetrySongId = song.id
+        isResolvingStream = true
+        playTask?.cancel()
+        playTask = Task {
+            let resolved = await CloudMusicService.shared.resolvePlayableStream(
+                for: song,
+                requestedQuality: .standard,
+                neteaseCookie: neteaseCookie,
+                bypassCache: true,
+                excludeURL: failedURL
+            )
+            guard !Task.isCancelled, currentSong?.id == song.id else { return }
+            isResolvingStream = false
+            if let resolved {
+                activeSourceLabel = resolved.sourceLabel + " · 备用"
+                audio.playURL(resolved.url, song: song, quality: resolved.actualQuality, seekMs: 0, autoPlay: true)
+            } else {
+                playbackError = "当前音轨无法播放（\(reason)），已尝试备用音源仍不可用"
             }
         }
     }

@@ -6,6 +6,13 @@ final class LxSourceEngine {
     static let shared = LxSourceEngine()
 
     private let queue = DispatchQueue(label: "clio.lx.engine")
+    private let httpSession: URLSession = {
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.timeoutIntervalForRequest = 3.0
+        cfg.timeoutIntervalForResource = 4.0
+        cfg.httpMaximumConnectionsPerHost = 12
+        return URLSession(configuration: cfg)
+    }()
     private let logLock = NSLock()
     private var context: JSContext?
     private var loadedScriptName: String = ""
@@ -164,6 +171,7 @@ final class LxSourceEngine {
                 let finish: (String?, String?) -> Void = { value, reason in
                     if !resumed {
                         resumed = true
+                        ctx.evaluateScript("delete globalThis.__clioResolve_\(cbId); delete globalThis.__clioReject_\(cbId);")
                         let ms = Int(Date().timeIntervalSince(start) * 1000)
                         if let value {
                             self.appendLog("LX成功 [\(sourceKey)/\(quality.lxQuality)] \(song.title) (\(ms)ms)")
@@ -237,9 +245,9 @@ final class LxSourceEngine {
                     finish(nil, "序列化失败")
                 }
 
-                // 4 秒快速超时，防止拖慢播放加载
-                DispatchQueue.global().asyncAfter(deadline: .now() + 4.0) {
-                    finish(nil, "4s超时")
+                // 2.6 秒快速超时（在串行 queue 上执行，彻底杜绝并发竞态）
+                self.queue.asyncAfter(deadline: .now() + 2.6) {
+                    finish(nil, "2.6s超时")
                 }
             }
         }
@@ -450,7 +458,7 @@ final class LxSourceEngine {
                 }
                 return
             }
-            var request = URLRequest(url: url, timeoutInterval: 6)
+            var request = URLRequest(url: url, timeoutInterval: 3.0)
             let opts = options.toDictionary() as? [String: Any] ?? [:]
             request.httpMethod = (opts["method"] as? String ?? "GET").uppercased()
             if let headers = opts["headers"] as? [String: Any] {
@@ -468,7 +476,7 @@ final class LxSourceEngine {
                 }
             }
 
-            URLSession.shared.dataTask(with: request) { data, response, error in
+            self.httpSession.dataTask(with: request) { data, response, error in
                 self.queue.async {
                     if let error {
                         let msg = error.localizedDescription.replacingOccurrences(of: "'", with: "\\'")
