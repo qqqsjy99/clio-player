@@ -26,7 +26,54 @@ final class CloudMusicService {
     }
 
     func fetchNeteaseRecommendedPlaylists(cookie: String) async -> [CloudPlaylist] {
-        guard let url = URL(string: "https://music.163.com/api/personalized/playlist?limit=12") else { return [] }
+        // 动态轮换精选分类 + 随机分页偏移，确保每次刷新都有全新高质量歌单
+        let categories = ["全部", "华语", "流行", "欧美", "日语", "电子", "说唱", "民谣", "轻音乐", "摇滚", "治愈", "夜晚"]
+        let chosenCat = categories.randomElement() ?? "全部"
+        let randomOffset = [0, 12, 24, 36, 48, 60].randomElement() ?? 0
+        let encodedCat = chosenCat.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "%E5%85%A8%E9%83%A8"
+
+        async let catTask = fetchNeteaseCategoryPlaylists(cat: encodedCat, offset: randomOffset, limit: 16, cookie: cookie)
+        async let personalTask = fetchNeteasePersonalizedPlaylists(limit: 24, cookie: cookie)
+        let (catList, personalList) = await (catTask, personalTask)
+
+        var seen = Set<String>()
+        var merged: [CloudPlaylist] = []
+        for item in (catList.shuffled() + personalList.shuffled()) {
+            if seen.insert(item.id).inserted {
+                merged.append(item)
+            }
+            if merged.count >= 12 { break }
+        }
+        return merged
+    }
+
+    private func fetchNeteaseCategoryPlaylists(cat: String, offset: Int, limit: Int, cookie: String) async -> [CloudPlaylist] {
+        guard let url = URL(string: "https://music.163.com/api/playlist/list?cat=\(cat)&order=hot&limit=\(limit)&offset=\(offset)") else { return [] }
+        var req = URLRequest(url: url)
+        req.setValue("https://music.163.com/", forHTTPHeaderField: "Referer")
+        if !cookie.isEmpty { req.setValue(cookie, forHTTPHeaderField: "Cookie") }
+        guard let (data, _) = try? await session.data(for: req),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let list = json["playlists"] as? [[String: Any]] else { return [] }
+        return list.compactMap { item in
+            guard let id = item["id"] as? Int64 ?? (item["id"] as? Int).map(Int64.init),
+                  let name = item["name"] as? String else { return nil }
+            let pic = (item["coverImgUrl"] as? String ?? "").httpsURL
+            let count = item["trackCount"] as? Int ?? 0
+            let creator = (item["creator"] as? [String: Any])?["nickname"] as? String ?? "网易云精选"
+            return CloudPlaylist(
+                id: "netease:\(id)",
+                title: name,
+                subtitle: creator,
+                artworkURL: pic,
+                provider: .netease,
+                trackCount: count
+            )
+        }
+    }
+
+    private func fetchNeteasePersonalizedPlaylists(limit: Int, cookie: String) async -> [CloudPlaylist] {
+        guard let url = URL(string: "https://music.163.com/api/personalized/playlist?limit=\(limit)") else { return [] }
         var req = URLRequest(url: url)
         req.setValue("https://music.163.com/", forHTTPHeaderField: "Referer")
         if !cookie.isEmpty { req.setValue(cookie, forHTTPHeaderField: "Cookie") }
@@ -50,7 +97,58 @@ final class CloudMusicService {
     }
 
     func fetchNeteaseNewSongs(cookie: String) async -> [Song] {
-        guard let url = URL(string: "https://music.163.com/api/personalized/newsong?limit=15") else { return [] }
+        // 从网易云新歌速递（全部/华语/欧美/日本/韩国，每池最多 100 首）动态抽样 + 推荐新歌混合洗牌
+        let areaType = [0, 7, 96, 8, 16].randomElement() ?? 0
+        async let discoveryTask = fetchNeteaseDiscoveryNewSongs(type: areaType, cookie: cookie)
+        async let personalTask = fetchNeteasePersonalizedNewSongs(cookie: cookie)
+        let (discovery, personal) = await (discoveryTask, personalTask)
+
+        var seen = Set<String>()
+        var result: [Song] = []
+        for s in (discovery.shuffled() + personal.shuffled()) {
+            if seen.insert(s.id).inserted {
+                result.append(s)
+            }
+            if result.count >= 16 { break }
+        }
+        return result
+    }
+
+    private func fetchNeteaseDiscoveryNewSongs(type: Int, cookie: String) async -> [Song] {
+        guard let url = URL(string: "https://music.163.com/api/v1/discovery/new/songs?type=\(type)") else { return [] }
+        var req = URLRequest(url: url)
+        req.setValue("https://music.163.com/", forHTTPHeaderField: "Referer")
+        if !cookie.isEmpty { req.setValue(cookie, forHTTPHeaderField: "Cookie") }
+        guard let (data, _) = try? await session.data(for: req),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let list = json["data"] as? [[String: Any]] else { return [] }
+        return list.compactMap { item in
+            guard let id = item["id"] as? Int64 ?? (item["id"] as? Int).map(Int64.init),
+                  let name = item["name"] as? String else { return nil }
+            let artists = (item["artists"] as? [[String: Any]] ?? [])
+                .compactMap { $0["name"] as? String }.joined(separator: " / ")
+            let albumObj = item["album"] as? [String: Any]
+            let album = albumObj?["name"] as? String ?? ""
+            let pic = (albumObj?["picUrl"] as? String ?? albumObj?["blurPicUrl"] as? String ?? "").httpsURL
+            let dur = item["duration"] as? Int64 ?? Int64(item["duration"] as? Int ?? 0)
+            let fee = item["fee"] as? Int ?? 0
+            return Song(
+                id: "netease:\(id)",
+                trackId: "\(id)",
+                title: name,
+                artist: artists,
+                album: album,
+                durationMs: dur,
+                artworkURL: pic,
+                provider: .netease,
+                localFileName: nil,
+                isVip: fee == 1
+            )
+        }
+    }
+
+    private func fetchNeteasePersonalizedNewSongs(cookie: String) async -> [Song] {
+        guard let url = URL(string: "https://music.163.com/api/personalized/newsong?limit=20") else { return [] }
         var req = URLRequest(url: url)
         req.setValue("https://music.163.com/", forHTTPHeaderField: "Referer")
         if !cookie.isEmpty { req.setValue(cookie, forHTTPHeaderField: "Cookie") }
@@ -462,7 +560,7 @@ final class CloudMusicService {
 
     private func fetchNeteaseLyrics(trackId: String) async -> [LyricLine] {
         guard !trackId.isEmpty,
-              let url = URL(string: "https://music.163.com/api/song/lyric?id=\(trackId)&lv=1&tv=1&yv=1") else {
+              let url = URL(string: "https://music.163.com/api/song/lyric/v1?id=\(trackId)&cp=false&lv=0&kv=0&tv=0&rv=0&yv=0&ytv=0&yrv=0") else {
             return []
         }
         var req = URLRequest(url: url)
@@ -608,8 +706,51 @@ final class CloudMusicService {
         return rawLines.enumerated().map { idx, item in
             let nextTime = idx + 1 < rawLines.count ? rawLines[idx + 1].0 : (item.0 + 4000)
             let dur = max(600, nextTime - item.0)
-            return LyricLine(timeMs: item.0, durationMs: dur, text: item.1, translation: item.2, words: [])
+            let synthesizedWords = synthesizeWords(for: item.1, startMs: item.0, durationMs: dur)
+            return LyricLine(timeMs: item.0, durationMs: dur, text: item.1, translation: item.2, words: synthesizedWords)
         }
+    }
+
+    /// 为仅含 LRC 行时间戳的歌词按字/词权重合成流畅的逐字卡拉 OK 时间轴
+    private func synthesizeWords(for text: String, startMs: Int64, durationMs: Int64) -> [LyricWord] {
+        guard !text.isEmpty else { return [] }
+        // 拆分为中文单字或英文词组（保留空格与标点）
+        var tokens: [String] = []
+        var buffer = ""
+        for ch in text {
+            if ch.isASCII && (ch.isLetter || ch.isNumber || ch == "'") {
+                buffer.append(ch)
+            } else {
+                if !buffer.isEmpty {
+                    tokens.append(buffer)
+                    buffer = ""
+                }
+                tokens.append(String(ch))
+            }
+        }
+        if !buffer.isEmpty { tokens.append(buffer) }
+        guard !tokens.isEmpty else { return [] }
+
+        // 有效演唱时长占行间隔的 86%（上限 6.5 秒，避免间奏把单字拉太慢）
+        let effectiveDur = min(max(600, Int64(Double(durationMs) * 0.86)), 6500)
+        let weights: [Double] = tokens.map { token in
+            if token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return 0.25 }
+            if token.count > 1 { return max(1.0, Double(token.count) * 0.45) }
+            if let scalar = token.unicodeScalars.first, CharacterSet.punctuationCharacters.contains(scalar) {
+                return 0.35
+            }
+            return 1.0
+        }
+        let totalWeight = max(0.1, weights.reduce(0, +))
+
+        var words: [LyricWord] = []
+        var cursor: Double = Double(startMs)
+        for (i, token) in tokens.enumerated() {
+            let wDur = max(60.0, Double(effectiveDur) * (weights[i] / totalWeight))
+            words.append(LyricWord(startMs: Int64(cursor), durationMs: Int64(wDur), text: token))
+            cursor += wDur
+        }
+        return words
     }
 
     private func parseLRCMap(_ lrc: String) -> [Int64: String] {

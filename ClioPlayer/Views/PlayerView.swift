@@ -364,120 +364,21 @@ private struct PlayerContentStage: View {
         }
     }
 
-    // MARK: - 3D Coverflow 封面舞台（连续 3D 翻页动画 + 镜面倒影 + 滑动/点击无缝切歌）
+    // MARK: - 3D Coverflow 封面舞台（零闪烁连续物理弹簧翻页 + 稳定曲目 ID + 镜面倒影）
     private func coverflowStage(size: CGFloat) -> some View {
-        let queue = appState.queue
-        let count = queue.count
-        let curIdx = max(0, min(appState.currentIndex, max(0, count - 1)))
-
-        let cardSize = size * 0.82
-        let sideStep = cardSize * 0.64
-        let reflectionH = max(24, cardSize * 0.20)
-        let corner = CGFloat(appState.settings.coverCornerRadius)
-        let dragProgress = max(-1.25, min(1.25, coverDragX / max(1, sideStep)))
-
-        let offsets: [Int] = count >= 5 ? [-2, -1, 0, 1, 2] : (count >= 3 ? [-1, 0, 1] : (count == 2 ? [0, 1] : [0]))
-
-        func songForOffset(_ rel: Int) -> Song {
-            guard count > 0 else { return song }
-            let idx = (curIdx + rel % count + count) % count
-            return queue[idx]
-        }
-
-        func commitSwitch(forward: Bool) {
-            guard count > 1 else {
-                withAnimation(ClioSpring.bouncy) { coverDragX = 0 }
-                return
+        CoverflowCarouselView(
+            queue: appState.queue.isEmpty ? [song] : appState.queue,
+            currentIndex: appState.queue.isEmpty ? 0 : max(0, min(appState.currentIndex, appState.queue.count - 1)),
+            size: size,
+            cornerRadius: CGFloat(appState.settings.coverCornerRadius),
+            onSelectIndex: { targetIdx in
+                if targetIdx != appState.currentIndex {
+                    appState.playAt(index: targetIdx)
+                }
+            },
+            onTapCurrent: {
+                withAnimation(ClioSpring.snappy) { showLyrics = true }
             }
-            ClioHaptics.light()
-            let targetX: CGFloat = forward ? -sideStep : sideStep
-            withAnimation(.spring(response: 0.28, dampingFraction: 0.88)) {
-                coverDragX = targetX
-            }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.23) {
-                var tx = Transaction()
-                tx.disablesAnimations = true
-                withTransaction(tx) {
-                    coverDragX = 0
-                }
-                if forward {
-                    appState.playNext()
-                } else {
-                    appState.playPrevious()
-                }
-            }
-        }
-
-        return ZStack {
-            ForEach(offsets, id: \.self) { rel in
-                let item = songForOffset(rel)
-                let pos = CGFloat(rel) + dragProgress
-                let absPos = abs(pos)
-                let scale = max(0.62, 1.0 - min(1.0, absPos) * 0.22 - max(0, absPos - 1.0) * 0.12)
-                let angle = Double(max(-1.0, min(1.0, -pos))) * 42.0
-                let opacity = max(0.0, 1.0 - min(1.0, absPos) * 0.30 - max(0, absPos - 1.0) * 0.55)
-                let xOffset = pos * sideStep
-                let z = 10.0 - Double(absPos) * 4.0
-
-                VStack(spacing: 4) {
-                    CoverArtworkView(urlString: item.artworkURL, size: cardSize, cornerRadius: corner)
-                        .shadow(color: .black.opacity(absPos < 0.4 ? 0.42 : 0.22), radius: absPos < 0.4 ? 22 : 10, y: 10)
-
-                    // 苹果经典 Coverflow 底部柔化镜面倒影
-                    CoverArtworkView(urlString: item.artworkURL, size: cardSize, cornerRadius: corner)
-                        .scaleEffect(y: -1)
-                        .frame(width: cardSize, height: reflectionH, alignment: .top)
-                        .clipped()
-                        .opacity(0.24)
-                        .mask(
-                            LinearGradient(
-                                colors: [.white, .clear],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            )
-                        )
-                        .allowsHitTesting(false)
-                }
-                .scaleEffect(scale)
-                .rotation3DEffect(.degrees(angle), axis: (x: 0, y: 1, z: 0), perspective: 0.48)
-                .offset(x: xOffset)
-                .opacity(opacity)
-                .zIndex(z)
-                .onTapGesture {
-                    if rel == 0 {
-                        withAnimation(ClioSpring.snappy) { showLyrics = true }
-                    } else if rel > 0 {
-                        commitSwitch(forward: true)
-                    } else {
-                        commitSwitch(forward: false)
-                    }
-                }
-            }
-        }
-        .frame(maxWidth: .infinity)
-        .frame(height: cardSize + reflectionH + 24)
-        .contentShape(Rectangle())
-        .clipped()
-        .gesture(
-            DragGesture(minimumDistance: 8)
-                .onChanged { value in
-                    if abs(value.translation.width) > abs(value.translation.height) * 0.75 {
-                        coverDragX = value.translation.width
-                    }
-                }
-                .onEnded { value in
-                    let dx = value.translation.width
-                    let predicted = value.predictedEndTranslation.width
-                    if dx < -46 || predicted < -95 {
-                        commitSwitch(forward: true)
-                    } else if dx > 46 || predicted > 95 {
-                        commitSwitch(forward: false)
-                    } else {
-                        withAnimation(.spring(response: 0.34, dampingFraction: 0.82)) {
-                            coverDragX = 0
-                        }
-                    }
-                }
         )
     }
 
@@ -1952,14 +1853,138 @@ struct ImmersiveLyricsView: View {
             if progress >= 0.99 {
                 wordColor = lyricTheme.highlightColor
             } else if progress > 0.01 {
-                wordColor = lyricTheme.highlightColor.opacity(0.55 + 0.45 * progress)
+                wordColor = lyricTheme.highlightColor.opacity(0.36 + 0.64 * progress)
             } else {
-                wordColor = Color.white.opacity(0.42)
+                wordColor = Color.white.opacity(0.32)
             }
             combined = combined + Text(word.text)
                 .font(.system(size: size, weight: weight))
                 .foregroundColor(wordColor)
         }
         return combined
+    }
+}
+
+/// 零闪烁 3D Coverflow 轮播舞台：以歌曲队列索引+ID作为稳定视图身份，单次物理弹簧过渡，彻底消除切歌末帧闪烁
+private struct CoverflowCarouselView: View {
+    let queue: [Song]
+    let currentIndex: Int
+    let size: CGFloat
+    let cornerRadius: CGFloat
+    let onSelectIndex: (Int) -> Void
+    let onTapCurrent: () -> Void
+
+    @State private var animatedIndex: Double = 0
+    @State private var dragDelta: CGFloat = 0
+
+    var body: some View {
+        let count = queue.count
+        let cardSize = size * 0.82
+        let sideStep = cardSize * 0.64
+        let reflectionH = max(24, cardSize * 0.20)
+        let activeFloat = animatedIndex - Double(dragDelta / max(1, sideStep))
+        let centerInt = Int(round(activeFloat))
+        let low = max(0, centerInt - 2)
+        let high = min(max(0, count - 1), centerInt + 2)
+        let visibleIndices = low <= high ? Array(low...high) : []
+
+        ZStack {
+            ForEach(visibleIndices, id: \.self) { idx in
+                let item = queue[idx]
+                let pos = CGFloat(Double(idx) - activeFloat)
+                let absPos = abs(pos)
+                let scale = max(0.62, 1.0 - min(1.0, absPos) * 0.22 - max(0, absPos - 1.0) * 0.12)
+                let angle = Double(max(-1.0, min(1.0, -pos))) * 42.0
+                let opacity = max(0.0, 1.0 - min(1.0, absPos) * 0.30 - max(0, absPos - 1.0) * 0.55)
+                let xOffset = pos * sideStep
+                let z = 10.0 - Double(absPos) * 4.0
+
+                VStack(spacing: 4) {
+                    CoverArtworkView(urlString: item.artworkURL, size: cardSize, cornerRadius: cornerRadius)
+                        .shadow(color: .black.opacity(absPos < 0.4 ? 0.42 : 0.22), radius: absPos < 0.4 ? 22 : 10, y: 10)
+
+                    CoverArtworkView(urlString: item.artworkURL, size: cardSize, cornerRadius: cornerRadius)
+                        .scaleEffect(y: -1)
+                        .frame(width: cardSize, height: reflectionH, alignment: .top)
+                        .clipped()
+                        .opacity(0.24)
+                        .mask(
+                            LinearGradient(
+                                colors: [.white, .clear],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                        )
+                        .allowsHitTesting(false)
+                }
+                .scaleEffect(scale)
+                .rotation3DEffect(.degrees(angle), axis: (x: 0, y: 1, z: 0), perspective: 0.48)
+                .offset(x: xOffset)
+                .opacity(opacity)
+                .zIndex(z)
+                .onTapGesture {
+                    if idx == currentIndex {
+                        onTapCurrent()
+                    } else {
+                        ClioHaptics.light()
+                        withAnimation(.spring(response: 0.36, dampingFraction: 0.86)) {
+                            animatedIndex = Double(idx)
+                        }
+                        onSelectIndex(idx)
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: cardSize + reflectionH + 24)
+        .contentShape(Rectangle())
+        .clipped()
+        .onAppear {
+            animatedIndex = Double(currentIndex)
+        }
+        .onChange(of: currentIndex) { newVal in
+            if abs(animatedIndex - Double(newVal)) > 0.01 {
+                withAnimation(.spring(response: 0.36, dampingFraction: 0.86)) {
+                    animatedIndex = Double(newVal)
+                }
+            }
+        }
+        .gesture(
+            DragGesture(minimumDistance: 8)
+                .onChanged { value in
+                    if abs(value.translation.width) > abs(value.translation.height) * 0.75 {
+                        dragDelta = value.translation.width
+                    }
+                }
+                .onEnded { value in
+                    let dx = value.translation.width
+                    let predicted = value.predictedEndTranslation.width
+                    var target = currentIndex
+                    if (dx < -46 || predicted < -95) && currentIndex + 1 < count {
+                        target = currentIndex + 1
+                    } else if (dx > 46 || predicted > 95) && currentIndex - 1 >= 0 {
+                        target = currentIndex - 1
+                    }
+                    if target != currentIndex {
+                        ClioHaptics.light()
+                        // 把当前已拖动的浮点位置合入 animatedIndex，然后单次弹簧直达 target，彻底零闪烁！
+                        let startFloat = animatedIndex - Double(dragDelta / max(1, sideStep))
+                        var tx = Transaction()
+                        tx.disablesAnimations = true
+                        withTransaction(tx) {
+                            animatedIndex = startFloat
+                            dragDelta = 0
+                        }
+                        withAnimation(.spring(response: 0.36, dampingFraction: 0.86)) {
+                            animatedIndex = Double(target)
+                        }
+                        onSelectIndex(target)
+                    } else {
+                        withAnimation(.spring(response: 0.34, dampingFraction: 0.82)) {
+                            dragDelta = 0
+                        }
+                    }
+                }
+        )
     }
 }
