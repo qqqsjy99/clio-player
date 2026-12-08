@@ -533,29 +533,285 @@ final class CloudMusicService {
     // MARK: - Lyrics (全平台：网易云 YRC 逐字 + QQ 音乐原生歌词 + 跨平台同名精准兜底)
 
     func fetchLyrics(for song: Song) async -> [LyricLine] {
-        // 1. 网易云音乐：直接按 trackId 拉取 YRC 逐字 + LRC + 翻译
-        if song.provider == .netease {
-            let lines = await fetchNeteaseLyrics(trackId: song.trackId)
-            if !lines.isEmpty { return lines }
-        }
+        var fallbackLrc: [LyricLine] = []
 
-        // 2. QQ 音乐：优先调用 QQ 官方歌词接口，失败时自动跨平台匹配网易云逐字歌词
+        // 1. QQ 音乐曲目：1:1 复刻原版 OnlineLyrics.java，优先拉取 QQ 音乐真 QRC 逐字歌词
         if song.provider == .qq {
-            let qqLines = await fetchQqLyrics(songMid: song.trackId)
-            if !qqLines.isEmpty { return qqLines }
+            let qrcLines = await fetchQqQrcLyrics(for: song)
+            if qrcLines.contains(where: { !$0.words.isEmpty }) {
+                return qrcLines
+            }
+            if !qrcLines.isEmpty { fallbackLrc = qrcLines }
+            let qqLrc = await fetchQqLyrics(songMid: song.trackId)
+            if fallbackLrc.isEmpty && !qqLrc.isEmpty { fallbackLrc = qqLrc }
         }
 
-        // 3. 跨平台精准匹配兜底（QQ 音乐无歌词或本地/第三方音源曲目）
+        // 2. 网易云曲目：先按 trackId 拉取网易云真 YRC；若网易云只有 LRC，自动回退 QQ 音乐真 QRC 逐字
+        if song.provider == .netease {
+            let ncmLines = await fetchNeteaseLyrics(trackId: song.trackId)
+            if ncmLines.contains(where: { !$0.words.isEmpty }) {
+                return ncmLines
+            }
+            if !ncmLines.isEmpty { fallbackLrc = ncmLines }
+
+            let qrcLines = await fetchQqQrcLyrics(for: song)
+            if qrcLines.contains(where: { !$0.words.isEmpty }) {
+                return qrcLines
+            }
+            if !fallbackLrc.isEmpty { return fallbackLrc }
+        }
+
+        // 3. 本地或其他平台曲目：优先 QQ 音乐真 QRC，再查网易云 YRC/LRC
+        if song.provider != .qq && song.provider != .netease {
+            let qrcLines = await fetchQqQrcLyrics(for: song)
+            if qrcLines.contains(where: { !$0.words.isEmpty }) {
+                return qrcLines
+            }
+            if !qrcLines.isEmpty { fallbackLrc = qrcLines }
+        }
+
+        // 4. 跨平台网易云精准匹配兜底
+        let keyword = [song.title, song.artist]
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+        if !keyword.isEmpty {
+            let candidates = await searchNetease(query: keyword, cookie: "", limit: 8)
+            if let best = bestLyricMatch(for: song, in: candidates) {
+                let matched = await fetchNeteaseLyrics(trackId: best.trackId)
+                if matched.contains(where: { !$0.words.isEmpty }) {
+                    return matched
+                }
+                if fallbackLrc.isEmpty && !matched.isEmpty {
+                    fallbackLrc = matched
+                }
+            }
+        }
+        return fallbackLrc
+    }
+
+    // MARK: - 1:1 复刻 Android QqLyrics.java（QQ 音乐加密 QRC 逐字歌词 + 翻译）
+
+    private func fetchQqQrcLyrics(for song: Song) async -> [LyricLine] {
         let keyword = [song.title, song.artist]
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
             .joined(separator: " ")
         guard !keyword.isEmpty else { return [] }
-        let candidates = await searchNetease(query: keyword, cookie: "", limit: 8)
-        if let best = bestLyricMatch(for: song, in: candidates) {
-            return await fetchNeteaseLyrics(trackId: best.trackId)
+
+        // 第一步：通过 DoSearchForQQMusicLite（或 client_search_cp）拿到 QQ 音乐数字 songID
+        guard let candidate = await searchQqLiteForLyric(song: song, keyword: keyword) else {
+            return []
         }
-        return []
+
+        // 第二步：调用 GetPlayLyricInfo 拉取加密 QRC 十六进制密文并解密
+        let b64Title = Data(candidate.title.utf8).base64EncodedString()
+        let b64Album = Data(candidate.album.utf8).base64EncodedString()
+        let b64Artist = Data(candidate.artist.utf8).base64EncodedString()
+        let param: [String: Any] = [
+            "songID": candidate.songId,
+            "songName": b64Title,
+            "albumName": b64Album,
+            "singerName": b64Artist,
+            "crypt": 1,
+            "qrc": 1,
+            "trans": 1,
+            "roma": 1,
+            "cv": 2111,
+            "ct": 19,
+            "lrc_t": 0,
+            "qrc_t": 0,
+            "roma_t": 0,
+            "trans_t": 0,
+            "type": 0,
+            "interval": candidate.durationMs / 1000
+        ]
+        guard let resp = await postQqLite(method: "GetPlayLyricInfo", module: "music.musichallSong.PlayLyricInfo", param: param),
+              let req0 = resp["req_0"] as? [String: Any],
+              let data = req0["data"] as? [String: Any] else {
+            return []
+        }
+        let encryptedLyric = data["lyric"] as? String ?? ""
+        let encryptedTrans = data["trans"] as? String ?? ""
+        let decryptedLyric = QrcCrypt.decrypt(encryptedLyric)
+        guard !decryptedLyric.isEmpty else { return [] }
+        let decryptedTrans = QrcCrypt.decrypt(encryptedTrans)
+
+        let qrcLines = parseQRC(decryptedLyric, translation: decryptedTrans)
+        if !qrcLines.isEmpty { return qrcLines }
+        return parseLRC(decryptedLyric, translation: decryptedTrans)
+    }
+
+    private func searchQqLiteForLyric(
+        song: Song,
+        keyword: String
+    ) async -> (songId: Int64, title: String, artist: String, album: String, durationMs: Int64)? {
+        // 先试 Android QqLyrics.java 同款 DoSearchForQQMusicLite
+        let searchId = String(Int64.random(in: 10_000_000_000_000_000...89_999_999_999_999_999))
+        let param: [String: Any] = [
+            "search_id": searchId,
+            "remoteplace": "search.android.keyboard",
+            "query": keyword,
+            "search_type": 0,
+            "num_per_page": 15,
+            "page_num": 1,
+            "highlight": 0,
+            "nqc_flag": 0,
+            "page_id": 1,
+            "grp": 1
+        ]
+        var candidates: [(songId: Int64, mid: String, title: String, artist: String, album: String, durationMs: Int64)] = []
+        if let resp = await postQqLite(method: "DoSearchForQQMusicLite", module: "music.search.SearchCgiService", param: param),
+           let req0 = resp["req_0"] as? [String: Any],
+           let data = req0["data"] as? [String: Any],
+           let body = data["body"] as? [String: Any],
+           let list = body["item_song"] as? [[String: Any]] {
+            for item in list {
+                let id = item["id"] as? Int64 ?? Int64(item["id"] as? Int ?? 0)
+                let mid = item["mid"] as? String ?? ""
+                let title = item["name"] as? String ?? item["title"] as? String ?? ""
+                guard id > 0, !title.isEmpty else { continue }
+                let singers = (item["singer"] as? [[String: Any]] ?? []).compactMap { $0["name"] as? String }.joined(separator: "/")
+                let album = (item["album"] as? [String: Any])?["name"] as? String ?? ""
+                let dur = Int64(item["interval"] as? Int ?? 0) * 1000
+                candidates.append((id, mid, title, singers, album, dur))
+            }
+        }
+
+        // 回退 client_search_cp（带 songid 数字字段）
+        if candidates.isEmpty,
+           let encoded = keyword.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+           let url = URL(string: "https://c.y.qq.com/soso/fcgi-bin/client_search_cp?p=1&n=10&w=\(encoded)&format=json&cr=1&g_tk=5381") {
+            var req = URLRequest(url: url)
+            req.setValue("https://y.qq.com/", forHTTPHeaderField: "Referer")
+            req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)", forHTTPHeaderField: "User-Agent")
+            if let (data, _) = try? await session.data(for: req),
+               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               let d = json["data"] as? [String: Any],
+               let songObj = d["song"] as? [String: Any],
+               let list = songObj["list"] as? [[String: Any]] {
+                for item in list {
+                    let id = item["songid"] as? Int64 ?? Int64(item["songid"] as? Int ?? 0)
+                    let mid = item["songmid"] as? String ?? ""
+                    let title = item["songname"] as? String ?? ""
+                    guard id > 0, !title.isEmpty else { continue }
+                    let singers = (item["singer"] as? [[String: Any]] ?? []).compactMap { $0["name"] as? String }.joined(separator: "/")
+                    let album = item["albumname"] as? String ?? ""
+                    let dur = Int64(item["interval"] as? Int ?? 0) * 1000
+                    candidates.append((id, mid, title, singers, album, dur))
+                }
+            }
+        }
+
+        guard !candidates.isEmpty else { return nil }
+        // 若是 QQ 音乐曲目，优先精确匹配 songmid
+        if song.provider == .qq, let exact = candidates.first(where: { $0.mid == song.trackId }) {
+            return (exact.songId, exact.title, exact.artist, exact.album, exact.durationMs)
+        }
+        let targetTitle = song.title.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        let targetArtist = song.artist.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        let best = candidates.max { a, b in
+            let sa = qrcMatchScore(title: a.title, artist: a.artist, duration: a.durationMs, targetTitle: targetTitle, targetArtist: targetArtist, targetDuration: song.durationMs)
+            let sb = qrcMatchScore(title: b.title, artist: b.artist, duration: b.durationMs, targetTitle: targetTitle, targetArtist: targetArtist, targetDuration: song.durationMs)
+            return sa < sb
+        }
+        guard let best else { return nil }
+        return (best.songId, best.title, best.artist, best.album, best.durationMs)
+    }
+
+    private func qrcMatchScore(title: String, artist: String, duration: Int64, targetTitle: String, targetArtist: String, targetDuration: Int64) -> Int {
+        var score = 0
+        let t = title.lowercased()
+        let a = artist.lowercased()
+        if t == targetTitle { score += 50 }
+        else if t.contains(targetTitle) || targetTitle.contains(t) { score += 25 }
+        if !targetArtist.isEmpty {
+            if a == targetArtist { score += 40 }
+            else if a.contains(targetArtist) || targetArtist.contains(a) { score += 20 }
+        }
+        if targetDuration > 0 && duration > 0 {
+            let diff = abs(targetDuration - duration)
+            if diff <= 3000 { score += 20 }
+            else if diff <= 8000 { score += 10 }
+        }
+        return score
+    }
+
+    private func postQqLite(method: String, module: String, param: [String: Any]) async -> [String: Any]? {
+        guard let url = URL(string: "https://u.y.qq.com/cgi-bin/musicu.fcg") else { return nil }
+        let body: [String: Any] = [
+            "comm": [
+                "ct": "11",
+                "cv": "1003006",
+                "v": "1003006",
+                "os_ver": "15",
+                "phonetype": "24122RKC7C",
+                "tmeAppID": "qqmusiclight",
+                "nettype": "NETWORK_WIFI"
+            ],
+            "req_0": [
+                "method": method,
+                "module": module,
+                "param": param
+            ]
+        ]
+        guard let data = try? JSONSerialization.data(withJSONObject: body) else { return nil }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.httpBody = data
+        req.setValue("okhttp/3.14.9", forHTTPHeaderField: "User-Agent")
+        req.setValue("https://y.qq.com/", forHTTPHeaderField: "Referer")
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        guard let (respData, _) = try? await session.data(for: req),
+              let json = try? JSONSerialization.jsonObject(with: respData) as? [String: Any] else { return nil }
+        return json
+    }
+
+    private func parseQRC(_ doc: String, translation: String) -> [LyricLine] {
+        var content = doc
+        if let xmlRegex = try? NSRegularExpression(pattern: #"LyricContent="(.*?)"\s*/>"#, options: [.dotMatchesLineSeparators]),
+           let match = xmlRegex.firstMatch(in: doc, range: NSRange(location: 0, length: (doc as NSString).length)) {
+            let extracted = (doc as NSString).substring(with: match.range(at: 1))
+            content = extracted
+                .replacingOccurrences(of: "&quot;", with: "\"")
+                .replacingOccurrences(of: "&apos;", with: "'")
+                .replacingOccurrences(of: "&lt;", with: "<")
+                .replacingOccurrences(of: "&gt;", with: ">")
+                .replacingOccurrences(of: "&amp;", with: "&")
+        }
+
+        let transMap = parseLRCMap(translation)
+        let lineRegex = try? NSRegularExpression(pattern: #"^\[(\d+),(\d+)\](.*)$"#)
+        let wordRegex = try? NSRegularExpression(pattern: #"(.*?)\((\d+),(\d+)\)"#)
+
+        var lines: [LyricLine] = []
+        for raw in content.components(separatedBy: .newlines) {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            let ns = trimmed as NSString
+            guard let m = lineRegex?.firstMatch(in: trimmed, range: NSRange(location: 0, length: ns.length)) else { continue }
+            let startMs = Int64(ns.substring(with: m.range(at: 1))) ?? 0
+            let durMs = max(200, Int64(ns.substring(with: m.range(at: 2))) ?? 2000)
+            let body = ns.substring(with: m.range(at: 3))
+            let bodyNs = body as NSString
+
+            var words: [LyricWord] = []
+            var fullText = ""
+            if let matches = wordRegex?.matches(in: body, range: NSRange(location: 0, length: bodyNs.length)) {
+                for wm in matches {
+                    let wText = bodyNs.substring(with: wm.range(at: 1))
+                    guard !wText.isEmpty else { continue }
+                    let wStart = Int64(bodyNs.substring(with: wm.range(at: 2))) ?? startMs
+                    let wDur = max(40, Int64(bodyNs.substring(with: wm.range(at: 3))) ?? 180)
+                    words.append(LyricWord(startMs: wStart, durationMs: wDur, text: wText))
+                    fullText += wText
+                }
+            }
+            let cleaned = fullText.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !cleaned.isEmpty, !words.isEmpty else { continue }
+            let trans = closestTranslation(for: startMs, in: transMap)
+            lines.append(LyricLine(timeMs: startMs, durationMs: durMs, text: cleaned, translation: trans, words: words))
+        }
+        return lines.sorted { $0.timeMs < $1.timeMs }
     }
 
     private func fetchNeteaseLyrics(trackId: String) async -> [LyricLine] {

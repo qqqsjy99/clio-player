@@ -1,4 +1,5 @@
 import AVKit
+import CoreText
 import SwiftUI
 
 struct PlayerView: View {
@@ -1888,26 +1889,100 @@ struct ImmersiveLyricsView: View {
     @ViewBuilder
     private func activeLineView(line: LyricLine, nowMs: Int64) -> some View {
         let size = CGFloat(baseFontSize + 2)
-        if !line.words.isEmpty {
-            // 真实 YRC 逐字时间戳：120fps 毫秒级平滑逐字点亮
-            yrcWordText(line: line, nowMs: nowMs, size: size)
-                .shadow(color: lyricTheme.highlightColor.opacity(0.32), radius: 8)
-        } else {
-            // 行级 LRC：Apple Music 风格 60/120fps 连续柔光渐变扫过（精准贴合真实行进度，绝不跳顿）
-            let effectiveDur = max(600.0, Double(line.durationMs) * 0.92)
-            let progress = max(0.0, min(1.0, Double(nowMs - line.timeMs) / effectiveDur))
-            let feather = 0.14
-            let lead = max(0.0, min(1.0, progress))
-            let tail = max(0.0, min(1.0, progress + feather))
+        ClioWordLyricRowView(
+            line: line,
+            nowMs: nowMs,
+            fontSize: size,
+            highlightColor: lyricTheme.highlightColor
+        )
+    }
+}
 
-            Text(line.text)
-                .font(.system(size: size, weight: .bold))
+/// 1:1 复原 Android 原版 LyricWordRenderer.java：
+/// 使用 CoreText 将歌词按实际容器宽度拆分为精确视觉折行，严格按「第 1 行扫完 → 第 2 行开始」顺序逐视觉行渐变扫过，
+/// 杜绝多行同时读字，配合真实 QRC/YRC 逐字时间戳实现 60/120fps 精准连贯高亮！
+private struct ClioWordLyricRowView: View {
+    let line: LyricLine
+    let nowMs: Int64
+    let fontSize: CGFloat
+    let highlightColor: Color
+
+    @State private var measuredWidth: CGFloat = 320
+
+    private struct VisualRow: Identifiable {
+        let id: Int
+        let text: String
+        let startUtf16: Int
+        let endUtf16: Int
+        let ctLine: CTLine
+        let width: CGFloat
+    }
+
+    var body: some View {
+        let rows = buildVisualRows(maxWidth: max(120, measuredWidth))
+        let totalUtf16 = (line.text as NSString).length
+        let sung = sungUtf16Position(totalUtf16: totalUtf16)
+        let feather = max(8.0, fontSize * 0.45) // 对齐原版 LyricWordRenderer.FEATHER_EM = 0.45f
+
+        VStack(alignment: .leading, spacing: 4) {
+            ForEach(rows) { row in
+                visualRowView(row: row, sung: sung, feather: feather)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            GeometryReader { geo in
+                Color.clear
+                    .onAppear {
+                        if abs(measuredWidth - geo.size.width) > 1 {
+                            measuredWidth = geo.size.width
+                        }
+                    }
+                    .onChange(of: geo.size.width) { w in
+                        if abs(measuredWidth - w) > 1 {
+                            measuredWidth = w
+                        }
+                    }
+            }
+        )
+    }
+
+    @ViewBuilder
+    private func visualRowView(row: VisualRow, sung: Double, feather: CGFloat) -> some View {
+        let rs = Double(row.startUtf16)
+        let re = Double(row.endUtf16)
+        let baseText = Text(row.text)
+            .font(.system(size: fontSize, weight: .bold))
+            .fixedSize(horizontal: true, vertical: false)
+
+        if sung >= re {
+            // 该视觉行已全部唱完
+            baseText
+                .foregroundStyle(highlightColor)
+                .shadow(color: highlightColor.opacity(0.32), radius: 7)
+        } else if sung <= rs {
+            // 该视觉行尚未唱到（绝不提前亮，彻底解决两行同时读字！）
+            baseText
+                .foregroundStyle(Color.white.opacity(0.36))
+        } else {
+            // 当前正在唱的唯一视觉行：按精确字符像素位置 rowAt + 0.45em 羽化过渡带扫过
+            let ch = min(row.endUtf16 - 1, max(row.startUtf16, Int(floor(sung))))
+            let frac = max(0.0, min(1.0, sung - Double(ch)))
+            let xa = CTLineGetOffsetForStringIndex(row.ctLine, ch, nil)
+            let xb = (ch + 1 < row.endUtf16)
+                ? CTLineGetOffsetForStringIndex(row.ctLine, ch + 1, nil)
+                : row.width
+            let rowAt = xa + (xb - xa) * CGFloat(frac)
+            let safeW = max(1.0, row.width)
+            let lead = max(0.0, min(1.0, (rowAt - feather * 0.5) / safeW))
+            let tail = max(lead + 0.001, min(1.0, (rowAt + feather * 0.5) / safeW))
+
+            baseText
                 .foregroundStyle(Color.white.opacity(0.36))
                 .overlay(alignment: .leading) {
-                    Text(line.text)
-                        .font(.system(size: size, weight: .bold))
-                        .foregroundStyle(lyricTheme.highlightColor)
-                        .shadow(color: lyricTheme.highlightColor.opacity(0.30), radius: 7)
+                    baseText
+                        .foregroundStyle(highlightColor)
+                        .shadow(color: highlightColor.opacity(0.32), radius: 7)
                         .mask(
                             LinearGradient(
                                 stops: [
@@ -1924,24 +1999,63 @@ struct ImmersiveLyricsView: View {
         }
     }
 
-    private func yrcWordText(line: LyricLine, nowMs: Int64, size: CGFloat) -> Text {
-        var combined = Text("")
-        for word in line.words {
-            let elapsed = nowMs - word.startMs
-            let progress = max(0.0, min(1.0, Double(elapsed) / Double(max(1, word.durationMs))))
-            let wordColor: Color
-            if progress >= 0.99 {
-                wordColor = lyricTheme.highlightColor
-            } else if progress > 0.001 {
-                wordColor = lyricTheme.highlightColor.opacity(0.34 + 0.66 * progress)
-            } else {
-                wordColor = Color.white.opacity(0.34)
+    /// 精确计算当前时间对应的 UTF-16 字符浮点位置（对齐原版 LyricLine.sungChars(ms)）
+    private func sungUtf16Position(totalUtf16: Int) -> Double {
+        guard totalUtf16 > 0 else { return 0 }
+        if !line.words.isEmpty {
+            var cursor = 0.0
+            for word in line.words {
+                let wLen = Double((word.text as NSString).length)
+                let wEnd = word.startMs + max(1, word.durationMs)
+                if nowMs >= wEnd {
+                    cursor += wLen
+                } else if nowMs <= word.startMs {
+                    break
+                } else {
+                    let frac = Double(nowMs - word.startMs) / Double(max(1, word.durationMs))
+                    cursor += wLen * max(0.0, min(1.0, frac))
+                    break
+                }
             }
-            combined = combined + Text(word.text)
-                .font(.system(size: size, weight: .bold))
-                .foregroundColor(wordColor)
+            return min(Double(totalUtf16), cursor)
+        } else {
+            let effectiveDur = max(600.0, Double(line.durationMs) * 0.90)
+            let frac = max(0.0, min(1.0, Double(nowMs - line.timeMs) / effectiveDur))
+            return Double(totalUtf16) * frac
         }
-        return combined
+    }
+
+    /// 使用 CoreText CTTypesetter 将歌词按实际容器宽度拆成精确视觉折行
+    private func buildVisualRows(maxWidth: CGFloat) -> [VisualRow] {
+        let ns = line.text as NSString
+        let totalLen = ns.length
+        guard totalLen > 0 else { return [] }
+
+        let font = UIFont.systemFont(ofSize: fontSize, weight: .bold)
+        let attr = NSAttributedString(string: line.text, attributes: [.font: font])
+        let typesetter = CTTypesetterCreateWithAttributedString(attr)
+
+        var rows: [VisualRow] = []
+        var offset = 0
+        var rowIdx = 0
+        while offset < totalLen {
+            let count = CTTypesetterSuggestLineBreak(typesetter, offset, Double(maxWidth))
+            let len = max(1, count)
+            let ctLine = CTTypesetterCreateLine(typesetter, CFRange(location: offset, length: len))
+            let width = CGFloat(CTLineGetTypographicBounds(ctLine, nil, nil, nil))
+            let sub = ns.substring(with: NSRange(location: offset, length: len))
+            rows.append(VisualRow(
+                id: rowIdx,
+                text: sub,
+                startUtf16: offset,
+                endUtf16: offset + len,
+                ctLine: ctLine,
+                width: max(1, width)
+            ))
+            offset += len
+            rowIdx += 1
+        }
+        return rows
     }
 }
 
