@@ -73,7 +73,7 @@ final class AudioPlayerManager: ObservableObject {
     func playURL(_ url: URL, song: Song, quality: StreamQuality, seekMs: Int64 = 0, autoPlay: Bool = true) {
         activeQuality = quality
         currentTrackDetails = nil
-        let asset = AVURLAsset(url: url)
+        let asset = AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
         let item = AVPlayerItem(asset: asset)
         player.replaceCurrentItem(with: item)
 

@@ -33,6 +33,7 @@ private struct PlayerContentStage: View {
     @State private var controlsHiddenByImmerse = false
     @State private var autoImmerseTask: Task<Void, Never>?
     @State private var isTranslatingLlm = false
+    @State private var lyricOffsetMs: Int64 = 0
 
     var body: some View {
         let settings = appState.settings
@@ -175,6 +176,9 @@ private struct PlayerContentStage: View {
                     }
                 }
         )
+        .onChange(of: song.id) { _ in
+            lyricOffsetMs = 0
+        }
         .onChange(of: showLyrics) { open in
             if appState.settings.keepScreenOnLyrics {
                 UIApplication.shared.isIdleTimerDisabled = open
@@ -575,9 +579,9 @@ private struct PlayerContentStage: View {
         ZStack(alignment: .bottomTrailing) {
             ImmersiveLyricsView(
                 lyrics: appState.lyrics,
-                currentTimeMs: audio.currentTimeMs,
+                currentTimeMs: max(0, audio.currentTimeMs + lyricOffsetMs),
                 isPlaying: audio.isPlaying,
-                liveTimeMs: { audio.livePlaybackTimeMs() },
+                liveTimeMs: { max(0, audio.livePlaybackTimeMs() + lyricOffsetMs) },
                 immersiveBlur: settings.immersiveLyrics,
                 showTranslation: settings.showLyricTranslation,
                 baseFontSize: settings.lyricFontSize,
@@ -627,6 +631,11 @@ private struct PlayerContentStage: View {
                         showLyricShare = true
                     } label: {
                         Label("生成歌词分享卡片", systemImage: "square.and.arrow.up")
+                    }
+                    Menu("歌词进度微调 (\(lyricOffsetMs == 0 ? "0s" : String(format: "%+.1fs", Double(lyricOffsetMs) / 1000.0)))") {
+                        Button("歌词提前 0.5 秒") { lyricOffsetMs += 500 }
+                        Button("歌词延后 0.5 秒") { lyricOffsetMs -= 500 }
+                        Button("重置偏移 (0s)") { lyricOffsetMs = 0 }
                     }
                     Menu("歌词字号") {
                         ForEach([(16.0, "极小"), (19.0, "小"), (22.0, "常规"), (26.0, "大"), (30.0, "极大")], id: \.0) { size, label in

@@ -710,29 +710,58 @@ final class CloudMusicService {
         }
         let targetTitle = song.title.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
         let targetArtist = song.artist.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
-        let best = candidates.max { a, b in
-            let sa = qrcMatchScore(title: a.title, artist: a.artist, duration: a.durationMs, targetTitle: targetTitle, targetArtist: targetArtist, targetDuration: song.durationMs)
-            let sb = qrcMatchScore(title: b.title, artist: b.artist, duration: b.durationMs, targetTitle: targetTitle, targetArtist: targetArtist, targetDuration: song.durationMs)
-            return sa < sb
+        let targetAlbum = song.album.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        var best: (songId: Int64, mid: String, title: String, artist: String, album: String, durationMs: Int64)?
+        var bestScore = Int.min
+        for c in candidates {
+            let s = qrcMatchScore(
+                title: c.title,
+                artist: c.artist,
+                album: c.album,
+                duration: c.durationMs,
+                targetTitle: targetTitle,
+                targetArtist: targetArtist,
+                targetAlbum: targetAlbum,
+                targetDuration: song.durationMs
+            )
+            if s > bestScore {
+                bestScore = s
+                best = c
+            }
         }
-        guard let best else { return nil }
-        return (best.songId, best.title, best.artist, best.album, best.durationMs)
+        // 1:1 对齐 Android LyricMatch.PASS_SCORE = 85：版本/时长差 > 5s 的错配候选一律拒绝！
+        guard let picked = best, bestScore >= 85 else { return nil }
+        return (picked.songId, picked.title, picked.artist, picked.album, picked.durationMs)
     }
 
-    private func qrcMatchScore(title: String, artist: String, duration: Int64, targetTitle: String, targetArtist: String, targetDuration: Int64) -> Int {
+    private func qrcMatchScore(
+        title: String,
+        artist: String,
+        album: String,
+        duration: Int64,
+        targetTitle: String,
+        targetArtist: String,
+        targetAlbum: String,
+        targetDuration: Int64
+    ) -> Int {
         var score = 0
-        let t = title.lowercased()
-        let a = artist.lowercased()
-        if t == targetTitle { score += 50 }
-        else if t.contains(targetTitle) || targetTitle.contains(t) { score += 25 }
-        if !targetArtist.isEmpty {
-            if a == targetArtist { score += 40 }
-            else if a.contains(targetArtist) || targetArtist.contains(a) { score += 20 }
-        }
         if targetDuration > 0 && duration > 0 {
             let diff = abs(targetDuration - duration)
-            if diff <= 3000 { score += 20 }
-            else if diff <= 8000 { score += 10 }
+            if diff > 5000 { score -= 30 }
+            else if diff < 1500 { score += 15 }
+            else { score += 10 }
+        }
+        let t = title.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        if !targetTitle.isEmpty && !t.isEmpty && (t == targetTitle || t.contains(targetTitle) || targetTitle.contains(t)) {
+            score += 50
+        }
+        let a = artist.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        if !targetArtist.isEmpty && !a.isEmpty && (a == targetArtist || a.contains(targetArtist) || targetArtist.contains(a)) {
+            score += 30
+        }
+        let al = album.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        if !targetAlbum.isEmpty && !al.isEmpty && (al == targetAlbum || al.contains(targetAlbum) || targetAlbum.contains(al)) {
+            score += 10
         }
         return score
     }
@@ -780,6 +809,7 @@ final class CloudMusicService {
                 .replacingOccurrences(of: "&amp;", with: "&")
         }
 
+        let offsetMs = extractLyricOffsetMs(content)
         let transMap = parseLRCMap(translation)
         let lineRegex = try? NSRegularExpression(pattern: #"^\[(\d+),(\d+)\](.*)$"#)
         let wordRegex = try? NSRegularExpression(pattern: #"(.*?)\((\d+),(\d+)\)"#)
@@ -789,7 +819,7 @@ final class CloudMusicService {
             let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
             let ns = trimmed as NSString
             guard let m = lineRegex?.firstMatch(in: trimmed, range: NSRange(location: 0, length: ns.length)) else { continue }
-            let startMs = Int64(ns.substring(with: m.range(at: 1))) ?? 0
+            let startMs = max(0, (Int64(ns.substring(with: m.range(at: 1))) ?? 0) + offsetMs)
             let durMs = max(200, Int64(ns.substring(with: m.range(at: 2))) ?? 2000)
             let body = ns.substring(with: m.range(at: 3))
             let bodyNs = body as NSString
@@ -800,7 +830,7 @@ final class CloudMusicService {
                 for wm in matches {
                     let wText = bodyNs.substring(with: wm.range(at: 1))
                     guard !wText.isEmpty else { continue }
-                    let wStart = Int64(bodyNs.substring(with: wm.range(at: 2))) ?? startMs
+                    let wStart = max(0, (Int64(bodyNs.substring(with: wm.range(at: 2))) ?? startMs) + offsetMs)
                     let wDur = max(40, Int64(bodyNs.substring(with: wm.range(at: 3))) ?? 180)
                     words.append(LyricWord(startMs: wStart, durationMs: wDur, text: wText))
                     fullText += wText
@@ -812,6 +842,14 @@ final class CloudMusicService {
             lines.append(LyricLine(timeMs: startMs, durationMs: durMs, text: cleaned, translation: trans, words: words))
         }
         return lines.sorted { $0.timeMs < $1.timeMs }
+    }
+
+    private func extractLyricOffsetMs(_ raw: String) -> Int64 {
+        guard let regex = try? NSRegularExpression(pattern: #"\[offset:([+-]?\d+)\]"#, options: [.caseInsensitive]),
+              let match = regex.firstMatch(in: raw, range: NSRange(location: 0, length: min(2000, (raw as NSString).length))) else {
+            return 0
+        }
+        return Int64((raw as NSString).substring(with: match.range(at: 1))) ?? 0
     }
 
     private func fetchNeteaseLyrics(trackId: String) async -> [LyricLine] {
@@ -940,6 +978,7 @@ final class CloudMusicService {
     }
 
     private func parseLRC(_ lrc: String, translation: String) -> [LyricLine] {
+        let offsetMs = extractLyricOffsetMs(lrc)
         let transMap = parseLRCMap(translation)
         var rawLines: [(Int64, String, String?)] = []
         let pattern = #"\[(\d{2}):(\d{2})(?:\.(\d{2,3}))?\](.*)"#
@@ -952,7 +991,7 @@ final class CloudMusicService {
             let msStr = match.range(at: 3).location != NSNotFound ? ns.substring(with: match.range(at: 3)) : "0"
             let msVal = Int64(msStr) ?? 0
             let ms = msStr.count == 2 ? msVal * 10 : msVal
-            let timeMs = (min * 60 + sec) * 1000 + ms
+            let timeMs = max(0, (min * 60 + sec) * 1000 + ms + offsetMs)
             let text = ns.substring(with: match.range(at: 4)).trimmingCharacters(in: .whitespaces)
             if !text.isEmpty {
                 rawLines.append((timeMs, text, closestTranslation(for: timeMs, in: transMap)))
