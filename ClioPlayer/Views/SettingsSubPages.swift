@@ -793,15 +793,19 @@ struct SourcesSettingsView: View {
         }
         .fileImporter(
             isPresented: $showImporter,
-            allowedContentTypes: [.javaScript, .sourceCode, .plainText],
+            allowedContentTypes: [.item, .data, .javaScript, .sourceCode, .plainText],
             allowsMultipleSelection: false
         ) { result in
-            if case .success(let urls) = result, let first = urls.first {
+            switch result {
+            case .success(let urls):
+                guard let first = urls.first else { return }
                 let ok = appState.importLxScript(from: first)
                 logs = LxSourceEngine.shared.diagnosticLogs()
                 banner = ok
                     ? "LX 音源导入成功：\(LxSourceEngine.shared.scriptName)（支持：\(LxSourceEngine.shared.supportedSourceList.joined(separator: ","))）"
                     : "脚本加载异常：\(LxSourceEngine.shared.lastError)"
+            case .failure(let error):
+                banner = "无法打开所选文件：\(error.localizedDescription)"
             }
         }
         .alert("提示", isPresented: Binding(get: { banner != nil }, set: { if !$0 { banner = nil } })) {

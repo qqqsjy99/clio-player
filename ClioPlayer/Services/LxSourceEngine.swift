@@ -21,6 +21,11 @@ final class LxSourceEngine {
     var scriptVersion: String { loadedScriptVersion }
     var isLoaded: Bool { context != nil && !loadedScriptName.isEmpty }
     var lastError: String { lastErrorMessage }
+
+    func recordImportError(_ msg: String) {
+        lastErrorMessage = msg
+        appendLog("ERROR: \(msg)")
+    }
     var supportedSourceList: [String] { Array(supportedSources).sorted() }
 
     func diagnosticLogs() -> [String] {

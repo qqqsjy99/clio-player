@@ -620,8 +620,30 @@ final class AppState: ObservableObject {
     func importLxScript(from url: URL) -> Bool {
         let accessing = url.startAccessingSecurityScopedResource()
         defer { if accessing { url.stopAccessingSecurityScopedResource() } }
-        guard let code = try? String(contentsOf: url, encoding: .utf8) else { return false }
-        let ok = LxSourceEngine.shared.loadScript(code: code, name: url.lastPathComponent)
+
+        var readData: Data?
+        var coordError: NSError?
+        let coordinator = NSFileCoordinator()
+        coordinator.coordinate(readingItemAt: url, options: [], error: &coordError) { coordURL in
+            readData = try? Data(contentsOf: coordURL)
+        }
+        if readData == nil {
+            readData = try? Data(contentsOf: url)
+        }
+        guard let data = readData, !data.isEmpty else {
+            let reason = coordError?.localizedDescription ?? "无法读取所选文件（请确认文件已下载到本机而非仅在云端）"
+            LxSourceEngine.shared.recordImportError(reason)
+            return false
+        }
+
+        let gb18030 = String.Encoding(rawValue: CFStringConvertEncodingToNSStringEncoding(CFStringEncoding(CFStringEncodings.GB_18030_2000.rawValue)))
+        let code = String(data: data, encoding: .utf8)
+            ?? String(data: data, encoding: .utf16)
+            ?? String(data: data, encoding: gb18030)
+            ?? String(decoding: data, as: UTF8.self)
+
+        let cleaned = code.hasPrefix("\u{FEFF}") ? String(code.dropFirst()) : code
+        let ok = LxSourceEngine.shared.loadScript(code: cleaned, name: url.lastPathComponent)
         lxScriptName = LxSourceEngine.shared.scriptName
         return ok
     }
