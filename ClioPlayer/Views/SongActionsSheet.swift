@@ -1,5 +1,14 @@
 import SwiftUI
 
+private struct SongCollectionTarget: Identifiable {
+    let id = UUID()
+    let title: String
+    let subtitle: String
+    let songs: [Song]
+}
+
+// MARK: - 歌曲操作弹窗（1:1 复刻 Android SongActionsSheet.kt）
+
 struct SongActionsSheet: View {
     @EnvironmentObject var appState: AppState
     @Environment(\.dismiss) private var dismiss
@@ -9,200 +18,273 @@ struct SongActionsSheet: View {
     @State private var showAudioInfo = false
     @State private var showTagEditor = false
     @State private var isSwitchingSource = false
+    @State private var collectionTarget: SongCollectionTarget?
     @State private var toastMessage: String?
 
+    private var parsedArtists: [String] {
+        song.artist
+            .components(separatedBy: CharacterSet(charactersIn: "/、,&"))
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+    }
+
     var body: some View {
-        NavigationStack {
-            List {
-                // 歌曲头部信息
-                Section {
-                    HStack(spacing: 12) {
-                        CoverArtworkView(urlString: song.artworkURL, size: 54, cornerRadius: 12)
-                        VStack(alignment: .leading, spacing: 3) {
-                            HStack(spacing: 6) {
-                                Text(song.title)
-                                    .font(.headline)
-                                    .lineLimit(1)
-                                if song.isVip {
-                                    Text("VIP")
-                                        .font(.system(size: 9, weight: .bold))
-                                        .foregroundStyle(.white)
-                                        .padding(.horizontal, 5)
-                                        .padding(.vertical, 2)
-                                        .background(Color.orange, in: Capsule())
-                                }
-                            }
-                            Text(song.artist)
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                            if !song.album.isEmpty {
-                                Text("专辑：\(song.album) · \(song.provider.displayName)")
-                                    .font(.caption2)
-                                    .foregroundStyle(.tertiary)
-                                    .lineLimit(1)
-                            }
+        let accent = appState.effectiveAccentColor
+        let isFav = appState.isFavorite(song)
+        let isBlocked = appState.blockedSongIds.contains(song.id)
+
+        ClioSheetContainer(title: nil, showCloseButton: true) {
+            ScrollView {
+                VStack(spacing: 14) {
+                    // 1. 歌曲大圆角头部卡片（24pt 圆角 + 58×58 封面 16pt 圆角 + 红心）
+                    ClioSheetSongHeader(song: song, badgeText: song.durationText)
+
+                    // 2. 4 格快捷操作
+                    HStack(spacing: 10) {
+                        ClioQuickActionTile(
+                            icon: isFav ? "heart.fill" : "heart",
+                            title: isFav ? "已喜欢" : "喜欢",
+                            isActive: isFav,
+                            activeColor: .red
+                        ) {
+                            ClioHaptics.light()
+                            appState.toggleFavorite(song)
                         }
-                    }
-                    .padding(.vertical, 4)
-                }
 
-                // 播放与队列操作
-                Section {
-                    Button {
-                        appState.toggleFavorite(song)
-                        ClioHaptics.light()
-                    } label: {
-                        Label(
-                            appState.isFavorite(song) ? "取消喜欢" : "喜欢这首歌",
-                            systemImage: appState.isFavorite(song) ? "heart.fill" : "heart"
-                        )
-                        .foregroundStyle(appState.isFavorite(song) ? .red : .primary)
-                    }
+                        ClioQuickActionTile(
+                            icon: "text.line.first.and.arrowtriangle.forward",
+                            title: "下一首",
+                            activeColor: accent
+                        ) {
+                            ClioHaptics.light()
+                            appState.playNext(song: song)
+                            dismiss()
+                        }
 
-                    Button {
-                        appState.playNext(song: song)
-                        dismiss()
-                    } label: {
-                        Label("下一首播放", systemImage: "text.line.first.and.arrowtriangle.forward")
-                    }
+                        ClioQuickActionTile(
+                            icon: "text.append",
+                            title: "加入队列",
+                            activeColor: accent
+                        ) {
+                            ClioHaptics.light()
+                            appState.addToQueue(song: song)
+                            dismiss()
+                        }
 
-                    Button {
-                        appState.addToQueue(song: song)
-                        dismiss()
-                    } label: {
-                        Label("添加到播放队列", systemImage: "text.append")
-                    }
-
-                    Button {
-                        showPlaylistPicker = true
-                    } label: {
-                        Label("收藏到歌单", systemImage: "plus.rectangle.on.folder")
-                    }
-                }
-
-                // 导航与标签
-                Section {
-                    if !song.album.isEmpty {
-                        NavigationLink {
-                            SongCollectionDetailView(
-                                title: song.album,
-                                subtitle: "专辑 · \(appState.songsInAlbum(song.album).count) 首曲目",
-                                songs: appState.songsInAlbum(song.album)
-                            )
-                        } label: {
-                            Label("查看专辑：\(song.album)", systemImage: "square.stack")
+                        ClioQuickActionTile(
+                            icon: "plus.rectangle.on.folder",
+                            title: "收藏歌单",
+                            activeColor: accent
+                        ) {
+                            showPlaylistPicker = true
                         }
                     }
 
-                    if !song.artist.isEmpty {
-                        NavigationLink {
-                            SongCollectionDetailView(
-                                title: song.artist,
-                                subtitle: "艺术家 · \(appState.songsByArtist(song.artist).count) 首曲目",
-                                songs: appState.songsByArtist(song.artist)
-                            )
-                        } label: {
-                            Label("查看艺术家：\(song.artist)", systemImage: "person.wave.2")
-                        }
+                    if let toastMessage {
+                        Text(toastMessage)
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(accent)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 6)
+                            .background(accent.opacity(0.14), in: Capsule())
+                            .transition(.opacity.combined(with: .scale(scale: 0.94)))
                     }
 
-                    if song.isLocal {
-                        Button {
-                            showTagEditor = true
-                        } label: {
-                            Label("标签编辑器", systemImage: "tag")
-                        }
-                    }
-                }
-
-                // 音源与详情
-                Section {
+                    // 3. 音源与快捷操作
                     if !song.isLocal {
-                        Button {
-                            isSwitchingSource = true
-                            Task {
-                                let ok = await appState.smartSwitchSource(for: song)
-                                isSwitchingSource = false
-                                if ok { dismiss() }
-                            }
-                        } label: {
-                            HStack {
-                                Label("智能换源", systemImage: "arrow.triangle.swap")
-                                Spacer()
+                        ClioSheetCardGroup(title: "音源") {
+                            ClioSheetActionRow(
+                                icon: "arrow.triangle.swap",
+                                title: "智能换源",
+                                subtitle: "在已配置平台中匹配同名、同歌手版本",
+                                tint: accent
+                            ) {
                                 if isSwitchingSource {
-                                    ProgressView()
+                                    ProgressView().controlSize(.small)
+                                } else {
+                                    Image(systemName: "chevron.right")
+                                        .font(.system(size: 12, weight: .semibold))
+                                        .foregroundStyle(.tertiary)
+                                }
+                            } action: {
+                                guard !isSwitchingSource else { return }
+                                isSwitchingSource = true
+                                Task {
+                                    let ok = await appState.smartSwitchSource(for: song)
+                                    isSwitchingSource = false
+                                    if ok {
+                                        dismiss()
+                                    } else {
+                                        showToast("未找到其他平台可用音源")
+                                    }
                                 }
                             }
                         }
                     }
 
-                    Button {
-                        showAudioInfo = true
-                    } label: {
-                        Label("音频详细信息", systemImage: "info.circle")
+                    // 4. 专辑、艺术家、标签与音频信息
+                    ClioSheetCardGroup(title: "曲目与详情") {
+                        if !song.album.isEmpty {
+                            ClioSheetActionRow(
+                                icon: "square.stack",
+                                title: "查看专辑",
+                                subtitle: song.album,
+                                tint: accent,
+                                showChevron: true
+                            ) {
+                                let tracks = appState.songsInAlbum(song.album)
+                                collectionTarget = SongCollectionTarget(
+                                    title: song.album,
+                                    subtitle: "专辑 · \(tracks.count) 首曲目",
+                                    songs: tracks.isEmpty ? [song] : tracks
+                                )
+                            }
+                            ClioSheetDivider()
+                        }
+
+                        if parsedArtists.count > 1 {
+                            Menu {
+                                ForEach(parsedArtists, id: \.self) { artist in
+                                    Button(artist) {
+                                        let tracks = appState.songsByArtist(artist)
+                                        collectionTarget = SongCollectionTarget(
+                                            title: artist,
+                                            subtitle: "艺术家 · \(tracks.count) 首曲目",
+                                            songs: tracks.isEmpty ? [song] : tracks
+                                        )
+                                    }
+                                }
+                            } label: {
+                                ClioSheetActionRow(
+                                    icon: "person.2",
+                                    title: "查看艺术家",
+                                    subtitle: song.artist,
+                                    tint: accent,
+                                    showChevron: true
+                                )
+                            }
+                            .buttonStyle(.plain)
+                            ClioSheetDivider()
+                        } else if !song.artist.isEmpty {
+                            ClioSheetActionRow(
+                                icon: "person.wave.2",
+                                title: "查看艺术家",
+                                subtitle: song.artist,
+                                tint: accent,
+                                showChevron: true
+                            ) {
+                                let tracks = appState.songsByArtist(song.artist)
+                                collectionTarget = SongCollectionTarget(
+                                    title: song.artist,
+                                    subtitle: "艺术家 · \(tracks.count) 首曲目",
+                                    songs: tracks.isEmpty ? [song] : tracks
+                                )
+                            }
+                            ClioSheetDivider()
+                        }
+
+                        if song.isLocal {
+                            ClioSheetActionRow(
+                                icon: "tag",
+                                title: "标签编辑器",
+                                subtitle: "修改歌曲标题、艺人、专辑信息",
+                                tint: accent,
+                                showChevron: true
+                            ) {
+                                showTagEditor = true
+                            }
+                            ClioSheetDivider()
+                        }
+
+                        ClioSheetActionRow(
+                            icon: "info.circle",
+                            title: "音频详细信息",
+                            subtitle: "查看音质、时长、来源与编码参数",
+                            tint: accent,
+                            showChevron: true
+                        ) {
+                            showAudioInfo = true
+                        }
+
+                        ClioSheetDivider()
+
+                        ClioSheetActionRow(
+                            icon: "doc.on.doc",
+                            title: "复制歌曲信息",
+                            subtitle: "\(song.title) - \(song.artist)",
+                            tint: accent
+                        ) {
+                            UIPasteboard.general.string = "\(song.title) - \(song.artist)"
+                            ClioHaptics.light()
+                            showToast("已复制歌曲信息")
+                        }
                     }
 
-                    Button {
-                        UIPasteboard.general.string = "\(song.title) - \(song.artist)"
-                        toastMessage = "已复制歌曲名称"
-                    } label: {
-                        Label("复制歌曲信息", systemImage: "doc.on.doc")
+                    // 5. 屏蔽操作
+                    ClioSheetCardGroup {
+                        ClioSheetActionRow(
+                            icon: "nosign",
+                            title: isBlocked ? "取消屏蔽此歌曲" : "屏蔽此歌曲",
+                            subtitle: isBlocked ? "已从推荐与播放列表中隐藏" : "不再自动播放或推荐此歌曲",
+                            destructive: true
+                        ) {
+                            ClioHaptics.medium()
+                            appState.toggleBlockSong(song)
+                            dismiss()
+                        }
                     }
-
-                    Button(role: .destructive) {
-                        appState.toggleBlockSong(song)
-                        dismiss()
-                    } label: {
-                        Label(
-                            appState.blockedSongIds.contains(song.id) ? "取消屏蔽此歌曲" : "屏蔽此歌曲",
-                            systemImage: "nosign"
-                        )
+                }
+                .padding(.horizontal, 16)
+                .padding(.bottom, 28)
+            }
+        }
+        .clioSheetPresentation(detents: [.medium, .large])
+        .sheet(isPresented: $showPlaylistPicker) {
+            AddToPlaylistSheet(song: song)
+                .environmentObject(appState)
+        }
+        .sheet(isPresented: $showTagEditor) {
+            TagEditorSheet(song: song)
+                .environmentObject(appState)
+        }
+        .sheet(isPresented: $showAudioInfo) {
+            AudioInfoSheet(song: song)
+                .environmentObject(appState)
+        }
+        .sheet(item: $collectionTarget) { target in
+            NavigationStack {
+                SongCollectionDetailView(
+                    title: target.title,
+                    subtitle: target.subtitle,
+                    songs: target.songs
+                )
+                .toolbar {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button("关闭") { collectionTarget = nil }
                     }
                 }
             }
-            .navigationTitle("歌曲操作")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("关闭") { dismiss() }
-                }
-            }
-            .sheet(isPresented: $showPlaylistPicker) {
-                AddToPlaylistSheet(song: song)
-                    .environmentObject(appState)
-            }
-            .sheet(isPresented: $showTagEditor) {
-                TagEditorSheet(song: song)
-                    .environmentObject(appState)
-            }
-            .alert("音频详细信息", isPresented: $showAudioInfo) {
-                Button("确定", role: .cancel) {}
-            } message: {
-                Text("""
-                标题：\(song.title)
-                艺人：\(song.artist)
-                专辑：\(song.album.isEmpty ? "未知专辑" : song.album)
-                时长：\(song.durationText)
-                来源：\(song.provider.displayName)
-                默认音质：\(appState.preferredQuality.badgeText)
-                """)
-            }
-            .alert("提示", isPresented: Binding(
-                get: { toastMessage != nil },
-                set: { if !$0 { toastMessage = nil } }
-            )) {
-                Button("确定", role: .cancel) { toastMessage = nil }
-            } message: {
-                Text(toastMessage ?? "")
-            }
+            .environmentObject(appState)
+            .clioSheetPresentation(detents: [.large])
+        }
+    }
+
+    private func showToast(_ msg: String) {
+        withAnimation(.spring(response: 0.25, dampingFraction: 0.82)) {
+            toastMessage = msg
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) {
+            withAnimation { toastMessage = nil }
         }
     }
 }
 
+// MARK: - 标签编辑器弹窗（大圆角磨砂样式）
+
 struct TagEditorSheet: View {
     @EnvironmentObject var appState: AppState
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
     let song: Song
 
     @State private var title: String
@@ -217,87 +299,161 @@ struct TagEditorSheet: View {
     }
 
     var body: some View {
-        NavigationStack {
-            Form {
-                Section("音频元数据") {
-                    TextField("歌曲名称", text: $title)
-                    TextField("艺术家", text: $artist)
-                    TextField("专辑名称", text: $album)
-                }
-            }
-            .navigationTitle("标签编辑器")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button("取消") { dismiss() }
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("保存") {
-                        appState.updateLocalSongMetadata(song: song, title: title, artist: artist, album: album)
-                        dismiss()
+        ClioSheetContainer(title: "标签编辑器", subtitle: "修改本地音频元数据") {
+            ScrollView {
+                VStack(spacing: 16) {
+                    ClioSheetCardGroup(title: "音频元数据") {
+                        VStack(spacing: 0) {
+                            tagFieldRow(label: "歌曲名称", text: $title, placeholder: "输入歌曲名称")
+                            ClioSheetDivider()
+                            tagFieldRow(label: "艺术家", text: $artist, placeholder: "输入艺术家")
+                            ClioSheetDivider()
+                            tagFieldRow(label: "专辑名称", text: $album, placeholder: "输入专辑名称")
+                        }
                     }
-                    .fontWeight(.semibold)
+
+                    HStack(spacing: 12) {
+                        Button {
+                            dismiss()
+                        } label: {
+                            Text("取消")
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(.primary)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 14)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                        .fill(colorScheme == .dark ? Color.white.opacity(0.10) : Color.black.opacity(0.06))
+                                )
+                        }
+                        .buttonStyle(ClioPressScaleButtonStyle(scale: 0.96))
+
+                        Button {
+                            ClioHaptics.medium()
+                            appState.updateLocalSongMetadata(song: song, title: title, artist: artist, album: album)
+                            dismiss()
+                        } label: {
+                            Text("保存修改")
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 14)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                        .fill(appState.effectiveAccentColor)
+                                )
+                        }
+                        .buttonStyle(ClioPressScaleButtonStyle(scale: 0.96))
+                    }
                 }
+                .padding(.horizontal, 16)
+                .padding(.bottom, 24)
             }
         }
+        .clioSheetPresentation(detents: [.medium, .large])
+    }
+
+    private func tagFieldRow(label: String, text: Binding<String>, placeholder: String) -> some View {
+        HStack(spacing: 12) {
+            Text(label)
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(.secondary)
+                .frame(width: 68, alignment: .leading)
+            TextField(placeholder, text: text)
+                .font(.system(size: 15))
+                .multilineTextAlignment(.trailing)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 14)
     }
 }
+
+// MARK: - 收藏到歌单弹窗（大圆角磨砂样式）
 
 struct AddToPlaylistSheet: View {
     @EnvironmentObject var appState: AppState
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
     let song: Song
     @State private var newPlaylistName = ""
 
     var body: some View {
-        NavigationStack {
-            List {
-                Section("新建歌单") {
-                    HStack {
-                        TextField("输入新歌单名称", text: $newPlaylistName)
-                        Button("创建") {
-                            let name = newPlaylistName.trimmingCharacters(in: .whitespacesAndNewlines)
-                            guard !name.isEmpty else { return }
-                            appState.createUserPlaylist(name: name)
-                            if let created = appState.userPlaylists.first {
-                                appState.addSong(song, toPlaylist: created.id)
-                            }
-                            newPlaylistName = ""
-                            dismiss()
-                        }
-                        .disabled(newPlaylistName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    }
-                }
+        let accent = appState.effectiveAccentColor
 
-                Section("已有歌单") {
-                    if appState.userPlaylists.isEmpty {
-                        Text("暂无自建歌单，请在上方创建")
-                            .foregroundStyle(.secondary)
-                    } else {
-                        ForEach(appState.userPlaylists) { pl in
+        ClioSheetContainer(title: "收藏到歌单", subtitle: song.title) {
+            ScrollView {
+                VStack(spacing: 16) {
+                    ClioSheetCardGroup(title: "新建歌单") {
+                        HStack(spacing: 10) {
+                            TextField("输入新歌单名称", text: $newPlaylistName)
+                                .font(.system(size: 15))
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 10)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                        .fill(colorScheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.05))
+                                )
+
+                            let trimmed = newPlaylistName.trimmingCharacters(in: .whitespacesAndNewlines)
                             Button {
-                                appState.addSong(song, toPlaylist: pl.id)
+                                guard !trimmed.isEmpty else { return }
+                                ClioHaptics.medium()
+                                appState.createUserPlaylist(name: trimmed)
+                                if let created = appState.userPlaylists.first {
+                                    appState.addSong(song, toPlaylist: created.id)
+                                }
+                                newPlaylistName = ""
                                 dismiss()
                             } label: {
-                                HStack {
-                                    Text(pl.name)
-                                    Spacer()
-                                    Text("\(pl.songIds.count) 首")
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
+                                Text("创建")
+                                    .font(.system(size: 14, weight: .semibold))
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 16)
+                                    .padding(.vertical, 10)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                            .fill(trimmed.isEmpty ? Color.secondary.opacity(0.35) : accent)
+                                    )
+                            }
+                            .disabled(trimmed.isEmpty)
+                            .buttonStyle(ClioPressScaleButtonStyle(scale: 0.94))
+                        }
+                        .padding(14)
+                    }
+
+                    ClioSheetCardGroup(title: "已有歌单 (\(appState.userPlaylists.count))") {
+                        if appState.userPlaylists.isEmpty {
+                            HStack {
+                                Image(systemName: "folder.badge.plus")
+                                    .foregroundStyle(.secondary)
+                                Text("暂无自建歌单，请在上方创建")
+                                    .font(.system(size: 14))
+                                    .foregroundStyle(.secondary)
+                                Spacer()
+                            }
+                            .padding(16)
+                        } else {
+                            ForEach(Array(appState.userPlaylists.enumerated()), id: \.element.id) { idx, pl in
+                                if idx > 0 { ClioSheetDivider() }
+                                ClioSheetActionRow(
+                                    icon: "music.note.list",
+                                    title: pl.name,
+                                    subtitle: "\(pl.songIds.count) 首曲目",
+                                    tint: accent,
+                                    showChevron: true
+                                ) {
+                                    ClioHaptics.light()
+                                    appState.addSong(song, toPlaylist: pl.id)
+                                    dismiss()
                                 }
                             }
                         }
                     }
                 }
-            }
-            .navigationTitle("收藏到歌单")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("取消") { dismiss() }
-                }
+                .padding(.horizontal, 16)
+                .padding(.bottom, 24)
             }
         }
+        .clioSheetPresentation(detents: [.medium, .large])
     }
 }

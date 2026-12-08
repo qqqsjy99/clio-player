@@ -967,6 +967,7 @@ struct ListeningReportSheet: View {
                 }
             }
         }
+        .clioSheetPresentation(detents: [.large])
     }
 
     private func statTile(_ title: String, _ value: String, _ icon: String) -> some View {
@@ -1023,6 +1024,7 @@ struct AllChartsSheet: View {
                 }
             }
         }
+        .clioSheetPresentation(detents: [.large])
     }
 
     private func chartRow(_ chart: CloudPlaylist) -> some View {
@@ -1030,7 +1032,7 @@ struct AllChartsSheet: View {
             onSelect(chart)
         } label: {
             HStack(spacing: 12) {
-                CoverArtworkView(urlString: chart.artworkURL, size: 46, cornerRadius: 10)
+                CoverArtworkView(urlString: chart.artworkURL, size: 48, cornerRadius: 12)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(chart.title).font(.body.weight(.semibold))
                     Text(chart.subtitle).font(.caption).foregroundStyle(.secondary)
@@ -1145,5 +1147,6 @@ struct PlaylistDetailSheet: View {
                 loading = false
             }
         }
+        .clioSheetPresentation(detents: [.large])
     }
 }
