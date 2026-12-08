@@ -262,7 +262,7 @@ struct ClioSheetActionRow<Trailing: View>: View {
         tint: Color = .accentColor,
         destructive: Bool = false,
         showChevron: Bool = false,
-        @ViewBuilder trailing: @escaping () -> Trailing = { EmptyView() },
+        @ViewBuilder trailing: @escaping () -> Trailing,
         action: (() -> Void)? = nil
     ) {
         self.icon = icon
@@ -324,6 +324,29 @@ struct ClioSheetActionRow<Trailing: View>: View {
         } else {
             rowContent
         }
+    }
+}
+
+extension ClioSheetActionRow where Trailing == EmptyView {
+    init(
+        icon: String,
+        title: String,
+        subtitle: String? = nil,
+        tint: Color = .accentColor,
+        destructive: Bool = false,
+        showChevron: Bool = false,
+        action: (() -> Void)? = nil
+    ) {
+        self.init(
+            icon: icon,
+            title: title,
+            subtitle: subtitle,
+            tint: tint,
+            destructive: destructive,
+            showChevron: showChevron,
+            trailing: { EmptyView() },
+            action: action
+        )
     }
 }
 

@@ -859,7 +859,7 @@ private struct PlayerContentStage: View {
                 HStack(spacing: 8) {
                     Button {
                         ClioHaptics.light()
-                        appState.cycleRepeatMode()
+                        appState.repeatMode.cycle()
                     } label: {
                         HStack(spacing: 4) {
                             Image(systemName: appState.repeatMode.iconName)
@@ -1400,10 +1400,11 @@ struct PlayerActionsSheet: View {
                                     title: "选择音质",
                                     subtitle: activeBadgeText,
                                     tint: accent,
-                                    showChevron: true
-                                ) {
-                                    ClioValuePill(text: appState.preferredQuality.displayName, tint: accent)
-                                }
+                                    showChevron: true,
+                                    trailing: {
+                                        ClioValuePill(text: appState.preferredQuality.displayName, tint: accent)
+                                    }
+                                )
                             }
                             .buttonStyle(.plain)
 
@@ -1459,10 +1460,11 @@ struct PlayerActionsSheet: View {
                                 icon: "gauge.with.needle",
                                 title: "倍速播放",
                                 tint: accent,
-                                showChevron: true
-                            ) {
-                                ClioValuePill(text: String(format: "%.2g×", appState.settings.playbackSpeed), tint: accent)
-                            }
+                                showChevron: true,
+                                trailing: {
+                                    ClioValuePill(text: String(format: "%.2g×", appState.settings.playbackSpeed), tint: accent)
+                                }
+                            )
                         }
                         .buttonStyle(.plain)
 
@@ -1489,13 +1491,14 @@ struct PlayerActionsSheet: View {
                                 icon: "timer",
                                 title: "定时关闭",
                                 tint: accent,
-                                showChevron: true
-                            ) {
-                                ClioValuePill(
-                                    text: sleepText,
-                                    tint: appState.sleepRemainingSeconds > 0 ? accent : .secondary
-                                )
-                            }
+                                showChevron: true,
+                                trailing: {
+                                    ClioValuePill(
+                                        text: sleepText,
+                                        tint: appState.sleepRemainingSeconds > 0 ? accent : .secondary
+                                    )
+                                }
+                            )
                         }
                         .buttonStyle(.plain)
 
@@ -1519,10 +1522,11 @@ struct PlayerActionsSheet: View {
                                 icon: "slider.vertical.3",
                                 title: "音效预设",
                                 tint: accent,
-                                showChevron: true
-                            ) {
-                                ClioValuePill(text: appState.settings.eqPreset.rawValue)
-                            }
+                                showChevron: true,
+                                trailing: {
+                                    ClioValuePill(text: appState.settings.eqPreset.rawValue)
+                                }
+                            )
                         }
                         .buttonStyle(.plain)
                     }
