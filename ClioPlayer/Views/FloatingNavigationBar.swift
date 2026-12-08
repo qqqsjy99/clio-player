@@ -229,6 +229,7 @@ struct ClioFloatingBottomBar: View {
 
 struct ClioMiniPlayerBar: View {
     @EnvironmentObject var appState: AppState
+    @ObservedObject var audio: AudioPlayerManager
     let song: Song
     let onExpand: () -> Void
 

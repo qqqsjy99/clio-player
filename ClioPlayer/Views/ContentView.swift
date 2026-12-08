@@ -117,7 +117,7 @@ struct ContentView: View {
 
             VStack(spacing: isFloating ? 10 : 6) {
                 if let song = appState.currentSong {
-                    ClioMiniPlayerBar(song: song) {
+                    ClioMiniPlayerBar(audio: appState.audio, song: song) {
                         withAnimation(ClioSpring.playerExpand) {
                             showFullPlayer = true
                         }

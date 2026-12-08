@@ -62,10 +62,23 @@ final class LxSourceEngine {
 
     func loadSavedScriptIfPresent() {
         let url = scriptStorageURL()
-        guard FileManager.default.fileExists(atPath: url.path),
-              let code = try? String(contentsOf: url, encoding: .utf8) else { return }
-        let name = UserDefaults.standard.string(forKey: "clio.lx.scriptName") ?? "已导入音源"
-        _ = loadScript(code: code, name: name, persist: false)
+        if FileManager.default.fileExists(atPath: url.path),
+           let code = try? String(contentsOf: url, encoding: .utf8),
+           !code.isEmpty {
+            let name = UserDefaults.standard.string(forKey: "clio.lx.scriptName") ?? "已导入音源"
+            _ = loadScript(code: code, name: name, persist: false)
+            return
+        }
+
+        // 若本地尚未导入自定义脚本，自动扫描 App 包内预置的 .js 音源脚本
+        let bundledURL = Bundle.main.url(forResource: "preset_lx_source", withExtension: "js")
+            ?? Bundle.main.urls(forResourcesWithExtension: "js", subdirectory: nil)?.first
+        if let bundledURL,
+           let code = try? String(contentsOf: bundledURL, encoding: .utf8),
+           !code.isEmpty {
+            let cleaned = code.hasPrefix("\u{FEFF}") ? String(code.dropFirst()) : code
+            _ = loadScript(code: cleaned, name: "内置预置音源", persist: true)
+        }
     }
 
     @discardableResult

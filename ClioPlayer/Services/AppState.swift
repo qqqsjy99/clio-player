@@ -140,9 +140,16 @@ final class AppState: ObservableObject {
         }
         pathMonitor.start(queue: DispatchQueue(label: "clio.network.monitor"))
 
-        // 关键修复：将子 ObservableObject (audio) 的变更实时转发给 AppState，
-        // 保证 isPlaying 和 currentTimeMs 每 50ms 驱动播放按钮、进度条和逐字歌词刷新！
-        audioCancellable = audio.objectWillChange.sink { [weak self] _ in
+        // 仅转发播放状态/缓冲/音质变更给 AppState，避免每 50ms 的 currentTimeMs 进度刷新
+        // 触发全应用（尤其是设置页 ScrollView 与 Slider）高频重绘与滚动跳动；
+        // 播放器与迷你播放栏通过 @ObservedObject var audio 直接观察 50ms 实时进度。
+        audioCancellable = Publishers.Merge3(
+            audio.$isPlaying.removeDuplicates().map { _ in () },
+            audio.$isBuffering.removeDuplicates().map { _ in () },
+            audio.$activeQuality.removeDuplicates().map { _ in () }
+        )
+        .receive(on: RunLoop.main)
+        .sink { [weak self] _ in
             self?.objectWillChange.send()
         }
 

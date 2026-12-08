@@ -56,15 +56,21 @@ private struct PlayerContentStage: View {
             // 2. 前景内容层：在安全区内精准布局，绝不裁切全屏背景
             GeometryReader { geo in
                 let isWide = geo.size.width > 680
-                let effectiveCoverTheme: CoverThemeStyle = (isWide && settings.landscapeAutoCoverflow && !settings.immersiveCover)
-                    ? .coverflow
-                    : settings.coverTheme
-                let useImmersiveCover = settings.immersiveCover && !isWide && !showLyrics
-                let useWideImmersiveCover = settings.immersiveCover && isWide
+                // 严格尊重用户选择的封面主题（方形 / Coverflow / 平铺墙绝不互相覆盖）
+                let effectiveCoverTheme: CoverThemeStyle = {
+                    if settings.coverTheme == .square && !settings.immersiveCover && isWide && settings.landscapeAutoCoverflow {
+                        return .coverflow
+                    }
+                    return settings.coverTheme
+                }()
+                // 沉浸式封面仅在「方形」主题下接管大封面布局；选择 Coverflow 或平铺墙时保留其专属舞台
+                let useImmersiveCover = settings.immersiveCover && !isWide && !showLyrics && effectiveCoverTheme == .square
+                let useWideImmersiveBackdrop = settings.immersiveCover && isWide
+                let useWideImmersiveCard = settings.immersiveCover && isWide && effectiveCoverTheme == .square
 
                 ZStack {
                     // iPad 宽屏沉浸封面：顶部全宽柔化大封面铺满状态栏并自然融入背景
-                    if useWideImmersiveCover {
+                    if useWideImmersiveBackdrop {
                         wideImmersiveCoverBackdrop(geo: geo)
                     }
 
@@ -82,7 +88,7 @@ private struct PlayerContentStage: View {
                                 HStack(spacing: 32) {
                                     VStack(spacing: 16) {
                                         Spacer(minLength: 4)
-                                        if useWideImmersiveCover {
+                                        if useWideImmersiveCard {
                                             wideImmersiveCoverCard(size: min(320, geo.size.height * 0.44))
                                         } else {
                                             coverStageRouter(
