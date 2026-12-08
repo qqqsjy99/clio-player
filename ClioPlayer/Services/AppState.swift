@@ -101,6 +101,7 @@ final class AppState: ObservableObject {
     @Published var preferredQuality: StreamQuality = .lossless
     @Published var lyrics: [LyricLine] = []
     @Published var isResolvingStream: Bool = false
+    @Published var activeSourceLabel: String = ""
     @Published var playbackError: String?
 
     // Accounts & LX Source
@@ -490,10 +491,12 @@ final class AppState: ObservableObject {
             guard !Task.isCancelled else { return }
             isResolvingStream = false
             if let resolved {
+                activeSourceLabel = resolved.sourceLabel
                 audio.playURL(resolved.url, song: song, quality: resolved.actualQuality, seekMs: seekMs, autoPlay: autoPlay)
                 recordRecent(song)
             } else {
-                playbackError = "暂无可用音源，请导入 LX 音源脚本或检查网络"
+                activeSourceLabel = ""
+                playbackError = "暂无可用音源，请在「设置 → 音源管理」查看诊断日志或测试音源"
             }
             let palette = await paletteTask
             if let primary = palette.first, currentSong?.id == song.id {

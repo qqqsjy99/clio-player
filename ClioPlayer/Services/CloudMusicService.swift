@@ -310,58 +310,98 @@ final class CloudMusicService {
         for song: Song,
         requestedQuality: StreamQuality,
         neteaseCookie: String
-    ) async -> (url: URL, actualQuality: StreamQuality)? {
+    ) async -> (url: URL, actualQuality: StreamQuality, sourceLabel: String)? {
         if song.isLocal {
             if let fileURL = LocalLibraryManager.shared.localFileURL(for: song) {
-                return (fileURL, .lossless)
+                return (fileURL, .lossless, "本地文件")
             }
             return nil
         }
 
-        for tryQuality in StreamQuality.fallbackLadder(from: requestedQuality) {
-            if LxSourceEngine.shared.supports(provider: song.provider),
-               let lxUrl = await LxSourceEngine.shared.resolveStreamURL(song: song, quality: tryQuality),
-               await isPlayableAudioURL(lxUrl),
-               let parsed = URL(string: lxUrl) {
-                return (parsed, tryQuality)
-            }
+        let ladder = StreamQuality.fallbackLadder(from: requestedQuality)
 
-            if song.provider == .netease,
-               let neUrl = await resolveNeteaseDirect(trackId: song.trackId, quality: tryQuality, cookie: neteaseCookie),
-               await isPlayableAudioURL(neUrl),
-               let parsed = URL(string: neUrl) {
-                return (parsed, tryQuality)
+        // 1. 优先走已导入的自定义 LX 音源（按 lxQuality 严格去重，最多试 3 档，秒级返回不额外阻塞探活）
+        if LxSourceEngine.shared.supports(provider: song.provider) {
+            let declared = Set(LxSourceEngine.shared.supportedLxQualities(for: song.provider))
+            var seenLx = Set<String>()
+            var tryList: [StreamQuality] = []
+            for q in ladder {
+                let key = q.lxQuality
+                if seenLx.contains(key) { continue }
+                if !declared.isEmpty && !declared.contains(key) { continue }
+                seenLx.insert(key)
+                tryList.append(q)
+                if tryList.count >= 3 { break }
             }
+            if tryList.isEmpty { tryList = [.lossless, .exhigh, .standard] }
 
-            if song.provider == .kuwo,
-               let kwUrl = await resolveKuwoPublic(rid: song.trackId),
-               await isPlayableAudioURL(kwUrl),
-               let parsed = URL(string: kwUrl) {
-                return (parsed, .standard)
-            }
-        }
-
-        // Cross-platform metadata fallback if primary platform failed everywhere
-        let fallbackProviders: [SearchScope] = [.netease, .qq, .kuwo, .kugou].filter { $0.rawValue != song.provider.rawValue }
-        for scope in fallbackProviders {
-            let candidates = await search(query: "\(song.title) \(song.artist)", scope: scope, cookieNetease: neteaseCookie, cookieQq: "")
-            if let match = candidates.first {
-                for tryQuality in [StreamQuality.lossless, .standard] {
-                    if LxSourceEngine.shared.supports(provider: match.provider),
-                       let lxUrl = await LxSourceEngine.shared.resolveStreamURL(song: match, quality: tryQuality),
-                       await isPlayableAudioURL(lxUrl),
-                       let parsed = URL(string: lxUrl) {
-                        return (parsed, tryQuality)
-                    }
-                    if match.provider == .netease,
-                       let neUrl = await resolveNeteaseDirect(trackId: match.trackId, quality: tryQuality, cookie: neteaseCookie),
-                       await isPlayableAudioURL(neUrl),
-                       let parsed = URL(string: neUrl) {
-                        return (parsed, tryQuality)
-                    }
+            for q in tryList {
+                if let lxUrl = await LxSourceEngine.shared.resolveStreamURL(song: song, quality: q),
+                   let parsed = URL(string: lxUrl.httpsURL) {
+                    return (parsed, q, "LX 音源")
                 }
             }
         }
+
+        // 2. 原平台直连兜底（只试 2 个关键档位，避免 8 次串行拖慢）
+        if song.provider == .netease {
+            let directTries: [StreamQuality] = requestedQuality == .standard ? [.standard] : [requestedQuality, .exhigh, .standard]
+            var seenBr = Set<Int>()
+            for q in directTries {
+                let brKey = (q == .standard) ? 128 : (q == .exhigh ? 320 : 999)
+                if !seenBr.insert(brKey).inserted { continue }
+                if let neUrl = await resolveNeteaseDirect(trackId: song.trackId, quality: q, cookie: neteaseCookie),
+                   let parsed = URL(string: neUrl) {
+                    LxSourceEngine.shared.appendLog("网易云直连成功 [\(q.displayName)] \(song.title)")
+                    return (parsed, q, "网易云直连")
+                }
+            }
+        }
+
+        if song.provider == .kuwo,
+           let kwUrl = await resolveKuwoPublic(rid: song.trackId),
+           let parsed = URL(string: kwUrl) {
+            LxSourceEngine.shared.appendLog("酷我公开源成功 \(song.title)")
+            return (parsed, .standard, "酷我公开源")
+        }
+
+        // 3. 并发跨平台快速兜底（同时搜其他平台，不再串行干等）
+        let fallbackProviders: [SearchScope] = [.netease, .qq, .kuwo].filter { $0.rawValue != song.provider.rawValue }
+        let query = "\(song.title) \(song.artist)"
+        let crossCandidates: [Song] = await withTaskGroup(of: Song?.self) { group in
+            for scope in fallbackProviders {
+                group.addTask {
+                    let hits = await self.search(query: query, scope: scope, cookieNetease: neteaseCookie, cookieQq: "")
+                    return hits.first
+                }
+            }
+            var found: [Song] = []
+            for await item in group {
+                if let item { found.append(item) }
+            }
+            return found
+        }
+
+        for match in crossCandidates {
+            if LxSourceEngine.shared.supports(provider: match.provider),
+               let lxUrl = await LxSourceEngine.shared.resolveStreamURL(song: match, quality: .exhigh),
+               let parsed = URL(string: lxUrl.httpsURL) {
+                return (parsed, .exhigh, "LX 跨平台")
+            }
+            if match.provider == .netease,
+               let neUrl = await resolveNeteaseDirect(trackId: match.trackId, quality: .exhigh, cookie: neteaseCookie),
+               let parsed = URL(string: neUrl) {
+                LxSourceEngine.shared.appendLog("跨平台直连成功 \(match.title)")
+                return (parsed, .exhigh, "跨平台直连")
+            }
+            if match.provider == .kuwo,
+               let kwUrl = await resolveKuwoPublic(rid: match.trackId),
+               let parsed = URL(string: kwUrl) {
+                return (parsed, .standard, "跨平台酷我")
+            }
+        }
+
+        LxSourceEngine.shared.appendLog("全部音源解析失败: \(song.title)")
         return nil
     }
 

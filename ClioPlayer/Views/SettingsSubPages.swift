@@ -636,15 +636,73 @@ struct HomeSectionOrderView: View {
     }
 }
 
-// MARK: - 音源管理
+// MARK: - 音源管理（含加载状态指示、一键测速测试与实时解析诊断日志）
 struct SourcesSettingsView: View {
     @EnvironmentObject var appState: AppState
     @State private var showImporter = false
     @State private var banner: String?
+    @State private var isTesting = false
+    @State private var testResult: String?
+    @State private var logs: [String] = []
 
     var body: some View {
         ScrollView {
             VStack(spacing: 18) {
+                // 音源状态概览卡
+                ClioSettingsGroup(title: "当前音源状态") {
+                    HStack(spacing: 12) {
+                        Circle()
+                            .fill(LxSourceEngine.shared.isLoaded ? Color.green : Color.orange)
+                            .frame(width: 10, height: 10)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(LxSourceEngine.shared.isLoaded
+                                 ? "已就绪：\(LxSourceEngine.shared.scriptName) (v\(LxSourceEngine.shared.scriptVersion))"
+                                 : "未导入自定义 LX 音源（使用内置兜底）")
+                                .font(.subheadline.weight(.semibold))
+                            if LxSourceEngine.shared.isLoaded {
+                                Text("支持平台：\(LxSourceEngine.shared.supportedSourceList.joined(separator: " / "))")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            } else if !LxSourceEngine.shared.lastError.isEmpty {
+                                Text("错误：\(LxSourceEngine.shared.lastError)")
+                                    .font(.caption)
+                                    .foregroundStyle(.red)
+                            }
+                        }
+                        Spacer()
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 14)
+
+                    if let testResult {
+                        Divider().padding(.leading, 16)
+                        Text(testResult)
+                            .font(.caption)
+                            .foregroundStyle(testResult.hasPrefix("✅") ? .green : .orange)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 10)
+                    }
+
+                    if LxSourceEngine.shared.isLoaded {
+                        Divider().padding(.leading, 16)
+                        ClioSettingsRow(
+                            title: isTesting ? "正在测试解析…" : "一键测试音源解析",
+                            summary: "实测当前脚本能否成功返回播放直链并测算耗时",
+                            showChevron: false
+                        ) {
+                            guard !isTesting else { return }
+                            isTesting = true
+                            Task {
+                                let res = await LxSourceEngine.shared.testActiveSource()
+                                testResult = (res.success ? "✅ " : "❌ ") + res.message
+                                logs = LxSourceEngine.shared.diagnosticLogs()
+                                isTesting = false
+                            }
+                        }
+                    }
+                }
+
                 ClioSettingsGroup(title: "内置平台开关") {
                     switchRow(title: "网易云音乐", isOn: Binding(
                         get: { appState.settings.enableNeteaseSource },
@@ -670,7 +728,7 @@ struct SourcesSettingsView: View {
                 ClioSettingsGroup(title: "自定义 LX 音源 (.js)") {
                     ClioSettingsRow(
                         title: "导入 LX 音源脚本",
-                        summary: "支持标准 LX Music 自定义音源 .js 文件",
+                        summary: "支持标准 LX Music v2 自定义音源 .js 文件",
                         trailingText: appState.lxScriptName.isEmpty ? "未导入" : appState.lxScriptName
                     ) { showImporter = true }
 
@@ -679,7 +737,48 @@ struct SourcesSettingsView: View {
                         ClioSettingsRow(title: "移除当前音源脚本", showChevron: false) {
                             LxSourceEngine.shared.clearScript()
                             appState.lxScriptName = ""
+                            testResult = nil
+                            logs = LxSourceEngine.shared.diagnosticLogs()
                         }
+                    }
+                }
+
+                // 实时解析诊断日志
+                ClioSettingsGroup(title: "音源诊断日志") {
+                    HStack {
+                        Button("刷新日志") {
+                            logs = LxSourceEngine.shared.diagnosticLogs()
+                        }
+                        .font(.caption.weight(.medium))
+                        Spacer()
+                        Button("清空") {
+                            LxSourceEngine.shared.clearLogs()
+                            logs = []
+                        }
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+
+                    Divider().padding(.leading, 16)
+
+                    if logs.isEmpty {
+                        Text("暂无解析记录，点播任意歌曲或点击上方「一键测试」后将在此显示详细耗时与结果。")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(16)
+                    } else {
+                        VStack(alignment: .leading, spacing: 6) {
+                            ForEach(Array(logs.prefix(20).enumerated()), id: \.offset) { _, line in
+                                Text(line)
+                                    .font(.system(size: 11, design: .monospaced))
+                                    .foregroundStyle(line.contains("成功") ? .green : (line.contains("异常") || line.contains("失败") ? .red : .secondary))
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                        }
+                        .padding(14)
                     }
                 }
             }
@@ -689,6 +788,9 @@ struct SourcesSettingsView: View {
         .background(Color(.systemGroupedBackground))
         .navigationTitle("音源管理")
         .navigationBarTitleDisplayMode(.inline)
+        .onAppear {
+            logs = LxSourceEngine.shared.diagnosticLogs()
+        }
         .fileImporter(
             isPresented: $showImporter,
             allowedContentTypes: [.javaScript, .sourceCode, .plainText],
@@ -696,7 +798,10 @@ struct SourcesSettingsView: View {
         ) { result in
             if case .success(let urls) = result, let first = urls.first {
                 let ok = appState.importLxScript(from: first)
-                banner = ok ? "LX 音源导入成功：\(first.lastPathComponent)" : "未能识别该 JS 脚本"
+                logs = LxSourceEngine.shared.diagnosticLogs()
+                banner = ok
+                    ? "LX 音源导入成功：\(LxSourceEngine.shared.scriptName)（支持：\(LxSourceEngine.shared.supportedSourceList.joined(separator: ","))）"
+                    : "脚本加载异常：\(LxSourceEngine.shared.lastError)"
             }
         }
         .alert("提示", isPresented: Binding(get: { banner != nil }, set: { if !$0 { banner = nil } })) {

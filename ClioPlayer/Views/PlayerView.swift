@@ -689,7 +689,8 @@ private struct PlayerContentStage: View {
                             }
                         }
                     } label: {
-                        Text(appState.isResolvingStream ? "解析中…" : audio.activeQuality.badgeText)
+                        let sourcePrefix = appState.activeSourceLabel.isEmpty ? "" : "\(appState.activeSourceLabel) · "
+                        Text(appState.isResolvingStream ? "解析音源中…" : "\(sourcePrefix)\(audio.activeQuality.badgeText)")
                             .font(.caption2.weight(.semibold))
                             .foregroundStyle(.white.opacity(0.94))
                             .padding(.horizontal, 11)
