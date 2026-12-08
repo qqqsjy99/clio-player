@@ -143,9 +143,8 @@ final class AppState: ObservableObject {
         // 仅转发播放状态/缓冲/音质变更给 AppState，避免每 50ms 的 currentTimeMs 进度刷新
         // 触发全应用（尤其是设置页 ScrollView 与 Slider）高频重绘与滚动跳动；
         // 播放器与迷你播放栏通过 @ObservedObject var audio 直接观察 50ms 实时进度。
-        audioCancellable = Publishers.Merge3(
+        audioCancellable = Publishers.Merge(
             audio.$isPlaying.removeDuplicates().map { _ in () },
-            audio.$isBuffering.removeDuplicates().map { _ in () },
             audio.$activeQuality.removeDuplicates().map { _ in () }
         )
         .receive(on: RunLoop.main)
