@@ -1153,7 +1153,6 @@ private struct HomeBannerCarouselView: View {
     @State private var recentlySwitched: Bool = true
     @State private var hidePeekTask: Task<Void, Never>?
     @State private var autoSwitchTask: Task<Void, Never>?
-    @State private var containerWidth: CGFloat = 354
 
     private let aspectRatio: CGFloat = 2.7
     private let swipeThreshold: CGFloat = 56
@@ -1162,16 +1161,24 @@ private struct HomeBannerCarouselView: View {
         a + (b - a) * t
     }
 
+    private func resolvedCardSize(availableWidth: CGFloat) -> CGSize {
+        let safeW = max(240, availableWidth)
+        let screen = UIScreen.main.bounds
+        let isLandscape = screen.width > screen.height
+        // 横屏/iPad 宽屏按屏幕高度合理收敛，同时严格锁定 2.7:1 原生海报比例不裁切变形
+        let maxAllowedH: CGFloat = isLandscape
+            ? min(230, screen.height * 0.29)
+            : min(260, screen.height * 0.25)
+        let cardW = min(safeW, maxAllowedH * aspectRatio)
+        let cardH = cardW / aspectRatio
+        return CGSize(width: cardW, height: cardH)
+    }
+
     var body: some View {
         let count = banners.count
         let safeIndex = count > 0 ? (index % count + count) % count : 0
-        let cardW = max(200, containerWidth)
-        let cardH = cardW / aspectRatio
         let peek: CGFloat = (count > 1 && (recentlySwitched || isDragging)) ? 1.0 : 0.0
         let dragFan: CGFloat = (count > 1 && isDragging) ? 1.0 : 0.0
-        let dragPromote: CGFloat = (count > 1 && isDragging) ? min(0.85, abs(dragX) / max(1, cardW * 0.85)) : 0
-        let effectivePromote = max(0, min(1, max(promote, dragPromote)))
-        let dragRatio = max(-1, min(1, dragX / max(1, cardW)))
 
         // 1:1 对齐 CloudHomePage.kt 第 1215-1228 行的扇形堆叠基准参数
         let rot1Base = lerp(2.6, 4.5, dragFan) * peek
@@ -1191,159 +1198,166 @@ private struct HomeBannerCarouselView: View {
         let topBuffer = 4 * peek + 8 * dragFan
         let bottomBuffer = 6 * peek + 18 * dragFan
 
-        VStack(spacing: 0) {
-            ZStack {
-                // 第 4 张卡：晋升时在底层平滑淡入第 3 张位置
-                if count >= 4 && effectivePromote > 0.01 && peek > 0.01 {
-                    let back3 = banners[(safeIndex + 3) % count]
-                    bannerCardView(back3, width: cardW, height: cardH)
-                        .blur(radius: blur2Base)
-                        .scaleEffect(scale2Base)
-                        .rotationEffect(.degrees(Double(rot2Base)))
-                        .offset(x: tx2Base, y: ty2Base)
-                        .opacity(alpha2Base * effectivePromote)
-                        .shadow(color: .black.opacity(0.08), radius: 3, y: 2)
-                        .zIndex(0)
-                }
+        GeometryReader { geo in
+            let cardSize = resolvedCardSize(availableWidth: geo.size.width)
+            let cardW = cardSize.width
+            let cardH = cardSize.height
+            let dragPromote: CGFloat = (count > 1 && isDragging) ? min(0.85, abs(dragX) / max(1, cardW * 0.85)) : 0
+            let effectivePromote = max(0, min(1, max(promote, dragPromote)))
+            let dragRatio = max(-1, min(1, dragX / max(1, cardW)))
 
-                // 第 3 张卡（强模糊 7.5pt -> 随晋升渐消到 2.5pt）
-                if count >= 3 && peek > 0.01 {
-                    let back2 = banners[(safeIndex + 2) % count]
-                    let rot2 = lerp(rot2Base, rot1Base, effectivePromote)
-                    let tx2 = lerp(tx2Base, tx1Base, effectivePromote)
-                    let ty2 = lerp(ty2Base, ty1Base, effectivePromote)
-                    let sc2 = lerp(scale2Base, scale1Base, effectivePromote)
-                    let al2 = lerp(alpha2Base, alpha1Base, effectivePromote)
-                    let bl2 = lerp(blur2Base, blur1Base, effectivePromote)
-                    bannerCardView(back2, width: cardW, height: cardH)
-                        .blur(radius: bl2 > 0.1 ? bl2 : 0)
-                        .scaleEffect(sc2)
-                        .rotationEffect(.degrees(Double(rot2)))
-                        .offset(x: tx2, y: ty2)
-                        .opacity(al2)
-                        .shadow(color: .black.opacity(0.10), radius: lerp(4, 6, effectivePromote), y: 3)
-                        .zIndex(1)
-                }
+            VStack(spacing: 0) {
+                ZStack {
+                    // 第 4 张卡：晋升时在底层平滑淡入第 3 张位置
+                    if count >= 4 && effectivePromote > 0.01 && peek > 0.01 {
+                        let back3 = banners[(safeIndex + 3) % count]
+                        bannerCardView(back3, width: cardW, height: cardH)
+                            .blur(radius: blur2Base)
+                            .scaleEffect(scale2Base)
+                            .rotationEffect(.degrees(Double(rot2Base)))
+                            .offset(x: tx2Base, y: ty2Base)
+                            .opacity(alpha2Base * effectivePromote)
+                            .shadow(color: .black.opacity(0.08), radius: 3, y: 2)
+                            .zIndex(0)
+                    }
 
-                // 第 2 张卡（轻模糊 2.5pt -> 随晋升彻底清晰并居中放正）
-                if count >= 2 && (peek > 0.01 || effectivePromote > 0.01) {
-                    let back1 = banners[(safeIndex + 1) % count]
-                    let rot1 = lerp(rot1Base, 0, effectivePromote)
-                    let tx1 = lerp(tx1Base, 0, effectivePromote)
-                    let ty1 = lerp(ty1Base, 0, effectivePromote)
-                    let sc1 = lerp(scale1Base, 1.0, effectivePromote)
-                    let al1 = lerp(alpha1Base, 1.0, effectivePromote)
-                    let bl1 = lerp(blur1Base, 0, effectivePromote)
-                    bannerCardView(back1, width: cardW, height: cardH)
-                        .blur(radius: bl1 > 0.1 ? bl1 : 0)
-                        .scaleEffect(sc1)
-                        .rotationEffect(.degrees(Double(rot1)))
-                        .offset(x: tx1, y: ty1)
-                        .opacity(al1)
-                        .shadow(color: .black.opacity(0.14), radius: lerp(6, 8, effectivePromote), y: 4)
-                        .zIndex(2)
-                }
+                    // 第 3 张卡（强模糊 7.5pt -> 随晋升渐消到 2.5pt）
+                    if count >= 3 && peek > 0.01 {
+                        let back2 = banners[(safeIndex + 2) % count]
+                        let rot2 = lerp(rot2Base, rot1Base, effectivePromote)
+                        let tx2 = lerp(tx2Base, tx1Base, effectivePromote)
+                        let ty2 = lerp(ty2Base, ty1Base, effectivePromote)
+                        let sc2 = lerp(scale2Base, scale1Base, effectivePromote)
+                        let al2 = lerp(alpha2Base, alpha1Base, effectivePromote)
+                        let bl2 = lerp(blur2Base, blur1Base, effectivePromote)
+                        bannerCardView(back2, width: cardW, height: cardH)
+                            .blur(radius: bl2 > 0.1 ? bl2 : 0)
+                            .scaleEffect(sc2)
+                            .rotationEffect(.degrees(Double(rot2)))
+                            .offset(x: tx2, y: ty2)
+                            .opacity(al2)
+                            .shadow(color: .black.opacity(0.10), radius: lerp(4, 6, effectivePromote), y: 3)
+                            .zIndex(1)
+                    }
 
-                // 第 1 张主海报（Front #1）
-                if count > 0 {
-                    let current = banners[safeIndex]
-                    let activeScale = 1.0 + 0.012 * dragFan
-                    bannerCardView(current, width: cardW, height: cardH)
-                        .scaleEffect(activeScale)
-                        .rotationEffect(.degrees(Double(dragRatio * 5.5)))
-                        .offset(x: dragX, y: -7 * dragFan)
-                        .opacity(1.0 - abs(dragRatio) * 0.14)
-                        .shadow(color: .black.opacity(0.16), radius: 2 + 4 * peek + 6 * dragFan, y: 4)
-                        .zIndex(3)
-                        .onTapGesture {
-                            if !isDragging && abs(dragX) < 6 {
-                                onTap(current)
+                    // 第 2 张卡（轻模糊 2.5pt -> 随晋升彻底清晰并居中放正）
+                    if count >= 2 && (peek > 0.01 || effectivePromote > 0.01) {
+                        let back1 = banners[(safeIndex + 1) % count]
+                        let rot1 = lerp(rot1Base, 0, effectivePromote)
+                        let tx1 = lerp(tx1Base, 0, effectivePromote)
+                        let ty1 = lerp(ty1Base, 0, effectivePromote)
+                        let sc1 = lerp(scale1Base, 1.0, effectivePromote)
+                        let al1 = lerp(alpha1Base, 1.0, effectivePromote)
+                        let bl1 = lerp(blur1Base, 0, effectivePromote)
+                        bannerCardView(back1, width: cardW, height: cardH)
+                            .blur(radius: bl1 > 0.1 ? bl1 : 0)
+                            .scaleEffect(sc1)
+                            .rotationEffect(.degrees(Double(rot1)))
+                            .offset(x: tx1, y: ty1)
+                            .opacity(al1)
+                            .shadow(color: .black.opacity(0.14), radius: lerp(6, 8, effectivePromote), y: 4)
+                            .zIndex(2)
+                    }
+
+                    // 第 1 张主海报（Front #1）
+                    if count > 0 {
+                        let current = banners[safeIndex]
+                        let activeScale = 1.0 + 0.012 * dragFan
+                        bannerCardView(current, width: cardW, height: cardH)
+                            .scaleEffect(activeScale)
+                            .rotationEffect(.degrees(Double(dragRatio * 5.5)))
+                            .offset(x: dragX, y: -7 * dragFan)
+                            .opacity(1.0 - abs(dragRatio) * 0.14)
+                            .shadow(color: .black.opacity(0.16), radius: 2 + 4 * peek + 6 * dragFan, y: 4)
+                            .zIndex(3)
+                            .onTapGesture {
+                                if !isDragging && abs(dragX) < 6 {
+                                    onTap(current)
+                                }
+                            }
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                .frame(height: cardH)
+                .padding(.top, topBuffer)
+                .padding(.bottom, bottomBuffer)
+                .contentShape(Rectangle())
+                .gesture(
+                    DragGesture(minimumDistance: 10)
+                        .onChanged { value in
+                            guard count > 1 else { return }
+                            if abs(value.translation.width) > abs(value.translation.height) * 0.7 {
+                                if !isDragging {
+                                    withAnimation(.easeOut(duration: 0.16)) {
+                                        isDragging = true
+                                        recentlySwitched = true
+                                    }
+                                    hidePeekTask?.cancel()
+                                }
+                                let maxExit = cardW * 1.15
+                                dragX = max(-maxExit, min(maxExit, value.translation.width))
                             }
                         }
+                        .onEnded { _ in
+                            guard count > 1 else { return }
+                            let dx = dragX
+                            withAnimation(.easeOut(duration: 0.24)) {
+                                isDragging = false
+                            }
+                            scheduleHidePeek()
+                            if abs(dx) > swipeThreshold {
+                                let exitSign: CGFloat = dx < 0 ? -1 : 1
+                                flyOutAndPromote(exitSign: exitSign, exitDistance: cardW * 1.15)
+                            } else {
+                                withAnimation(.spring(response: 0.30, dampingFraction: 0.84)) {
+                                    dragX = 0
+                                    promote = 0
+                                }
+                            }
+                        }
+                )
+
+                // 底部圆点指示器：拖动或切换后显示 5 秒，静默时平滑收起
+                if count > 1 && peek > 0.01 {
+                    let compact = count > 8
+                    HStack(spacing: compact ? 5 : 6) {
+                        ForEach(0..<count, id: \.self) { dotIdx in
+                            let active = dotIdx == safeIndex
+                            let dotSize: CGFloat = active ? (compact ? 6 : 7) : (compact ? 4.5 : 5)
+                            Circle()
+                                .fill(active ? Color.primary.opacity(0.85) : Color.primary.opacity(0.22))
+                                .frame(width: dotSize, height: dotSize)
+                                .animation(.easeInOut(duration: 0.18), value: safeIndex)
+                                .onTapGesture {
+                                    if dotIdx != safeIndex {
+                                        ClioHaptics.light()
+                                        withAnimation(.easeInOut(duration: 0.22)) {
+                                            index = dotIdx
+                                        }
+                                    }
+                                    recentlySwitched = true
+                                    scheduleHidePeek()
+                                }
+                        }
+                    }
+                    .frame(height: 20 * peek)
+                    .opacity(peek)
                 }
             }
             .frame(maxWidth: .infinity)
-            .frame(height: cardH)
-            .padding(.top, topBuffer)
-            .padding(.bottom, bottomBuffer)
-            .contentShape(Rectangle())
-            .background(
-                GeometryReader { geo in
-                    Color.clear
-                        .onAppear {
-                            if abs(containerWidth - geo.size.width) > 1 {
-                                containerWidth = geo.size.width
-                            }
-                        }
-                        .onChange(of: geo.size.width) { w in
-                            if abs(containerWidth - w) > 1 {
-                                containerWidth = w
-                            }
-                        }
-                }
-            )
-            .gesture(
-                DragGesture(minimumDistance: 10)
-                    .onChanged { value in
-                        guard count > 1 else { return }
-                        if abs(value.translation.width) > abs(value.translation.height) * 0.7 {
-                            if !isDragging {
-                                withAnimation(.easeOut(duration: 0.16)) {
-                                    isDragging = true
-                                    recentlySwitched = true
-                                }
-                                hidePeekTask?.cancel()
-                            }
-                            let maxExit = cardW * 1.15
-                            dragX = max(-maxExit, min(maxExit, value.translation.width))
-                        }
-                    }
-                    .onEnded { value in
-                        guard count > 1 else { return }
-                        let dx = dragX
-                        withAnimation(.easeOut(duration: 0.24)) {
-                            isDragging = false
-                        }
-                        scheduleHidePeek()
-                        if abs(dx) > swipeThreshold {
-                            let exitSign: CGFloat = dx < 0 ? -1 : 1
-                            flyOutAndPromote(exitSign: exitSign, exitDistance: cardW * 1.15)
-                        } else {
-                            withAnimation(.spring(response: 0.30, dampingFraction: 0.84)) {
-                                dragX = 0
-                                promote = 0
-                            }
-                        }
-                    }
-            )
-
-            // 底部圆点指示器：拖动或切换后显示 5 秒，静默时平滑收起
-            if count > 1 && peek > 0.01 {
-                let compact = count > 8
-                HStack(spacing: compact ? 5 : 6) {
-                    ForEach(0..<count, id: \.self) { dotIdx in
-                        let active = dotIdx == safeIndex
-                        let dotSize: CGFloat = active ? (compact ? 6 : 7) : (compact ? 4.5 : 5)
-                        Circle()
-                            .fill(active ? Color.primary.opacity(0.85) : Color.primary.opacity(0.22))
-                            .frame(width: dotSize, height: dotSize)
-                            .animation(.easeInOut(duration: 0.18), value: safeIndex)
-                            .onTapGesture {
-                                if dotIdx != safeIndex {
-                                    ClioHaptics.light()
-                                    withAnimation(.easeInOut(duration: 0.22)) {
-                                        index = dotIdx
-                                    }
-                                }
-                                recentlySwitched = true
-                                scheduleHidePeek()
-                            }
-                    }
-                }
-                .frame(height: 20 * peek)
-                .opacity(peek)
+            .onChange(of: geo.size.width) { _ in
+                // 横竖屏旋转或分屏缩放时立刻归位，防止残留拖动偏移
+                dragX = 0
+                promote = 0
+                isDragging = false
             }
         }
+        .frame(height: {
+            let screen = UIScreen.main.bounds
+            let estimatedW = max(240, screen.width - 36)
+            let cardH = resolvedCardSize(availableWidth: estimatedW).height
+            return cardH + topBuffer + bottomBuffer + (count > 1 ? 20 * peek : 0)
+        }())
         .animation(.easeInOut(duration: 0.28), value: recentlySwitched)
         .animation(.easeInOut(duration: 0.18), value: isDragging)
         .onAppear {
@@ -1427,7 +1441,8 @@ private struct HomeBannerCarouselView: View {
                     if !isDragging && abs(dragX) < 1 {
                         recentlySwitched = true
                         scheduleHidePeek()
-                        flyOutAndPromote(exitSign: -1, exitDistance: max(200, containerWidth) * 1.15)
+                        let exitW = resolvedCardSize(availableWidth: UIScreen.main.bounds.width - 36).width * 1.15
+                        flyOutAndPromote(exitSign: -1, exitDistance: exitW)
                     }
                 }
             }
