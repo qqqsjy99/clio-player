@@ -74,8 +74,8 @@ private struct PlayerContentStage: View {
                 }
                 return settings.coverTheme
             }()
-            // 沉浸式大封面仅作为竖屏方形主题未切歌词时的顶部氛围铺底，不再销毁切换整个布局树，确保切歌词上推 100% 触发！
-            let showImmersiveBackdrop = settings.immersiveCover && !isLandscape && effectiveCoverTheme == .square
+            // 沉浸式大封面仅在未选“全屏封面”背景且开启沉浸式大封面时铺顶，避免与全屏背景双重叠加
+            let showImmersiveBackdrop = settings.immersiveCover && settings.playerBackground != .fullscreen && !isLandscape && effectiveCoverTheme == .square
 
             ZStack(alignment: .top) {
                 if showImmersiveBackdrop {
@@ -327,8 +327,12 @@ private struct PlayerContentStage: View {
                 .animation(springAnim, value: showLyrics)
             }
 
-            // 3. 常驻唯一 Hero 封面：始终 opacity=1（方形主题），点击歌词按钮/封面瞬间 GPU 120fps 连续缩小并上推至左上角！
+            // 3. 常驻唯一 Hero 封面：
+            // 普通方形主题下始终 opacity=1；若开启「沉浸式大封面」或「全屏封面」背景，未切歌词时隐藏居中方图，彻底杜绝大小封面重叠！
             if !controlsHiddenByImmerse {
+                let hideBigSquareCover = settings.immersiveCover || settings.playerBackground == .fullscreen
+                let showHeroCover = showLyrics || (isSquareHero && !hideBigSquareCover)
+
                 CoverArtworkView(
                     urlString: song.artworkURL,
                     size: bigSize,
@@ -351,7 +355,8 @@ private struct PlayerContentStage: View {
                     x: (showLyrics ? smallX : bigX) + (showLyrics ? 0 : coverDragX * 0.65),
                     y: showLyrics ? smallY : bigY
                 )
-                .opacity((isSquareHero || showLyrics) ? 1.0 : 0.0)
+                .opacity(showHeroCover ? 1.0 : 0.0)
+                .contentShape(Rectangle())
                 .animation(springAnim, value: showLyrics)
                 .animation(ClioSpring.bouncy, value: audio.isPlaying)
                 .onTapGesture {
@@ -1169,10 +1174,11 @@ private struct PlayerContentStage: View {
                                     img.resizable()
                                         .scaledToFill()
                                         .frame(width: bgGeo.size.width, height: bgGeo.size.height)
-                                        .scaleEffect(style == .fullscreen ? 1.06 : 1.38)
-                                        .blur(radius: style == .fullscreen ? 12 * blurAmount : 68 * blurAmount)
+                                        .scaleEffect(style == .fullscreen ? (showLyrics ? 1.12 : 1.02) : 1.38)
+                                        .blur(radius: style == .fullscreen ? (showLyrics ? 26 * blurAmount : 0) : 68 * blurAmount)
                                         .saturation(style == .fullscreen ? 1.06 : 1.30)
-                                        .opacity(style == .fullscreen ? 0.88 : 0.84)
+                                        .opacity(style == .fullscreen ? 0.96 : 0.84)
+                                        .animation(.easeInOut(duration: 0.36), value: showLyrics)
                                         .clipped()
                                 }
                             }
