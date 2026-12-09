@@ -482,53 +482,6 @@ private struct PlayerContentStage: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    // MARK: - 沉浸式大封面全屏布局（严格锁定屏幕宽度 + 封面铺满状态栏渐隐无硬边）
-    private func immersiveCoverLayout(geo: GeometryProxy, settings: AuraSettings) -> some View {
-        let coverH = min(geo.size.height * 0.62, max(geo.size.width, geo.size.height * 0.52))
-        let maxContentW = min(geo.size.width, 560)
-        return ZStack(alignment: .top) {
-            // 顶部全宽大封面：真正铺满状态栏与 coverH 高度，再柔化底部边缘融入背景
-            ClioRemoteImage(urlString: song.artworkURL, contentMode: .fill) {
-                Color.black.opacity(0.25)
-            }
-            .frame(width: geo.size.width, height: coverH + geo.safeAreaInsets.top)
-            .clipped()
-            .mask(
-                LinearGradient(
-                    stops: [
-                        .init(color: .white, location: 0.0),
-                        .init(color: .white, location: 0.56),
-                        .init(color: .clear, location: 1.0)
-                    ],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-            )
-            .ignoresSafeArea(edges: .top)
-            .onTapGesture {
-                withAnimation(.spring(response: 0.44, dampingFraction: 0.86)) { showLyrics = true }
-            }
-
-            VStack(spacing: 12) {
-                topBar(song: song, settings: settings, isWide: false)
-                Spacer()
-                VStack(spacing: 12) {
-                    titleRow(song: song)
-                    progressSection(song: song, settings: settings)
-                    transportControls(settings: settings)
-                    if settings.showVolumeControl {
-                        volumeBar
-                    }
-                    bottomToolbar(isWide: false)
-                }
-                .frame(maxWidth: maxContentW)
-            }
-            .frame(width: geo.size.width, height: geo.size.height)
-        }
-        .frame(width: geo.size.width, height: geo.size.height)
-        .offset(y: max(0, dismissDragY))
-    }
-
     // MARK: - 封面舞台路由（方形 / Coverflow 3D / 平铺墙）
     @ViewBuilder
     private func coverStageRouter(
