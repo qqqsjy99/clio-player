@@ -263,7 +263,7 @@ struct SettingsView: View {
             } label: {
                 ClioSettingsRow(
                     title: "关于",
-                    trailingText: "v1.0.28"
+                    trailingText: "v\(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.29")"
                 )
             }
             .buttonStyle(.plain)
@@ -312,7 +312,7 @@ struct AboutView: View {
 
                     Text("Clio Player")
                         .font(.title2.bold())
-                    Text("v1.0.28 · \(deviceSummary)")
+                    Text("v\(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.29") · \(deviceSummary)")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
@@ -419,7 +419,8 @@ struct AboutView: View {
     }
 
     private func openMailClient() {
-        let subject = "Clio Player iOS Feedback (1.0.28)"
+        let ver = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.29"
+        let subject = "Clio Player iOS Feedback (\(ver))"
         let encodedSubject = subject.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
         if let url = URL(string: "mailto:\(feedbackEmail)?subject=\(encodedSubject)"),
            UIApplication.shared.canOpenURL(url) {

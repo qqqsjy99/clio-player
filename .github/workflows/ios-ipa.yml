@@ -41,17 +41,20 @@ jobs:
             clean build
 
       - name: Package IPA
+        id: pkg
         run: |
+          VER=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" ClioPlayer/Info.plist)
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
           mkdir -p Payload
           cp -R build/Build/Products/Release-iphoneos/ClioPlayer.app Payload/
-          zip -qry ClioPlayer-1.0.28-unsigned.ipa Payload
-          ls -lh ClioPlayer-1.0.28-unsigned.ipa
+          zip -qry "ClioPlayer-${VER}-unsigned.ipa" Payload
+          ls -lh "ClioPlayer-${VER}-unsigned.ipa"
 
       - name: Upload IPA artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ClioPlayer-1.0.28-unsigned-ipa
-          path: ClioPlayer-1.0.28-unsigned.ipa
+          name: ClioPlayer-${{ steps.pkg.outputs.version }}-unsigned-ipa
+          path: ClioPlayer-${{ steps.pkg.outputs.version }}-unsigned.ipa
           retention-days: 30
 
   build-mac-catalyst:
@@ -88,14 +91,17 @@ jobs:
             clean build
 
       - name: Package Mac Catalyst app
+        id: pkg_mac
         run: |
+          VER=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" ClioPlayer/Info.plist)
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
           cd build_mac/Build/Products/Release-maccatalyst
           codesign --force --deep --sign - ClioPlayer.app
-          zip -qry "${{ github.workspace }}/ClioPlayer-1.0.28-Mac.zip" ClioPlayer.app
+          zip -qry "${{ github.workspace }}/ClioPlayer-${VER}-Mac.zip" ClioPlayer.app
 
       - name: Upload Mac app artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ClioPlayer-1.0.28-mac-app
-          path: ClioPlayer-1.0.28-Mac.zip
+          name: ClioPlayer-${{ steps.pkg_mac.outputs.version }}-mac-app
+          path: ClioPlayer-${{ steps.pkg_mac.outputs.version }}-Mac.zip
           retention-days: 30
