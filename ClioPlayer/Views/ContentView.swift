@@ -8,30 +8,41 @@ struct ContentView: View {
     @State private var showFullPlayer = false
 
     var body: some View {
-        Group {
-            #if compiler(>=6.2)
-            if #available(iOS 26.0, macCatalyst 26.0, *),
-               appState.settings.navigationStyle == .liquidGlass && !appState.settings.disableAdvancedMaterial {
-                appleMusicNativeLiquidTabView
-            } else {
+        ZStack {
+            Group {
+                #if compiler(>=6.2)
+                if #available(iOS 26.0, macCatalyst 26.0, *),
+                   appState.settings.navigationStyle == .liquidGlass && !appState.settings.disableAdvancedMaterial {
+                    appleMusicNativeLiquidTabView
+                } else {
+                    legacyFloatingLayout
+                }
+                #else
                 legacyFloatingLayout
+                #endif
             }
-            #else
-            legacyFloatingLayout
-            #endif
+            .tint(appState.effectiveAccentColor)
+            .preferredColorScheme(appState.settings.themeMode.colorScheme)
+
+            // 1:1 对齐 Android APK PlayerHost.kt：使用原生根 ZStack 浮层而非 UIKit fullScreenCover，
+            // 彻底根治 iPadOS 26 下滑手势关闭 fullScreenCover 时的模态控制器死锁卡死，并支持实时透视底层主页！
+            if showFullPlayer {
+                PlayerView(onDismiss: {
+                    withAnimation(.spring(response: 0.34, dampingFraction: 0.90)) {
+                        showFullPlayer = false
+                    }
+                })
+                .environmentObject(appState)
+                .tint(appState.effectiveAccentColor)
+                .preferredColorScheme(appState.settings.themeMode.colorScheme)
+                .transition(.move(edge: .bottom))
+                .zIndex(100)
+            }
         }
-        .tint(appState.effectiveAccentColor)
-        .preferredColorScheme(appState.settings.themeMode.colorScheme)
         .onChange(of: appState.settings.cloudDisabled) { disabled in
             if disabled && selectedTab == 1 {
                 selectedTab = 0
             }
-        }
-        .fullScreenCover(isPresented: $showFullPlayer) {
-            PlayerView()
-                .environmentObject(appState)
-                .tint(appState.effectiveAccentColor)
-                .preferredColorScheme(appState.settings.themeMode.colorScheme)
         }
         .sheet(isPresented: $showSettings) {
             SettingsView()
@@ -76,7 +87,9 @@ struct ContentView: View {
         .tabViewBottomAccessory {
             if let song = appState.currentSong {
                 NativeAppleMusicAccessoryBar(song: song, audio: appState.audio) {
-                    showFullPlayer = true
+                    withAnimation(.spring(response: 0.36, dampingFraction: 0.90)) {
+                        showFullPlayer = true
+                    }
                 }
                 .environmentObject(appState)
             }

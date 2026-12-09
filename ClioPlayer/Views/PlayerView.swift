@@ -5,11 +5,22 @@ import SwiftUI
 struct PlayerView: View {
     @EnvironmentObject var appState: AppState
     @Environment(\.dismiss) private var dismiss
+    var onDismiss: (() -> Void)? = nil
 
     var body: some View {
         if let song = appState.currentSong {
-            PlayerContentStage(song: song, audio: appState.audio, dismissAction: { dismiss() })
-                .environmentObject(appState)
+            PlayerContentStage(
+                song: song,
+                audio: appState.audio,
+                dismissAction: {
+                    if let onDismiss {
+                        onDismiss()
+                    } else {
+                        dismiss()
+                    }
+                }
+            )
+            .environmentObject(appState)
         }
     }
 }
@@ -27,7 +38,7 @@ private struct PlayerContentStage: View {
     @State private var showLyricShare = false
     @State private var isScrubbing = false
     @State private var scrubTimeMs: Double = 0
-    @GestureState private var dismissDragY: CGFloat = 0
+    @State private var dismissDragY: CGFloat = 0
     @State private var hasDismissed = false
     @State private var coverDragX: CGFloat = 0
     @State private var copiedLyricTip: String?
@@ -126,8 +137,6 @@ private struct PlayerContentStage: View {
                 .frame(width: geo.size.width, height: geo.size.height)
             }
             .frame(width: geo.size.width, height: geo.size.height)
-            .offset(y: max(0, dismissDragY))
-            .animation(.interactiveSpring(response: 0.28, dampingFraction: 0.88), value: dismissDragY)
             .contentShape(Rectangle())
             .onTapGesture {
                 if controlsHiddenByImmerse {
@@ -153,6 +162,8 @@ private struct PlayerContentStage: View {
             }
             .ignoresSafeArea()
         }
+        // 整页（含背景）随下滑同步整体下移，透出底层主页，且不加隐式 .animation 避免干扰 TimelineView 导致卡顿
+        .offset(y: max(0, dismissDragY))
         .statusBarHidden(false)
         .onChange(of: song.id) { _ in
             lyricOffsetMs = 0
@@ -199,25 +210,30 @@ private struct PlayerContentStage: View {
     private func triggerSafeDismiss() {
         guard !hasDismissed else { return }
         hasDismissed = true
-        // 延后一个 RunLoop 等 UIKit 手势识别器彻底结束再收起 fullScreenCover，杜绝 iPadOS 下滑收起卡死！
-        DispatchQueue.main.async {
-            dismissAction()
-        }
+        dismissAction()
     }
 
-    /// 独立的顶部栏下滑收起手势（永不包裹 ScrollView + 使用 @GestureState 自动复位 + .global 坐标，绝不卡死）
+    /// 独立的顶部栏下滑收起手势（不包裹 ScrollView + .global 坐标 + 纯 ZStack 浮层直接收起，零 UIKit 模态死锁）
     private var headerDismissGesture: some Gesture {
         DragGesture(minimumDistance: 12, coordinateSpace: .global)
-            .updating($dismissDragY) { value, state, _ in
-                if value.translation.height > abs(value.translation.width) && value.translation.height > 0 {
-                    state = value.translation.height
+            .onChanged { value in
+                guard !hasDismissed else { return }
+                let dx = value.translation.width
+                let dy = value.translation.height
+                if dy > abs(dx) && dy > 0 {
+                    dismissDragY = dy
                 }
             }
             .onEnded { value in
+                guard !hasDismissed else { return }
                 let dy = value.translation.height
                 let predicted = value.predictedEndTranslation.height
-                if dy > abs(value.translation.width) && (dy > 85 || predicted > 190) {
+                if dy > abs(value.translation.width) && (dy > 80 || predicted > 180) {
                     triggerSafeDismiss()
+                } else {
+                    withAnimation(.spring(response: 0.28, dampingFraction: 0.88)) {
+                        dismissDragY = 0
+                    }
                 }
             }
     }
