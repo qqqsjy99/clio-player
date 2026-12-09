@@ -24,19 +24,15 @@ struct ContentView: View {
             .tint(appState.effectiveAccentColor)
             .preferredColorScheme(appState.settings.themeMode.colorScheme)
 
-            // 1:1 对齐 Android APK PlayerHost.kt：使用原生根 ZStack 浮层而非 UIKit fullScreenCover，
-            // 彻底根治 iPadOS 26 下滑手势关闭 fullScreenCover 时的模态控制器死锁卡死，并支持实时透视底层主页！
+            // 零 Transition 僵尸层独立位移宿主：
+            // 1) 绝对不使用 SwiftUI .transition(.move) 移除含 TimelineView(.animation) 的视图树（SwiftUI 6.2 会卡在移除态拦截全屏触控！）
+            // 2) 收起瞬间第 0 帧立刻 allowsHitTesting(false)，纯 GPU offset 滑出屏幕后以 disablesAnimations=true 原子卸载，100% 零卡死！
             if showFullPlayer {
-                PlayerView(onDismiss: {
-                    withAnimation(.spring(response: 0.34, dampingFraction: 0.90)) {
-                        showFullPlayer = false
-                    }
-                })
-                .environmentObject(appState)
-                .tint(appState.effectiveAccentColor)
-                .preferredColorScheme(appState.settings.themeMode.colorScheme)
-                .transition(.move(edge: .bottom))
-                .zIndex(100)
+                PlayerOverlayHost(isPresented: $showFullPlayer)
+                    .environmentObject(appState)
+                    .tint(appState.effectiveAccentColor)
+                    .preferredColorScheme(appState.settings.themeMode.colorScheme)
+                    .zIndex(100)
             }
         }
         .onChange(of: appState.settings.cloudDisabled) { disabled in
@@ -87,7 +83,9 @@ struct ContentView: View {
         .tabViewBottomAccessory {
             if let song = appState.currentSong {
                 NativeAppleMusicAccessoryBar(song: song, audio: appState.audio) {
-                    withAnimation(.spring(response: 0.36, dampingFraction: 0.90)) {
+                    var tx = Transaction()
+                    tx.disablesAnimations = true
+                    withTransaction(tx) {
                         showFullPlayer = true
                     }
                 }
@@ -131,7 +129,9 @@ struct ContentView: View {
             VStack(spacing: isFloating ? 10 : 6) {
                 if let song = appState.currentSong {
                     ClioMiniPlayerBar(audio: appState.audio, song: song) {
-                        withAnimation(ClioSpring.playerExpand) {
+                        var tx = Transaction()
+                        tx.disablesAnimations = true
+                        withTransaction(tx) {
                             showFullPlayer = true
                         }
                     }
@@ -196,6 +196,65 @@ private struct NativeAppleMusicAccessoryBar: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 6)
+    }
+}
+
+/// 播放页独立 GPU 位移宿主：把拖拽位移与进退场完全隔离在播放页重型视图树之外，
+/// 收起瞬间第 0 帧立刻释放触控焦点（allowsHitTesting(false)），滑出后无动画原子卸载，彻底杜绝 TimelineView 过渡死锁卡死。
+private struct PlayerOverlayHost: View {
+    @Binding var isPresented: Bool
+    @State private var offsetY: CGFloat = max(UIScreen.main.bounds.height, UIScreen.main.bounds.width)
+    @State private var isClosing: Bool = false
+
+    private var offscreenY: CGFloat {
+        max(UIScreen.main.bounds.height, UIScreen.main.bounds.width) + 120
+    }
+
+    var body: some View {
+        PlayerView(
+            onDismiss: {
+                performClose()
+            },
+            onDragChanged: { dy in
+                guard !isClosing else { return }
+                offsetY = max(0, dy)
+            },
+            onDragEnded: { dy, predictedY in
+                guard !isClosing else { return }
+                if dy > 75 || predictedY > 170 {
+                    performClose()
+                } else {
+                    withAnimation(.spring(response: 0.28, dampingFraction: 0.88)) {
+                        offsetY = 0
+                    }
+                }
+            }
+        )
+        .offset(y: offsetY)
+        .allowsHitTesting(!isClosing)
+        .onAppear {
+            offsetY = offscreenY
+            DispatchQueue.main.async {
+                withAnimation(.spring(response: 0.36, dampingFraction: 0.90)) {
+                    offsetY = 0
+                }
+            }
+        }
+    }
+
+    private func performClose() {
+        guard !isClosing else { return }
+        isClosing = true
+        withAnimation(.easeOut(duration: 0.22)) {
+            offsetY = offscreenY
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.24) {
+            var tx = Transaction()
+            tx.disablesAnimations = true
+            withTransaction(tx) {
+                isPresented = false
+            }
+        }
     }
 }
 

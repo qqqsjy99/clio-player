@@ -6,6 +6,8 @@ struct PlayerView: View {
     @EnvironmentObject var appState: AppState
     @Environment(\.dismiss) private var dismiss
     var onDismiss: (() -> Void)? = nil
+    var onDragChanged: ((CGFloat) -> Void)? = nil
+    var onDragEnded: ((CGFloat, CGFloat) -> Void)? = nil
 
     var body: some View {
         if let song = appState.currentSong {
@@ -17,6 +19,16 @@ struct PlayerView: View {
                         onDismiss()
                     } else {
                         dismiss()
+                    }
+                },
+                onDragChanged: { dy in
+                    onDragChanged?(dy)
+                },
+                onDragEnded: { dy, predictedY in
+                    if let onDragEnded {
+                        onDragEnded(dy, predictedY)
+                    } else if dy > 80 || predictedY > 180 {
+                        if let onDismiss { onDismiss() } else { dismiss() }
                     }
                 }
             )
@@ -31,6 +43,8 @@ private struct PlayerContentStage: View {
     let song: Song
     @ObservedObject var audio: AudioPlayerManager
     let dismissAction: () -> Void
+    let onDragChanged: (CGFloat) -> Void
+    let onDragEnded: (CGFloat, CGFloat) -> Void
 
     @State private var showLyrics = false
     @State private var showQueue = false
@@ -38,7 +52,6 @@ private struct PlayerContentStage: View {
     @State private var showLyricShare = false
     @State private var isScrubbing = false
     @State private var scrubTimeMs: Double = 0
-    @State private var dismissDragY: CGFloat = 0
     @State private var hasDismissed = false
     @State private var coverDragX: CGFloat = 0
     @State private var copiedLyricTip: String?
@@ -111,6 +124,8 @@ private struct PlayerContentStage: View {
                                     isWide: true
                                 )
                                 titleRow(song: song)
+                                    .contentShape(Rectangle())
+                                    .highPriorityGesture(headerDismissGesture)
                                 progressSection(song: song, settings: settings)
                                 transportControls(settings: settings)
                                 if settings.showVolumeControl && geo.size.height >= 580 {
@@ -162,8 +177,6 @@ private struct PlayerContentStage: View {
             }
             .ignoresSafeArea()
         }
-        // 整页（含背景）随下滑同步整体下移，透出底层主页，且不加隐式 .animation 避免干扰 TimelineView 导致卡顿
-        .offset(y: max(0, dismissDragY))
         .statusBarHidden(false)
         .onChange(of: song.id) { _ in
             lyricOffsetMs = 0
@@ -213,7 +226,7 @@ private struct PlayerContentStage: View {
         dismissAction()
     }
 
-    /// 独立的顶部栏下滑收起手势（不包裹 ScrollView + .global 坐标 + 纯 ZStack 浮层直接收起，零 UIKit 模态死锁）
+    /// 独立的下滑收起手势：位移完全上抛给父层 PlayerOverlayHost，当前播放页与歌词视图树在拖拽期间 0 重绘！
     private var headerDismissGesture: some Gesture {
         DragGesture(minimumDistance: 12, coordinateSpace: .global)
             .onChanged { value in
@@ -221,19 +234,21 @@ private struct PlayerContentStage: View {
                 let dx = value.translation.width
                 let dy = value.translation.height
                 if dy > abs(dx) && dy > 0 {
-                    dismissDragY = dy
+                    onDragChanged(dy)
                 }
             }
             .onEnded { value in
                 guard !hasDismissed else { return }
+                let dx = value.translation.width
                 let dy = value.translation.height
                 let predicted = value.predictedEndTranslation.height
-                if dy > abs(value.translation.width) && (dy > 80 || predicted > 180) {
-                    triggerSafeDismiss()
-                } else {
-                    withAnimation(.spring(response: 0.28, dampingFraction: 0.88)) {
-                        dismissDragY = 0
+                if dy > abs(dx) && dy > 0 {
+                    if dy > 75 || predicted > 170 {
+                        hasDismissed = true
                     }
+                    onDragEnded(dy, predicted)
+                } else {
+                    onDragEnded(0, 0)
                 }
             }
     }
@@ -345,17 +360,39 @@ private struct PlayerContentStage: View {
                     }
                 }
                 .gesture(
-                    DragGesture(minimumDistance: 16, coordinateSpace: .global)
+                    DragGesture(minimumDistance: 14, coordinateSpace: .global)
                         .onChanged { value in
-                            guard !showLyrics, isSquareHero, settings.swipeCoverToSwitch else { return }
-                            if abs(value.translation.width) > abs(value.translation.height) * 1.15 {
-                                coverDragX = max(-180, min(180, value.translation.width))
+                            guard !hasDismissed else { return }
+                            let dx = value.translation.width
+                            let dy = value.translation.height
+                            if showLyrics {
+                                if dy > abs(dx) && dy > 0 {
+                                    onDragChanged(dy)
+                                }
+                                return
+                            }
+                            guard isSquareHero else { return }
+                            if settings.swipeCoverToSwitch && abs(dx) > abs(dy) * 1.15 {
+                                coverDragX = max(-180, min(180, dx))
+                            } else if dy > abs(dx) * 1.2 && dy > 0 {
+                                onDragChanged(dy)
                             }
                         }
                         .onEnded { value in
-                            guard !showLyrics, isSquareHero else { return }
+                            guard !hasDismissed else { return }
                             let dx = value.translation.width
                             let dy = value.translation.height
+                            let predictedY = value.predictedEndTranslation.height
+                            if showLyrics {
+                                if dy > abs(dx) && dy > 0 {
+                                    if dy > 75 || predictedY > 170 { hasDismissed = true }
+                                    onDragEnded(dy, predictedY)
+                                } else {
+                                    onDragEnded(0, 0)
+                                }
+                                return
+                            }
+                            guard isSquareHero else { return }
                             if settings.swipeCoverToSwitch && abs(dx) > abs(dy) * 1.15 {
                                 if dx < -65 {
                                     ClioHaptics.medium()
@@ -364,9 +401,16 @@ private struct PlayerContentStage: View {
                                     ClioHaptics.medium()
                                     appState.playPrevious()
                                 }
+                                onDragEnded(0, 0)
                             } else if dy < -55 && abs(dy) > abs(dx) * 1.2 {
                                 // 在封面上直接向上推也能丝滑推入歌词页！
                                 withAnimation(springAnim) { showLyrics = true }
+                                onDragEnded(0, 0)
+                            } else if dy > abs(dx) * 1.2 && dy > 0 {
+                                if dy > 75 || predictedY > 170 { hasDismissed = true }
+                                onDragEnded(dy, predictedY)
+                            } else {
+                                onDragEnded(0, 0)
                             }
                             withAnimation(.spring(response: 0.34, dampingFraction: 0.84)) {
                                 coverDragX = 0
@@ -947,6 +991,8 @@ private struct PlayerContentStage: View {
             .buttonStyle(ClioPressScaleButtonStyle(scale: 0.85))
         }
         .padding(.vertical, 2)
+        .contentShape(Rectangle())
+        .simultaneousGesture(headerDismissGesture)
     }
 
     // MARK: - 可选音量滑块
@@ -1016,6 +1062,8 @@ private struct PlayerContentStage: View {
         }
         .padding(.horizontal, 36)
         .padding(.bottom, 14)
+        .contentShape(Rectangle())
+        .simultaneousGesture(headerDismissGesture)
     }
 
     // MARK: - 播放队列弹窗（1:1 大圆角深色磨砂）
