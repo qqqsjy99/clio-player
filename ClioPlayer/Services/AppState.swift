@@ -721,6 +721,12 @@ final class AppState: ObservableObject {
                 quality: resolved.actualQuality,
                 fileExtension: ext
             )
+            if let fileName = saved.localFileName {
+                let downloadedLyrics = await CloudMusicService.shared.fetchLyrics(for: song)
+                if !downloadedLyrics.isEmpty {
+                    LocalLibraryManager.shared.saveLyrics(downloadedLyrics, for: fileName)
+                }
+            }
             localSongs.removeAll { $0.id == saved.id }
             localSongs.insert(saved, at: 0)
             LocalLibraryManager.shared.saveSongs(localSongs)

@@ -98,9 +98,10 @@ struct Song: Identifiable, Codable, Hashable {
     let provider: MusicProviderKind
     let localFileName: String?
     var isVip: Bool = false
+    var addedAt: Date? = nil
 
     enum CodingKeys: String, CodingKey {
-        case id, trackId, title, artist, album, durationMs, artworkURL, provider, localFileName, isVip
+        case id, trackId, title, artist, album, durationMs, artworkURL, provider, localFileName, isVip, addedAt
     }
 
     init(
@@ -113,7 +114,8 @@ struct Song: Identifiable, Codable, Hashable {
         artworkURL: String,
         provider: MusicProviderKind,
         localFileName: String?,
-        isVip: Bool = false
+        isVip: Bool = false,
+        addedAt: Date? = nil
     ) {
         self.id = id
         self.trackId = trackId
@@ -125,6 +127,7 @@ struct Song: Identifiable, Codable, Hashable {
         self.provider = provider
         self.localFileName = localFileName
         self.isVip = isVip
+        self.addedAt = addedAt
     }
 
     init(from decoder: Decoder) throws {
@@ -139,6 +142,7 @@ struct Song: Identifiable, Codable, Hashable {
         provider = try c.decode(MusicProviderKind.self, forKey: .provider)
         localFileName = try c.decodeIfPresent(String.self, forKey: .localFileName)
         isVip = (try? c.decode(Bool.self, forKey: .isVip)) ?? false
+        addedAt = try? c.decodeIfPresent(Date.self, forKey: .addedAt)
     }
 
     var isLocal: Bool { provider == .local }

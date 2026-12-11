@@ -6,6 +6,7 @@ enum LocalSortOrder: String, CaseIterable, Identifiable {
     case artist = "按艺术家"
     case album = "按专辑"
     case duration = "按时长"
+    case added = "最近添加"
 
     var id: String { rawValue }
 }
@@ -32,6 +33,10 @@ struct LibraryView: View {
         case .artist: return appState.localSongs.sorted { $0.artist.localizedCompare($1.artist) == .orderedAscending }
         case .album: return appState.localSongs.sorted { $0.album.localizedCompare($1.album) == .orderedAscending }
         case .duration: return appState.localSongs.sorted { $0.durationMs > $1.durationMs }
+        case .added:
+            return appState.localSongs.sorted {
+                ($0.addedAt ?? .distantPast) > ($1.addedAt ?? .distantPast)
+            }
         }
     }
 
@@ -394,22 +399,43 @@ struct LibraryView: View {
     private var playlistsTab: some View {
         ScrollView {
             VStack(spacing: 14) {
-                if appState.userPlaylists.isEmpty {
-                    VStack(spacing: 12) {
-                        Image(systemName: "music.note.list")
-                            .font(.system(size: 42))
-                            .foregroundStyle(.secondary)
-                        Text("还没有自建歌单")
-                            .font(.headline)
-                        Button("新建歌单") {
-                            showNewPlaylistAlert = true
+                VStack(spacing: 0) {
+                    NavigationLink {
+                        SongCollectionDetailView(
+                            title: "我的喜欢",
+                            subtitle: "\(appState.favoriteSongs.count) 首歌曲",
+                            songs: appState.favoriteSongs
+                        )
+                    } label: {
+                        HStack(spacing: 12) {
+                            ZStack {
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .fill(
+                                        LinearGradient(
+                                            colors: [Color.pink, Color.red.opacity(0.85)],
+                                            startPoint: .topLeading,
+                                            endPoint: .bottomTrailing
+                                        )
+                                    )
+                                Image(systemName: "heart.fill")
+                                    .font(.system(size: 19, weight: .semibold))
+                                    .foregroundStyle(.white)
+                            }
+                            .frame(width: 46, height: 46)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("我的喜欢").font(.body.weight(.medium)).foregroundStyle(.primary)
+                                Text("\(appState.favoriteSongs.count) 首歌曲").font(.caption).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
                         }
-                        .buttonStyle(.borderedProminent)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
                     }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 60)
-                } else {
-                    VStack(spacing: 0) {
+                    .buttonStyle(.plain)
+
+                    if !appState.userPlaylists.isEmpty {
+                        Divider().padding(.leading, 72)
                         ForEach(Array(appState.userPlaylists.enumerated()), id: \.element.id) { idx, pl in
                             let plSongs = appState.songs(forPlaylist: pl)
                             NavigationLink {
@@ -434,8 +460,18 @@ struct LibraryView: View {
                             .buttonStyle(.plain)
                         }
                     }
-                    .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-                    .padding(.horizontal, 18)
+                }
+                .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                .padding(.horizontal, 18)
+
+                if appState.userPlaylists.isEmpty {
+                    Button {
+                        showNewPlaylistAlert = true
+                    } label: {
+                        Label("新建歌单", systemImage: "plus.circle.fill")
+                            .font(.subheadline.weight(.medium))
+                    }
+                    .buttonStyle(.bordered)
                 }
             }
             .padding(.top, 8)

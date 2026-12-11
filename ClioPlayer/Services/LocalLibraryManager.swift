@@ -56,7 +56,8 @@ final class LocalLibraryManager {
                     try fileManager.removeItem(at: destURL)
                 }
                 try fileManager.copyItem(at: sourceURL, to: destURL)
-                let song = await extractMetadata(from: destURL, fileName: fileName)
+                var song = await extractMetadata(from: destURL, fileName: fileName)
+                song.addedAt = song.addedAt ?? Date()
                 imported.append(song)
             } catch {
                 print("[LocalImport] Failed for \(fileName):", error)
@@ -68,7 +69,26 @@ final class LocalLibraryManager {
     func deleteSong(_ song: Song) {
         if let name = song.localFileName {
             try? fileManager.removeItem(at: musicDir.appendingPathComponent(name))
+            let lrcName = (name as NSString).deletingPathExtension + ".lrc"
+            try? fileManager.removeItem(at: musicDir.appendingPathComponent(lrcName))
         }
+    }
+
+    func saveLyrics(_ lines: [LyricLine], for fileName: String) {
+        guard !lines.isEmpty else { return }
+        let body = lines.map { line -> String in
+            let total = max(0, Double(line.timeMs) / 1000.0)
+            let minutes = Int(total) / 60
+            let seconds = Int(total) % 60
+            let centis = Int((total - floor(total)) * 100)
+            return String(format: "[%02d:%02d.%02d]%@", minutes, seconds, centis, line.text)
+        }.joined(separator: "\n")
+        let lrcName = (fileName as NSString).deletingPathExtension + ".lrc"
+        try? body.write(
+            to: musicDir.appendingPathComponent(lrcName),
+            atomically: true,
+            encoding: .utf8
+        )
     }
 
     func saveDownloadedTrack(
@@ -104,7 +124,8 @@ final class LocalLibraryManager {
             durationMs: resolvedDur,
             artworkURL: song.artworkURL,
             provider: .local,
-            localFileName: fileName
+            localFileName: fileName,
+            addedAt: Date()
         )
     }
 
