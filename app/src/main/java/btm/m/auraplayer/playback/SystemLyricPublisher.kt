@@ -23,39 +23,99 @@ internal class SystemLyricPublisher(private val sessionProvider: () -> MediaSess
     private var platformSession: PlatformMediaSession? = null
     private var lastTrackKey: String? = null
     private var lastPayload: String? = null
+    private var lastBaseTitle: String? = null
+    private var lastBaseArtist: String? = null
+    private var lastLiveLine: String? = null
 
     fun publish(trackKey: String, lyricInfo: String?) {
-        lastTrackKey = trackKey
+        if (trackKey != lastTrackKey) {
+            lastTrackKey = trackKey
+            lastLiveLine = null
+        }
         lastPayload = lyricInfo?.takeIf { it.isNotBlank() }
-        apply(lastPayload)
+        apply()
     }
 
-    /** Restores the payload only if Media3 or another lyric module overwrote it. */
+    /**
+     * 向系统媒体通道（锁屏 / 息屏 AOD / 媒体空间 / 蓝牙）同步当前实时歌词行。
+     * 仅更新平台 MediaSession 的展示元数据，绝不改写 Media3 内部 MediaItem，不影响队列、迷你栏与小组件。
+     */
+    fun publishLiveLine(
+        trackKey: String,
+        songTitle: String,
+        songArtist: String,
+        lyricLine: String?,
+    ) {
+        val cleaned = lyricLine?.trim()?.takeIf { it.isNotEmpty() }
+        val sameTrack = trackKey == lastTrackKey
+        if (sameTrack && lastLiveLine == cleaned && lastBaseTitle == songTitle && lastBaseArtist == songArtist) {
+            return
+        }
+        if (!sameTrack) {
+            lastTrackKey = trackKey
+            lastPayload = null
+        }
+        lastBaseTitle = songTitle
+        lastBaseArtist = songArtist
+        lastLiveLine = cleaned
+        apply()
+    }
+
+    /** Restores the payload and active live lyric if Media3 or another lyric module overwrote metadata. */
     fun reapplyIfMissing(trackKey: String) {
-        if (trackKey != lastTrackKey || lastPayload == null) return
-        apply(lastPayload)
+        if (trackKey != lastTrackKey) return
+        if (lastPayload == null && lastLiveLine == null) return
+        apply()
     }
 
-    private fun apply(payload: String?) {
+    private fun apply() {
         val session = sessionProvider() ?: return
         if (session !== resolvedSession || platformSession == null) {
             resolvedSession = session
             platformSession = resolvePlatformSession(session)
         }
-        val platform = platformSession ?: return
-        if (payload != null && payload.length > MAX_PAYLOAD_CHARS) {
-            Log.w(TAG, "lyricInfo too large (${payload.length} chars); skipped")
+        val platform = platformSession ?: run {
+            if (lastPayload != null || lastLiveLine != null) {
+                Log.w(TAG, "platform session unavailable; media channel lyrics not published")
+            }
             return
+        }
+        val payload = lastPayload?.takeIf { it.length <= MAX_PAYLOAD_CHARS }
+        if (lastPayload != null && payload == null) {
+            Log.w(TAG, "lyricInfo too large (${lastPayload?.length} chars); skipped")
         }
         runCatching {
             if (!platform.isActive) return
             val current = platform.controller.metadata ?: return
-            if (current.getString(ColorOsLyrics.LYRIC_INFO_KEY) == payload) return
+            val baseTitle = lastBaseTitle?.takeIf { it.isNotBlank() }
+                ?: current.getString(MediaMetadata.METADATA_KEY_TITLE).orEmpty()
+            val baseArtist = lastBaseArtist ?: current.getString(MediaMetadata.METADATA_KEY_ARTIST).orEmpty()
+
+            val targetTitle = lastLiveLine ?: baseTitle
+            val targetArtist = if (lastLiveLine != null && baseTitle.isNotBlank()) {
+                if (baseArtist.isNotBlank()) "$baseTitle · $baseArtist" else baseTitle
+            } else {
+                baseArtist
+            }
+
+            val sameLyricInfo = current.getString(ColorOsLyrics.LYRIC_INFO_KEY) == payload
+            val sameTitle = current.getString(MediaMetadata.METADATA_KEY_TITLE) == targetTitle &&
+                current.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE) == targetTitle
+            val sameArtist = current.getString(MediaMetadata.METADATA_KEY_ARTIST) == targetArtist &&
+                current.getString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE) == targetArtist
+            if (sameLyricInfo && sameTitle && sameArtist) return
+
             val builder = MediaMetadata.Builder(current)
             builder.putString(ColorOsLyrics.LYRIC_INFO_KEY, payload)
-            val updated = builder.build()
-            platform.setMetadata(updated)
-            Log.i(TAG, "published lyricInfo ${payload?.length ?: 0} chars")
+            if (targetTitle.isNotBlank()) {
+                builder.putString(MediaMetadata.METADATA_KEY_TITLE, targetTitle)
+                builder.putString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE, targetTitle)
+            }
+            if (targetArtist.isNotBlank()) {
+                builder.putString(MediaMetadata.METADATA_KEY_ARTIST, targetArtist)
+                builder.putString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE, targetArtist)
+            }
+            platform.setMetadata(builder.build())
         }.onFailure {
             Log.w(TAG, "Unable to publish system lyric metadata", it)
         }

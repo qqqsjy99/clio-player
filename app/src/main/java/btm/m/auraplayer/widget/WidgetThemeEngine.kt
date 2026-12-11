@@ -76,6 +76,57 @@ internal object WidgetThemeEngine {
     fun extractOklabSeed(bitmap: Bitmap?): Int =
         OklabThemeEngine.extractOklabSeed(bitmap, DEFAULT_WIDGET_SEED)
 
+    /**
+     * 小组件统一使用的深色玻璃配色：背景固定是「封面模糊 + 压暗」，
+     * 所以文字/图标一律白色系，按钮走玻璃底。
+     */
+    fun darkGlassColors(): WidgetThemeColors = WidgetThemeColors(
+        titleColor = 0xFFFFFFFF.toInt(),
+        artistColor = 0xCCFFFFFF.toInt(),
+        mutedColor = 0x99FFFFFF.toInt(),
+        usesButtonContainers = true,
+        playBgColor = 0,
+        playIconColor = 0xFFFFFFFF.toInt(),
+        playUsesSquircleWhenPaused = false,
+        secondaryBgColor = 0,
+        secondaryIconColor = 0xF2FFFFFF.toInt(),
+        queueCardBgColor = 0x1FFFFFFF.toInt(),
+        placeholderBgColor = 0x33FFFFFF.toInt(),
+        placeholderIconColor = 0xCCFFFFFF.toInt(),
+        coverCornerDp = 12f,
+        isDarkSurface = true,
+    )
+
+    /**
+     * 封面整体模糊铺满 + 暗色调压暗，替代主题渐变背景。
+     * 先 overscan 裁切避免模糊后边缘透出空边，模糊半径按短边比例取。
+     */
+    fun renderBlurredArtworkBackground(
+        widthPx: Int,
+        heightPx: Int,
+        artwork: Bitmap,
+        artDark: Boolean = true,
+    ): Bitmap {
+        val w = widthPx.coerceAtLeast(32)
+        val h = heightPx.coerceAtLeast(32)
+        val out = cropCenterBitmap(artwork, w, h, overscan = 1.35f)
+        val blurRadius = (min(w, h) * 0.16f).roundToInt().coerceIn(6, 40)
+        stackBlurInPlace(out, blurRadius)
+        val canvas = Canvas(out)
+        // 竖向压暗：上方略浅、下方更深，保证底部控制键与文字始终有对比。
+        val scrim = LinearGradient(
+            0f, 0f, 0f, h.toFloat(),
+            intArrayOf(0x4D000000, 0x77000000, 0x99000000.toInt()),
+            floatArrayOf(0f, 0.55f, 1f),
+            Shader.TileMode.CLAMP,
+        )
+        canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), Paint().apply { shader = scrim })
+        if (!artDark) {
+            canvas.drawColor(0x33000000, PorterDuff.Mode.SRC_OVER)
+        }
+        return out
+    }
+
     fun resolveThemeColors(
         config: NowPlayingConfig,
         appDark: Boolean,

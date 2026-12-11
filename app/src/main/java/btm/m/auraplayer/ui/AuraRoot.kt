@@ -14,6 +14,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerDefaults
+import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import btm.m.auraplayer.ui.navigation.TabPagerSpring
 import androidx.compose.animation.*
@@ -242,6 +243,19 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
         playerCoveringBars = playerCoveringBars,
         isLandscape = isLandscapeMode,
     )
+    val landscapeHomeSplit = LocalAuraLayout.current.landscape
+    val landscapePanelWidth = if (LocalAuraLayout.current.tablet) 340.dp else 288.dp
+    val landscapeChromeInsets = if (landscapeHomeSplit) WindowInsets.safeDrawing.asPaddingValues() else null
+    val landscapeChromeEnd = landscapeChromeInsets?.calculateEndPadding(LocalLayoutDirection.current)?.let {
+        it + PlayerNavigationGeometry.outerInset
+    } ?: 0.dp
+    val landscapeChromeBottom = landscapeChromeInsets?.let { maxOf(24.dp, it.calculateBottomPadding()) }
+    val landscapeBarWidth = if (landscapeHomeSplit) {
+        ((LocalAuraLayout.current.width.dp - landscapePanelWidth - PlayerNavigationGeometry.outerInset -
+            landscapeChromeEnd - 16.dp) / 2f).coerceIn(1.dp, 240.dp)
+    } else null
+    val railPagers = remember { mutableStateMapOf<Int, PagerState>() }
+    val landscapeContentOffset = if (landscapeHomeSplit) Modifier.padding(start = landscapePanelWidth) else Modifier
     val applySystemBars: () -> Unit = {
         val activity = context as btm.m.auraplayer.MainActivity
         val controller = WindowCompat.getInsetsController(activity.window, activity.window.decorView)
@@ -452,7 +466,11 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                 }
                 Box(pageBlurModifier) {
                 Box(pageBackdropModifier) {
-                Box(Modifier.fillMaxSize().blur(baseBlur.dp)) {
+                Box(
+                    Modifier.fillMaxSize()
+                        .then(landscapeContentOffset)
+                        .blur(baseBlur.dp),
+                ) {
                     btm.m.auraplayer.ui.navigation.RootTabPages(rootMotion, rootSlot, forwardDirection, surface) { slot ->
                         val tab = rootTabIds[slot]
                         saveableTabs.SaveableStateProvider(tab) {
@@ -480,6 +498,15 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                                 rememberPagerState(pageCount = { 4 })
                             } else {
                                 null
+                            }
+                            if (landscapeHomeSplit) {
+                                val railPager = cloudHomePager ?: cloudHubPager ?: localLibraryPager
+                                if (railPager != null) DisposableEffect(tab, railPager) {
+                                    railPagers[tab] = railPager
+                                    onDispose {
+                                        if (railPagers[tab] === railPager) railPagers.remove(tab)
+                                    }
+                                }
                             }
                             val cloudHomePage = cloudHomePager?.currentPage ?: 0
                             val activeHomeTarget = when {
@@ -536,8 +563,10 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                                 }
                             Box(Modifier.fillMaxSize()) {
                                 AppPage(
+                                    // 横屏：标识、分栏切换、分类标签都搬到左侧栏了，页面自身不再画顶栏。
+                                    showTopBar = !landscapeHomeSplit,
                                     title = if (immersiveHomeBanner) "" else if (tab == 0) "Clio Player" else rootLabels[tab],
-                                    showLargeTitle = !immersiveHomeBanner,
+                                    showLargeTitle = !immersiveHomeBanner && !landscapeHomeSplit,
                                     topBarTint = homeBannerTheme?.topBarTint,
                                     useLegacyTopBarBackdrop = false,
                                     pageBackground = if (coloredHomeBg && homeBannerTheme != null && activeBannerConfig != null && activeStyleConfig != null) {
@@ -553,14 +582,16 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                                         null
                                     },
                                     actions = {
-                                        if (tab == 0) GlassToolbarIconButton(MiuixIcons.Regular.Settings, tr("settings", "设置")) { open("settings") }
+                                        if (landscapeHomeSplit) Unit
+                                        else if (tab == 0) GlassToolbarIconButton(MiuixIcons.Regular.Settings, tr("settings", "设置")) { open("settings") }
                                         else if (tab == 2) SongsToolbarMenu(model) {
                                             localSelectionMode = true
                                             localSelectedKeys = emptySet()
                                         }
                                     },
                                     header = {
-                                        if (tab == 0 && cloudHomePager != null &&
+                                        if (landscapeHomeSplit) Unit
+                                        else if (tab == 0 && cloudHomePager != null &&
                                             !settings.cloudDisabled && settings.homeContent == "split"
                                         ) {
                                             SoftGlassHeaderTabs(
@@ -703,6 +734,7 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                                                 openFollows = { open("cloud_follows") },
                                                 openLibrary = { kind -> open("cloud_library:$kind") },
                                                 openReport = { open("cloud_report") },
+                                                showShortcuts = !landscapeHomeSplit,
                                             )
                                         }
                                         2 -> if (localLibraryPager != null) {
@@ -731,6 +763,27 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                         }
                     }
                 }
+                if (landscapeHomeSplit) {
+                    val railTab = selected.intValue
+                    val railPager = railPagers[railTab]
+                    LandscapeSideRail(
+                        model = model,
+                        selectedTab = railTab,
+                        onSettings = { open("settings") },
+                        onSearch = { searchVisible = true; searchOpen = true },
+                        pager = railPager,
+                        onPage = { index ->
+                            if (railPager != null) scope.launch { railPager.animateScrollToPage(index, animationSpec = TabPagerSpring) }
+                        },
+                        open = open,
+                        modifier = Modifier
+                            .align(Alignment.CenterStart)
+                            .width(landscapePanelWidth)
+                            .fillMaxHeight()
+                            // 底部留到 24dp：导航胶囊自身贴底后的视觉底边就在这条线上（实测）。
+                            .padding(start = 12.dp, top = 12.dp, bottom = 24.dp),
+                    )
+                }
                 pages.forEachIndexed { index, stackPage ->
                     key(index, stackPage) {
                         val entry = remember { seamless.entries[index] }
@@ -755,10 +808,15 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                             val transitionBlur by transition.animateFloat(transitionSpec = { tween(196, easing = AuraNavigationEase) }) { state ->
                                 if (entry != null || seamlessLyricEntry || state == EnterExitState.Visible) 0f else 8f
                             }
-                            Box(Modifier.fillMaxSize().blur((coveredBlur + transitionBlur).dp).then(
+                            // 横屏：详情页也在右侧渲染，左侧栏保持常驻。
+                            Box(Modifier.fillMaxSize()
+                                .then(landscapeContentOffset)
+                                .blur((coveredBlur + transitionBlur).dp).then(
                                 if (isTop && entry == null && momentumOwner == (index to stackPage)) Modifier.momentumBackTransform(backState) else Modifier)) {
                                 SeamlessPageFrame(entry) {
-                                    DetailPage(stackPage, model, if (isTop) ({ dismissPage(forwardDirection) }) else ({}), open, isActive = isTop && closingIndex != index, onEnterOobe = onEnterOobe)
+                                    DetailPage(stackPage, model, if (isTop) ({ dismissPage(forwardDirection) }) else ({}), open,
+                                        isActive = isTop && closingIndex != index, onEnterOobe = onEnterOobe,
+                                        landscapePaneWidth = if (landscapeHomeSplit) LocalAuraLayout.current.width.dp - landscapePanelWidth else null)
                                 }
                             }
                         }
@@ -799,14 +857,15 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                             enabled = true, onDismiss = { searchOpen = false }, onClosed = { searchVisible = false; searchProgress = 0f }, onProgress = { searchProgress = it })
                     }
                 }
-                AuraBottomBar(selected, model, backdrop, Modifier.align(Alignment.BottomCenter).graphicsLayer {
-                    val playerHide = ((playerExpansion - 0.08f) / 0.42f).coerceIn(0f, 1f)
-                    alpha = (1f - playerHide) * (1f - bannerOverviewProgress * 0.45f)
-                    val radius = (bannerOverviewProgress * 18f).dp.toPx()
-                    renderEffect = if (playerHide < 1f && radius > .01f) BlurEffect(radius, radius, TileMode.Clamp) else null
-                }.drawWithContent {
-                    if (playerExpansion < 0.50f || bannerOverviewProgress > .001f) drawContent()
-                },
+                val bottomBar: @Composable BoxScope.() -> Unit = {
+                    AuraBottomBar(selected, model, backdrop, Modifier.align(Alignment.BottomCenter).graphicsLayer {
+                        val playerHide = ((playerExpansion - 0.08f) / 0.42f).coerceIn(0f, 1f)
+                        alpha = (1f - playerHide) * (1f - bannerOverviewProgress * 0.45f)
+                        val radius = (bannerOverviewProgress * 18f).dp.toPx()
+                        renderEffect = if (playerHide < 1f && radius > .01f) BlurEffect(radius, radius, TileMode.Clamp) else null
+                    }.drawWithContent {
+                        if (playerExpansion < 0.50f || bannerOverviewProgress > .001f) drawContent()
+                    },
                     searchProgress = searchProgress,
                     secondaryProgress = secondaryProgress,
                     onSearch = {
@@ -814,6 +873,9 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                         else { searchVisible = true; searchOpen = true }
                     },
                     searchExitProgress = materialChromeExit,
+                    landscapeWidth = landscapeBarWidth,
+                    landscapeEndInset = landscapeChromeEnd,
+                    landscapeBottomInset = landscapeChromeBottom ?: 0.dp,
                     tabsEnabled = rootTabsAvailable,
                     rootMotion = rootMotion,
                     onTabSelected = { tab ->
@@ -821,14 +883,27 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                         rootMotion.settle(rootTabIds.indexOf(tab))
                         selected.intValue = tab
                     })
+                }
+                if (landscapeHomeSplit) {
+                    if (!playerOpen) Box(Modifier.fillMaxSize().then(landscapeContentOffset), content = bottomBar)
+                } else {
+                    bottomBar()
+                }
                 Box(
-                    Modifier.fillMaxSize().graphicsLayer {
-                        val radius = (bannerOverviewProgress * 18f).dp.toPx()
-                        renderEffect = if (radius > .01f) BlurEffect(radius, radius, TileMode.Clamp) else null
-                        alpha = 1f - bannerOverviewProgress * 0.35f
-                    },
+                    // 不要在这里做每帧变化的 padding/layout：PlayerHost 根节点是 BoxWithConstraints，
+                    // 任何尺寸变化都会触发一次重新测量，拖拽时明显掉帧。
+                    // 横屏的左偏移现在交给 PlayerHost 内部的 miniInset 处理，这里保持零成本。
+                    Modifier.fillMaxSize()
+                        .graphicsLayer {
+                            val radius = (bannerOverviewProgress * 18f).dp.toPx()
+                            renderEffect = if (radius > .01f) BlurEffect(radius, radius, TileMode.Clamp) else null
+                            alpha = 1f - bannerOverviewProgress * 0.35f
+                        },
                 ) {
                     btm.m.auraplayer.ui.player.PlayerHost(model, backdrop, song = playerSong,
+                        landscapeMiniWidth = landscapeBarWidth,
+                        miniInset = if (landscapeHomeSplit) landscapePanelWidth else 0.dp,
+                        miniBottomAlign = landscapeChromeBottom,
                         secondaryProgress = secondaryProgress,
                         chromeExitProgress = materialChromeExit,
                         restoreLyricsRequest = restoreLyricsRequest,
@@ -952,7 +1027,12 @@ private fun auraContentPadding(padding: PaddingValues, bottom: Int) = PaddingVal
     padding.calculateTopPadding() + 4.dp, LocalAuraLayout.current.pageMargin, padding.calculateBottomPadding() + bottom.dp)
 
 @Composable
-private fun DetailPage(route: String, model: AuraViewModel, back: () -> Unit, open: (String) -> Unit, isActive: Boolean, onEnterOobe: () -> Unit = {}) {
+private fun DetailPage(route: String, model: AuraViewModel, back: () -> Unit, open: (String) -> Unit, isActive: Boolean,
+                       onEnterOobe: () -> Unit = {}, landscapePaneWidth: Dp? = null) {
+    if (route == "donate") {
+        DonatePage(back)
+        return
+    }
     var presetTab by rememberSaveable { mutableIntStateOf(0) }
     var materialTab by rememberSaveable {
         mutableIntStateOf(NavigationMaterialSettings.styles.indexOf(NavigationStyle.fromPreference(model.settings.value.navigation)).coerceAtLeast(0))
@@ -1216,7 +1296,8 @@ private fun DetailPage(route: String, model: AuraViewModel, back: () -> Unit, op
         } else {
             0.dp
         }
-    AppPage(title, back, showLargeTitle = page != "about" && page != "collection" && (!catalog || page in setOf("artistSongs", "artistAlbums", "artistSingles")),
+    AppPage(title, back, compactTopBar = landscapePaneWidth != null,
+        showLargeTitle = page != "about" && page != "collection" && (!catalog || page in setOf("artistSongs", "artistAlbums", "artistSingles")),
         actions = {
             if (page == "cloud_report") {
                 GlassToolbarIconButton(MiuixIcons.Regular.Refresh, tr("refresh", "刷新")) { reportRefreshNonce++ }
@@ -1436,7 +1517,12 @@ private fun DetailPage(route: String, model: AuraViewModel, back: () -> Unit, op
             page == "about" -> ({ AboutMaterialBackground(Modifier.matchParentSize(), model.settings.value.dynamicColorEnabled) })
             else -> null
         }) { padding, _ ->
-        val chromeSpace = if (model.current != null && page !in CHROME_HIDDEN_ROUTES) {
+        val chromeSpace = if (landscapePaneWidth != null) {
+            if (model.current != null && page !in CHROME_HIDDEN_ROUTES) {
+                (PlayerNavigationGeometry.barHeight + maxOf(24.dp, WindowInsets.safeDrawing.asPaddingValues().calculateBottomPadding()) + 8.dp)
+                    .minus(padding.calculateBottomPadding()).value.roundToInt().coerceAtLeast(0)
+            } else 12
+        } else if (model.current != null && page !in CHROME_HIDDEN_ROUTES) {
             104 + model.settings.value.navigationOffsetDp.coerceAtLeast(0)
         } else 28
         val contentPadding = auraContentPadding(padding, chromeSpace)
@@ -1517,6 +1603,7 @@ private fun DetailPage(route: String, model: AuraViewModel, back: () -> Unit, op
                     artistLogoUrl = artistCatalogMedia.logoUrl,
                     artistMotionVideoPath = artistCatalogMedia.motionVideoPath,
                     appleMusicRecordLabel = catalogAlbumRecordLabel,
+                    landscapePaneWidth = landscapePaneWidth,
                 )
                 else CollectionPage(
                     model = model,
@@ -1582,7 +1669,7 @@ internal fun shouldHideStatusBar(
     btm.m.auraplayer.playback.StatusBarHideMode.LANDSCAPE_ONLY -> isLandscape
 }
 
-private val CHROME_HIDDEN_ROUTES = setOf("navigation_material", "lyricShare", "about", "spatial_cover_preview")
+private val CHROME_HIDDEN_ROUTES = setOf("navigation_material", "lyricShare", "about", "donate", "spatial_cover_preview")
 
 internal fun shouldHideBottomChrome(pages: List<String>, closingIndex: Int): Boolean {
     val topIndex = pages.lastIndex
@@ -1601,6 +1688,9 @@ internal fun AuraBottomBar(selected: MutableIntState, model: AuraViewModel, back
     navigationStyle: String = model.settings.value.navigation, searchExitProgress: Float = 0f,
     tabsEnabled: Boolean = secondaryProgress < .01f,
     rootMotion: btm.m.auraplayer.ui.navigation.RootTabMotion? = null,
+    landscapeWidth: Dp? = null,
+    landscapeEndInset: Dp = 0.dp,
+    landscapeBottomInset: Dp = 0.dp,
     onTabSelected: (Int) -> Unit = { selected.intValue = it }) {
     val settings = model.settings.value
     val liquid = navigationStyle == "liquid_glass"
@@ -1614,42 +1704,55 @@ internal fun AuraBottomBar(selected: MutableIntState, model: AuraViewModel, back
     val labels = tabIds.map { allLabels[it] }
     val navSelected = remember { mutableIntStateOf(0) }
     navSelected.intValue = tabIds.indexOf(selected.intValue).coerceAtLeast(0)
-    BoxWithConstraints(Modifier.offset(y = -settings.navigationOffsetDp.dp).then(modifier).fillMaxWidth().height(100.dp + navInset)) {
+    val landscape = landscapeWidth != null
+    val navOffsetY = if (landscape) 0.dp else settings.navigationOffsetDp.dp
+    BoxWithConstraints(Modifier.offset(y = -navOffsetY).then(modifier).fillMaxWidth().height(100.dp + navInset)) {
         val buttonSize = barHeight
         val gap = btm.m.auraplayer.ui.player.PlayerNavigationGeometry.searchGap
-        // Reserve the same outer insets and gap as the original; measure the real pill width.
-        val externalButtons = buttonSize + gap
-        val barWidth = btm.m.auraplayer.ui.player.PlayerNavigationGeometry.bodyWidth(maxWidth)
-        val shift = -externalButtons / 2
+        val barWidth = PlayerNavigationGeometry.bodyWidth(maxWidth)
+        val shift = if (landscape) 0.dp else -(buttonSize + gap) / 2
         val right = maxWidth / 2 + barWidth / 2 + shift
         val centerY = maxHeight - navInset - (8f * .82f).dp - barHeight / 2
         val widthFactor = if (liquid) barWidth.value / ((maxWidth.value - 28f) * .53f * .82f * 1.10f)
             else barWidth.value / (maxWidth.value * .53f * .82f)
         val heightFactor = if (liquid) barHeight.value / 64f else .95f
-        val dimensions = NavigationScaleSettings.Settings(widthEnabled = true, widthHundredths = ((widthFactor - 1f) * 10000f).roundToInt(),
-            heightEnabled = true, heightHundredths = ((heightFactor - 1f) * 10000f).roundToInt())
+        val dimensions = NavigationScaleSettings.Settings(
+            widthEnabled = !landscape,
+            widthHundredths = if (landscape) 0 else ((widthFactor - 1f) * 10000f).roundToInt(),
+            heightEnabled = true,
+            heightHundredths = ((heightFactor - 1f) * 10000f).roundToInt(),
+        )
         val accent by animateColorAsState(MiuixTheme.colorScheme.primary, tween(420, easing = FastOutSlowInEasing))
         Box(Modifier.fillMaxSize().graphicsLayer {
             translationX = shift.toPx()
-            translationY = navExit * (barHeight + navInset + 24.dp).toPx() + if (liquid) .44.dp.toPx() else 0f
+            translationY = navExit * (barHeight + navInset + 24.dp).toPx() + if (liquid && !landscape) .44.dp.toPx() else 0f
             alpha = 1f - navExit
         }.blur(if (navExit < .999f) (navExit * 10f).dp else 0.dp).drawWithContent {
             if (navExit < .999f) drawContent()
         }) {
-            CompositionLocalProvider(
-                btm.m.auraplayer.ui.navigation.LocalMainNavigationEnabled provides tabsEnabled,
-                btm.m.auraplayer.ui.navigation.LocalRootTabMotion provides rootMotion,
-            ) {
-                CustomNavigation(view, tabs = labels.mapIndexed { index, label -> HostTab(label, "aura.${tabIds[index]}") {
-                    if (tabsEnabled) onTabSelected(tabIds[index])
-                } }, selectedIndex = navSelected, blurRadius = if (liquid) 3 else 18, labelMode = settings.labels,
-                    navigationStyle = navigationStyle, advancedMaterial = LocalAdvancedMaterialEnabled.current, colorMode = settings.theme,
-                    accentColorOverride = accent, material = rememberModuleNavigationMaterial(navigationStyle),
-                    dimensionScale = dimensions, liquidBottomSpacingDp = 7, onHostPreDraw = {}, backdropOverride = backdrop,
-                    tabIconContent = { index, color -> AuraTabIcon(tabIds.getOrElse(index) { index }, color) })
+            val dockModifier = if (landscapeWidth != null) {
+                Modifier.align(Alignment.BottomEnd)
+                    .padding(end = landscapeEndInset, bottom = landscapeBottomInset)
+                    .width(landscapeWidth)
+                    .fillMaxHeight()
+            } else Modifier.fillMaxSize()
+            Box(dockModifier) {
+                CompositionLocalProvider(
+                    btm.m.auraplayer.ui.navigation.LocalMainNavigationEnabled provides tabsEnabled,
+                    btm.m.auraplayer.ui.navigation.LocalRootTabMotion provides rootMotion,
+                ) {
+                    CustomNavigation(view, tabs = labels.mapIndexed { index, label -> HostTab(label, "aura.${tabIds[index]}") {
+                        if (tabsEnabled) onTabSelected(tabIds[index])
+                    } }, selectedIndex = navSelected, blurRadius = if (liquid) 3 else 18, labelMode = settings.labels,
+                        navigationStyle = navigationStyle, advancedMaterial = LocalAdvancedMaterialEnabled.current, colorMode = settings.theme,
+                        accentColorOverride = accent, material = rememberModuleNavigationMaterial(navigationStyle),
+                        dimensionScale = dimensions, liquidBottomSpacingDp = 7, fillDockWidth = landscape,
+                        onHostPreDraw = {}, backdropOverride = backdrop,
+                        tabIconContent = { index, color -> AuraTabIcon(tabIds.getOrElse(index) { index }, color) })
+                }
             }
         }
-        SearchRoundButton(backdrop, buttonSize, false, searchPhase(searchProgress, .15f, .85f), navigationStyle,
+        if (!landscape) SearchRoundButton(backdrop, buttonSize, false, searchPhase(searchProgress, .15f, .85f), navigationStyle,
             icon = appleMusicTabIcon(4),
             // The button's padded motion layer leaves room for glass deformation and
             // shadows. A blur on this fixed-size anchor clips them even at radius zero.

@@ -582,6 +582,7 @@ internal fun CatalogDetailPage(
     artistLogoUrl: String? = null,
     artistMotionVideoPath: String? = null,
     appleMusicRecordLabel: String? = null,
+    landscapePaneWidth: Dp? = null,
 ) {
     val artist = collection.isArtist()
     val immersiveAlbum = shouldShowImmersiveAlbumHero(artist, nowPlayingConfig.albumAnimatedCover, motionVideoPath)
@@ -606,7 +607,10 @@ internal fun CatalogDetailPage(
     val onAccent = tokens.onAccent
     val heroCardFill = tokens.cardFill
     val configuration = androidx.compose.ui.platform.LocalConfiguration.current
-    val margin = if (hasImmersiveHero) LocalAuraLayout.current.pageMargin else (configuration.screenWidthDp * .058f * 1.15f).dp
+    val layout = LocalAuraLayout.current
+    val landscapeHeroHeight = if (landscapePaneWidth != null) (layout.height * .46f).dp.coerceIn(150.dp, 260.dp) else null
+    val margin = if (landscapePaneWidth != null) 16.dp else if (hasImmersiveHero) layout.pageMargin else (configuration.screenWidthDp * .058f * 1.15f).dp
+    val immersiveTop = if (landscapePaneWidth != null) padding.calculateTopPadding() else 0.dp
     val related = info?.albums ?: model.songs.filter { song -> tracks.any { it.artistId == song.artistId } }
         .groupBy { it.albumId }.values.map { album -> val first = album.first()
             CatalogAlbum(first.albumId, first.album, first.artwork, first.artistId, first.artist, count = album.size, tracks = album) }
@@ -657,8 +661,8 @@ internal fun CatalogDetailPage(
     LazyColumn(pageContentModifier(), contentPadding = PaddingValues(bottom = padding.calculateBottomPadding()),
         verticalArrangement = Arrangement.spacedBy(0.dp)) {
         if (artist) item("hero") {
-            val heroHeight = (LocalAuraLayout.current.width.dp / .95f).coerceIn(360.dp, 500.dp) * ArtistHeroHeightScale
-            Box(Modifier.fillMaxWidth().height(heroHeight)) {
+            val heroHeight = landscapeHeroHeight ?: (layout.width.dp / .95f).coerceIn(360.dp, 500.dp) * ArtistHeroHeightScale
+            Box(Modifier.fillMaxWidth().padding(top = immersiveTop).height(heroHeight)) {
                 val heroBackdrop = rememberMiuixLayerBackdrop { drawContent() }
                 Box(
                     Modifier
@@ -796,8 +800,8 @@ internal fun CatalogDetailPage(
                 }
             }
         } else if (immersiveAlbum && motionVideoPath != null) item("album_immersive_hero") {
-            val heroHeight = (LocalAuraLayout.current.width.dp * 1.12f).coerceIn(360.dp, 540.dp)
-            Box(Modifier.fillMaxWidth().height(heroHeight)) {
+            val heroHeight = landscapeHeroHeight ?: (layout.width.dp * 1.12f).coerceIn(360.dp, 540.dp)
+            Box(Modifier.fillMaxWidth().padding(top = immersiveTop).height(heroHeight)) {
                 val heroBackdrop = rememberMiuixLayerBackdrop { drawContent() }
                 Box(
                     Modifier
@@ -885,6 +889,41 @@ internal fun CatalogDetailPage(
                 }
             }
         } else item("album_header") {
+            val heading: @Composable () -> Unit = {
+                Text(collection.title, style = MiuixTheme.textStyles.title3, fontWeight = FontWeight.Bold, color = foreground, maxLines = 2)
+                Text(albumArtist, color = muted,
+                    modifier = Modifier.padding(top = 4.dp).clickable { tracks.firstOrNull()?.let(model::openSongArtist) }, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            val actions: @Composable () -> Unit = {
+                AlbumHeroActions(
+                    tracks = tracks,
+                    destinationId = destinationId,
+                    isFavorite = model.isAlbumFavorite(collection.key, albumId, isQqAlbum),
+                    iconButtonFill = foreground.copy(alpha = .12f),
+                    foreground = foreground,
+                    accent = accent,
+                    onAccent = onAccent,
+                    onInfo = { open("albumInfo:$destinationId") },
+                    onFavorite = { model.toggleAlbumFavorite(collection, albumId, isQqAlbum, tracks) },
+                    onPlay = { model.playCollection(tracks, content = cloud) },
+                    onShuffle = { model.playCollection(tracks, content = cloud, shuffle = true) },
+                )
+            }
+            if (landscapePaneWidth != null) {
+                Row(
+                    Modifier.fillMaxWidth().padding(start = margin, end = margin, top = padding.calculateTopPadding() + 8.dp, bottom = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    val coverSize = (landscapePaneWidth * .29f).coerceIn(64.dp, 130.dp)
+                    Artwork(collection.artwork, Modifier.size(coverSize), cornerRadius = 14.dp)
+                    Column(Modifier.weight(1f)) {
+                        heading()
+                        Spacer(Modifier.height(8.dp))
+                        actions()
+                    }
+                }
+            } else {
             Column(Modifier.fillMaxWidth().padding(top = padding.calculateTopPadding(), start = margin, end = margin)) {
                 val adaptIrregular = LocalAdaptIrregularCovers.current && collection.artwork.isNotBlank()
                 val headerArtModifier = if (adaptIrregular) {
@@ -894,25 +933,10 @@ internal fun CatalogDetailPage(
                 }
                 Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { Artwork(collection.artwork, headerArtModifier) }
                 Row(Modifier.fillMaxWidth().padding(top = 20.dp, bottom = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f).padding(end = 12.dp)) {
-                        Text(collection.title, style = MiuixTheme.textStyles.title3, fontWeight = FontWeight.Bold, color = foreground, maxLines = 2)
-                        Text(albumArtist, color = muted,
-                            modifier = Modifier.padding(top = 4.dp).clickable { tracks.firstOrNull()?.let(model::openSongArtist) }, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                    AlbumHeroActions(
-                        tracks = tracks,
-                        destinationId = destinationId,
-                        isFavorite = model.isAlbumFavorite(collection.key, albumId, isQqAlbum),
-                        iconButtonFill = foreground.copy(alpha = .12f),
-                        foreground = foreground,
-                        accent = accent,
-                        onAccent = onAccent,
-                        onInfo = { open("albumInfo:$destinationId") },
-                        onFavorite = { model.toggleAlbumFavorite(collection, albumId, isQqAlbum, tracks) },
-                        onPlay = { model.playCollection(tracks, content = cloud) },
-                        onShuffle = { model.playCollection(tracks, content = cloud, shuffle = true) },
-                    )
+                    Column(Modifier.weight(1f).padding(end = 12.dp)) { heading() }
+                    actions()
                 }
+            }
             }
         }
         if (artist && related.isNotEmpty()) item("new_release") {
@@ -999,7 +1023,7 @@ internal fun CatalogDetailPage(
         }
         if (artist) {
             val (artistSingles, artistAlbums) = (cloud?.albums?.takeIf { it.isNotEmpty() } ?: related).partition(::isArtistSingleOrEp)
-            val albumWidth = (configuration.screenWidthDp.dp - margin * 2 - 24.dp) / 3
+            val albumWidth = ((landscapePaneWidth ?: configuration.screenWidthDp.dp) - margin * 2 - 24.dp) / 3
             if (artistAlbums.isNotEmpty()) item("artist_albums") {
                 ArtistReleaseStrip(
                     title = tr("albums", "专辑"),

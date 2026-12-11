@@ -58,7 +58,7 @@ internal fun cloudLibraryTabFor(kind: String): Int = when (kind) {
 }
 
 @Composable
-internal fun CloudGeneralPane(model: AuraViewModel, padding: PaddingValues, openLibrary: (String) -> Unit) {
+internal fun CloudGeneralPane(model: AuraViewModel, padding: PaddingValues, openLibrary: (String) -> Unit, showShortcuts: Boolean) {
     val revision = model.cloudLibrary.revision
     val recent = remember(revision) { model.cloudLibrary.recentSongs() }
     val favorites = rememberUnifiedFavorites(model)
@@ -84,7 +84,7 @@ internal fun CloudGeneralPane(model: AuraViewModel, padding: PaddingValues, open
     }
 
     LazyColumn(pageContentModifier(), contentPadding = padding, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        item("shortcuts") {
+        if (showShortcuts) item("shortcuts") {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     CloudLibraryShortcut(tr("cloud_liked_shortcut", "喜欢的歌曲"), favoriteCount, MiuixIcons.Regular.Favorites, Modifier.weight(1f)) { openLibrary("favorites") }

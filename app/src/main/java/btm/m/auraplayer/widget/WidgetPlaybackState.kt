@@ -25,13 +25,19 @@ internal data class WidgetPlaybackSnapshot(
 internal object WidgetPlaybackState {
     suspend fun readSnapshot(context: Context): WidgetPlaybackSnapshot {
         val liveService = PlaybackService.activeInstance
-        if (liveService != null) {
-            val live = withContext(Dispatchers.Main.immediate) {
+        val live = if (liveService != null) {
+            withContext(Dispatchers.Main.immediate) {
                 PlaybackService.activeInstance?.currentWidgetSnapshot()
             }
-            if (live != null) return live
+        } else {
+            null
         }
-        return readPersistedSnapshot(context)
+        // 服务活着但队列是空的（刚启动、还没恢复播放）时不能直接用空快照，
+        // 否则桌面小组件会从「上次播放的歌」变成「暂无播放」——这就是用户说的缓冲记忆丢失。
+        if (live?.current != null) return live
+        val persisted = readPersistedSnapshot(context)
+        if (persisted.current != null) return persisted
+        return live ?: persisted
     }
 
     internal fun fromLivePlayer(player: Player, playRequested: Boolean): WidgetPlaybackSnapshot {

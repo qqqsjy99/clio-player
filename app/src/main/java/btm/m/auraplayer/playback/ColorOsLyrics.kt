@@ -25,12 +25,18 @@ internal object ColorOsLyrics {
             null
         }
         return JSONObject().apply {
+            // 字段名按 LyricInfo 规范：lyric 只放原文 LRC，翻译走独立 lane。
             put("songName", song.title)
             put("artist", song.artist)
+            if (song.album.isNotBlank()) put("album", song.album)
             put("songId", song.id.toString())
-            put("lyricType", 0)
             put("lyric", lyric)
-            if (!translation.isNullOrBlank()) put("translationLyric", translation)
+            if (!translation.isNullOrBlank()) {
+                // 规范里叫 translation；保留 translationLyric 兼容旧读取方。
+                put("translation", translation)
+                put("translationLyric", translation)
+            }
+            put("lyricType", 0)
             put("provider", BuildConfig.APPLICATION_ID)
             put("source", SOURCE_NAME)
             put("trackKey", song.key)

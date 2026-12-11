@@ -131,6 +131,14 @@ fun SettingsPage(model: AuraViewModel, padding: PaddingValues, open: (String) ->
                 Preference(tr("about", "关于")) { open("about") }
             }
         }
+        item {
+            Group(tr("donate", "赞赏")) {
+                Preference(
+                    title = tr("donate_author", "赞赏作者"),
+                    summary = tr("donate_author_summary", "请作者喝杯咖啡"),
+                ) { open("donate") }
+            }
+        }
     }
 }
 
@@ -394,7 +402,7 @@ private fun LazyListScope.cloudGeneralItems(model: AuraViewModel) {
         Group(tr("cloud_general_display", "内容与显示")) {
             val cloudSources = listOf("all", "netease", "qq")
             GlassDropdownPreference(
-                tr("cloud_source", "云端内容显示"),
+                tr("cloud_source", "云端默认分栏"),
                 listOf(tr("cloud_general_section", "通用"), tr("netease", "网易云音乐"), tr("qq_music", "QQ音乐")),
                 cloudSources.indexOf(value.cloudSource).coerceAtLeast(0),
                 backdrop = LocalToolbarBackdrop.current,
@@ -403,7 +411,7 @@ private fun LazyListScope.cloudGeneralItems(model: AuraViewModel) {
             }
             val searchSources = listOf("netease", "qq", "kuwo", "kugou", "all")
             GlassDropdownPreference(
-                tr("cloud_search_source", "云端搜索内容"),
+                tr("cloud_search_source", "云端默认搜索平台"),
                 listOf(
                     tr("netease", "网易云音乐"),
                     tr("qq_music", "QQ音乐"),

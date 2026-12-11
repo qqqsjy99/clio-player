@@ -28,6 +28,7 @@ import btm.m.auraplayer.ui.*
 import top.yukonga.miuix.kmp.basic.*
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.*
+import top.yukonga.miuix.kmp.layout.BottomSheetDefaults
 import top.yukonga.miuix.kmp.overlay.OverlayBottomSheet
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import java.util.Locale
@@ -78,11 +79,15 @@ internal fun PlayerActionsSheet(model: AuraViewModel, show: Boolean, menuBackdro
     } else {
         Modifier.neutralSheetMaterial(menuBackdrop)
     }
+    val landscape = LocalAuraLayout.current.landscape
     OverlayBottomSheet(show = show, onDismissRequest = dismiss, backgroundColor = Color.Transparent,
         modifier = sheetModifier,
+        sheetMaxWidth = if (landscape) 720.dp else BottomSheetDefaults.maxWidth,
         insideMargin = DpSize(0.dp, 0.dp),
         dragHandleColor = effectiveExpressive?.dragHandleColor ?: foreground.copy(alpha = .45f)) {
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(bottom = 12.dp)) {
+        BoxWithConstraints(Modifier.fillMaxWidth().navigationBarsPadding()) {
+        val twoColumns = landscape && maxWidth >= 500.dp
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 12.dp)) {
             if (effectiveExpressive != null) {
                 Row(
                     Modifier
@@ -112,6 +117,7 @@ internal fun PlayerActionsSheet(model: AuraViewModel, show: Boolean, menuBackdro
             }
             divider()
             val group1Modifier = if (effectiveExpressive != null) Modifier.fillMaxWidth().padding(horizontal = 16.dp) else Modifier.fillMaxWidth()
+            val playbackOptions: @Composable () -> Unit = {
             Column(group1Modifier, verticalArrangement = Arrangement.spacedBy(if (effectiveExpressive != null) 2.dp else 0.dp)) {
                 if (song.cloud) {
                     SongDownloadPreference(model, song, show, menuBackdrop, expressive = effectiveExpressive, position = SheetItemPosition.TOP)
@@ -146,6 +152,7 @@ internal fun PlayerActionsSheet(model: AuraViewModel, show: Boolean, menuBackdro
                     }
                 }
             }
+            }
             fun openCollectionFromSheet(launch: () -> Unit) {
                 dismiss()
                 val beforeId = model.activeCollectionId
@@ -156,7 +163,7 @@ internal fun PlayerActionsSheet(model: AuraViewModel, show: Boolean, menuBackdro
                     openPage("collection:$afterId")
                 }
             }
-            divider()
+            val songOptions: @Composable () -> Unit = {
             Column(group1Modifier, verticalArrangement = Arrangement.spacedBy(if (effectiveExpressive != null) 2.dp else 0.dp)) {
                 action(MiuixIcons.Regular.Album, tr("album", "专辑"), song.album, song.album.isNotBlank() || song.albumId > 0, position = SheetItemPosition.TOP) {
                     openCollectionFromSheet { model.openSongAlbum(song) }
@@ -192,7 +199,8 @@ internal fun PlayerActionsSheet(model: AuraViewModel, show: Boolean, menuBackdro
                     }
                 }
             }
-            divider()
+            }
+            val sessionOptions: @Composable () -> Unit = {
             Column(group1Modifier, verticalArrangement = Arrangement.spacedBy(if (effectiveExpressive != null) 2.dp else 0.dp)) {
                 SheetDropdown(MiuixIcons.Regular.Timer, tr("sleep_timer", "定时关闭"),
                     if (model.sleepRemaining > 0) timerText(model.sleepRemaining) else tr("timer_off", "未开启"), menuBackdrop,
@@ -207,6 +215,24 @@ internal fun PlayerActionsSheet(model: AuraViewModel, show: Boolean, menuBackdro
                     DropdownEntry(speeds.map { speed -> DropdownItem(speedText(speed), selected = speed == model.playbackSpeed, onClick = { model.changePlaybackSpeed(speed) }) }),
                     expressive = effectiveExpressive, position = SheetItemPosition.BOTTOM)
             }
+            }
+            if (twoColumns) {
+                Row(Modifier.fillMaxWidth()) {
+                    Column(Modifier.weight(1f)) {
+                        playbackOptions()
+                        divider()
+                        sessionOptions()
+                    }
+                    Box(Modifier.weight(1f)) { songOptions() }
+                }
+            } else {
+                playbackOptions()
+                divider()
+                songOptions()
+                divider()
+                sessionOptions()
+            }
+        }
         }
     }
     if (!song.cloud) {

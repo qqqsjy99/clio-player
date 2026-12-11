@@ -326,13 +326,18 @@ class OfficialLoginActivity : ComponentActivity() {
     private fun checkLoginCookie() {
         if (submitted) return
         if (isQq) {
-            // Let the OAuth redirect finish writing the music session before returning to the app.
-            val page = webView?.url?.let(android.net.Uri::parse)
-            if (page?.host != "y.qq.com" || page.path?.startsWith("/n/ryqq") != true) return
+            // The scan flow can land on the profile page, the old portal page, or stay on the QR
+            // screen while the session cookies are written. Only the cookies prove the login.
+            val cookieManager = CookieManager.getInstance()
+            val origins = listOf(
+                "https://y.qq.com/n/ryqq/profile",
+                "https://y.qq.com",
+                "https://i.y.qq.com",
+                "https://u.y.qq.com",
+                "https://c.y.qq.com",
+            )
             val cookie = QqSession.loginCookie(
-                listOf("https://y.qq.com", "https://u.y.qq.com", "https://c.y.qq.com").map { origin ->
-                    CookieManager.getInstance().getCookie(origin).orEmpty()
-                },
+                origins.map { origin -> cookieManager.getCookie(origin).orEmpty() },
             )
             if (QqSession(cookie).hasCredentials) {
                 submitted = true

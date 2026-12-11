@@ -12,7 +12,8 @@ internal class QqSession(cookie: String) {
     }
 
     val hasCredentials: Boolean
-        get() = uin().isNotEmpty() && listOf("qqmusic_key", "qm_keyst").any { !cookies[it].isNullOrBlank() }
+        get() = uin().isNotEmpty() &&
+            listOf("qqmusic_key", "qm_keyst", "musickey").any { !cookies[it].isNullOrBlank() }
 
     // The website sends both tokens: the legacy token prefers skey, the newer one prefers the music key.
     fun gtk(modern: Boolean = false): Long {

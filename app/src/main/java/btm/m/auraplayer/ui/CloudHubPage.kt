@@ -37,9 +37,14 @@ internal fun CloudHubPage(
     openFollows: () -> Unit,
     openLibrary: (String) -> Unit,
     openReport: () -> Unit = {},
+    showShortcuts: Boolean = true,
 ) {
+    var followPager by remember(pager) { mutableStateOf(false) }
     LaunchedEffect(pager) {
         snapshotFlow { pager.settledPage }.collect { page ->
+            // The restored pager position must not overwrite the saved preference before the
+            // preference has had a chance to move the pager to its target page.
+            if (!followPager) return@collect
             val source = when (page) {
                 1 -> "netease"
                 2 -> PROVIDER_QQ
@@ -59,6 +64,7 @@ internal fun CloudHubPage(
         if (!pager.isScrollInProgress && pager.currentPage != target) {
             pager.animateScrollToPage(target, animationSpec = TabPagerSpring)
         }
+        followPager = true
     }
     HorizontalPager(
         state = pager,
@@ -66,7 +72,7 @@ internal fun CloudHubPage(
         modifier = Modifier.fillMaxSize(),
         key = { it },
     ) { page ->
-        CloudHubPane(model, padding, page, login, loginQq, openFollows, openLibrary, openReport)
+        CloudHubPane(model, padding, page, login, loginQq, openFollows, openLibrary, openReport, showShortcuts)
     }
 }
 
@@ -80,10 +86,11 @@ private fun CloudHubPane(
     openFollows: () -> Unit,
     openLibrary: (String) -> Unit,
     openReport: () -> Unit,
+    showShortcuts: Boolean,
 ) {
     val user = model.account
     if (page == 0) {
-        CloudGeneralPane(model, padding, openLibrary)
+        CloudGeneralPane(model, padding, openLibrary, showShortcuts)
         return
     }
     val showNetease = page == 1

@@ -59,6 +59,8 @@ internal fun AppPage(
     onBack: (() -> Unit)? = null,
     navigationIcon: (@Composable () -> Unit)? = null,
     compactTopBar: Boolean = false,
+    // 横屏分栏时页面自己不画顶栏（标识与分栏切换在左侧栏里）。
+    showTopBar: Boolean = true,
     actions: @Composable RowScope.() -> Unit = {},
     floatingToolbarPosition: ToolbarPosition = ToolbarPosition.BottomCenter,
     floatingToolbar: @Composable () -> Unit = {},
@@ -117,7 +119,9 @@ internal fun AppPage(
         floatingToolbar = floatingToolbar,
         floatingToolbarPosition = floatingToolbarPosition,
         topBar = {
-            if (uiStyle == AppUiStyle.MATERIAL) {
+            if (!showTopBar) {
+                // 不画顶栏，交给外层侧栏
+            } else if (uiStyle == AppUiStyle.MATERIAL) {
                 val scheme = rememberActiveExpressiveScheme()
                 val scrolledColor = topBarTint ?: scheme.surfaceContainer
                 val defaultSurface = scheme.surface
@@ -295,7 +299,11 @@ internal fun AppPage(
             if (recordProgressiveBackdrop) contentModifier.miuixLayerBackdrop(progressiveBackdrop) else contentModifier
         ) {
             if (!useLegacyTopBarBackdrop) pageBackground?.invoke(this)
-            CompositionLocalProvider(LocalPageScroll provides scroll) { content(padding, scroll) }
+            // 不画顶栏时必须把滚动交给列表自己：否则 MiuixScrollBehavior 的 nestedScroll
+            // 会吃掉竖直拖动，而它要驱动的顶栏并不存在——表现就是「右侧列表滑不动」。
+            CompositionLocalProvider(LocalPageScroll provides if (showTopBar) scroll else null) {
+                content(padding, scroll)
+            }
         }
     }
     overlay()

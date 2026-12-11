@@ -180,6 +180,7 @@ internal fun CustomNavigation(
     advancedMaterial: Boolean,
     colorMode: String,
     liquidBottomSpacingDp: Int = 8,
+    fillDockWidth: Boolean = false,
     liquidBarWidthFraction: Float = 1f,
     liquidBarAlignment: Alignment = Alignment.BottomCenter,
     concealHostBottomBar: Boolean = false,
@@ -241,9 +242,10 @@ internal fun CustomNavigation(
             }
             val navModifier = Modifier
                 .align(Alignment.BottomCenter)
-                .floatingNavigationWidth(0.53f * 0.82f, scale.widthFactor)
-                .navigationBarsPadding()
-                .padding(bottom = 8.dp * 0.82f)
+                .then(if (fillDockWidth) Modifier.fillMaxWidth() else Modifier
+                    .floatingNavigationWidth(0.53f * 0.82f, scale.widthFactor)
+                    .navigationBarsPadding()
+                    .padding(bottom = 8.dp * 0.82f))
                 .height(72.dp * 0.82f * scale.heightFactor)
             if (style == NavigationStyle.ONE) {
                 btm.m.auraplayer.ui.OneUiNavigationBar(
@@ -293,7 +295,8 @@ internal fun CustomNavigation(
                 accentColorOverride = if ((style == NavigationStyle.HYPER_OS_FLOATING && !hyperFloatingAccentEnabled) ||
                     (style == NavigationStyle.HYPER_OS && !hyperDockedAccentEnabled)) null else accentColorOverride,
                 dockedLiquidGlass = style == NavigationStyle.HYPER_OS && hyperDockedLiquidGlassEnabled,
-                applyNavigationBarInsets = applyNavigationBarInsets,
+                applyNavigationBarInsets = applyNavigationBarInsets && !fillDockWidth,
+                fillDockWidth = fillDockWidth,
                 adaptiveFloatingWidth = adaptiveFloatingWidth,
                 dragWholeFloatingBar = dragWholeFloatingBar,
                 tabImageVector = tabImageVector,
@@ -314,8 +317,7 @@ internal fun CustomNavigation(
         if (concealHostBottomBar) {
             HostBottomBarConcealment(backdrop, hostIsDarkTheme, density)
         }
-        val liquidModifier = Modifier
-            .fillMaxSize()
+        val liquidModifier = if (fillDockWidth) Modifier.fillMaxSize() else Modifier.fillMaxSize()
             .navigationBarsPadding()
             .padding(
                 start = 14.dp,
@@ -345,13 +347,13 @@ internal fun CustomNavigation(
                 heightScale = scale.heightFactor,
                 modifier = Modifier
                     .align(liquidBarAlignment)
-                    .floatingNavigationWidth(
+                    .then(if (fillDockWidth) Modifier.fillMaxWidth() else Modifier.floatingNavigationWidth(
                         if (adaptiveLiquidWidth) {
                             liquidBarWidthFraction.coerceIn(0.5f, 1f)
                         } else {
                             0.53f * 0.82f * 1.10f
                         }, scale.widthFactor
-                    )
+                    ))
                     .height(64.dp * scale.heightFactor)
             ) {
                 tabs.forEachIndexed { index, tab ->
@@ -651,6 +653,7 @@ private fun HyperNavigation(
     accentColorOverride: Color? = null,
     dockedLiquidGlass: Boolean = false,
     applyNavigationBarInsets: Boolean = true,
+    fillDockWidth: Boolean = false,
     adaptiveFloatingWidth: Boolean = false,
     dragWholeFloatingBar: Boolean = false,
     enableDrag: Boolean = true,
@@ -703,6 +706,7 @@ private fun HyperNavigation(
                     floatingShadow = floatingShadow,
                     softBackdropShadow = softBackdropShadow,
                     dimensionScale = dimensionScale,
+                    fillAvailableWidth = fillDockWidth,
                     enableDrag = enableDrag,
                     tabImageVector = tabImageVector,
                     tabIconContent = tabIconContent,

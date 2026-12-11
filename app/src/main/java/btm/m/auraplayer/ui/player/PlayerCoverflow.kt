@@ -31,6 +31,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -392,9 +394,15 @@ internal fun PlayerTransportRow(
     spacing: Dp,
     horizontalArrangement: Arrangement.Horizontal = Arrangement.spacedBy(spacing, Alignment.CenterHorizontally),
     modifier: Modifier = Modifier,
+    onPositioned: ((LayoutCoordinates) -> Unit)? = null,
+    clicksEnabled: Boolean = true,
 ) {
     Row(
-        modifier = modifier,
+        modifier = if (onPositioned != null) {
+            modifier.onGloballyPositioned(onPositioned)
+        } else {
+            modifier
+        },
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = horizontalArrangement,
     ) {
@@ -408,7 +416,7 @@ internal fun PlayerTransportRow(
                     width = 50.dp * scale,
                     height = 50.dp * scale,
                     iconSize = 30.dp * scale * PlayerIconScale,
-                    onClick = model::previous,
+                    onClick = { if (clicksEnabled) model.previous() },
                 )
                 MaterialExpressivePlayPauseButton(
                     playing = model.playbackRequested,
@@ -418,7 +426,7 @@ internal fun PlayerTransportRow(
                     pausedWidth = 66.dp * scale,
                     playingWidth = 82.dp * scale,
                     iconSize = 36.dp * scale * PlayerIconScale,
-                    onClick = model::togglePlayback,
+                    onClick = { if (clicksEnabled) model.togglePlayback() },
                 )
                 MaterialExpressiveTransportButton(
                     icon = R.drawable.ic_player_next,
@@ -428,7 +436,7 @@ internal fun PlayerTransportRow(
                     width = 50.dp * scale,
                     height = 50.dp * scale,
                     iconSize = 30.dp * scale * PlayerIconScale,
-                    onClick = model::next,
+                    onClick = { if (clicksEnabled) model.next() },
                 )
             }
             oneUi != null -> {
@@ -438,7 +446,7 @@ internal fun PlayerTransportRow(
                     colors = oneUi,
                     touchSize = 50.dp * scale,
                     iconSize = 30.dp * scale * PlayerIconScale,
-                    onClick = model::previous,
+                    onClick = { if (clicksEnabled) model.previous() },
                 )
                 OneUiPlayerPlayPauseButton(
                     playing = model.playbackRequested,
@@ -446,7 +454,7 @@ internal fun PlayerTransportRow(
                     colors = oneUi,
                     touchSize = 60.dp * scale,
                     iconSize = 38.dp * scale * PlayerIconScale,
-                    onClick = model::togglePlayback,
+                    onClick = { if (clicksEnabled) model.togglePlayback() },
                 )
                 OneUiPlayerTransportButton(
                     icon = R.drawable.ic_player_next,
@@ -454,7 +462,7 @@ internal fun PlayerTransportRow(
                     colors = oneUi,
                     touchSize = 50.dp * scale,
                     iconSize = 30.dp * scale * PlayerIconScale,
-                    onClick = model::next,
+                    onClick = { if (clicksEnabled) model.next() },
                 )
             }
             else -> {
@@ -464,7 +472,7 @@ internal fun PlayerTransportRow(
                     color = activeInk,
                     iconSize = 38.dp * scale,
                     touchSize = 52.dp * scale,
-                    onClick = model::previous,
+                    onClick = { if (clicksEnabled) model.previous() },
                 )
                 PlayerButton(
                     icon = if (model.playbackRequested) R.drawable.ic_player_pause else R.drawable.ic_player_play,
@@ -472,7 +480,7 @@ internal fun PlayerTransportRow(
                     color = activeInk,
                     iconSize = 48.dp * scale,
                     touchSize = 62.dp * scale,
-                    onClick = model::togglePlayback,
+                    onClick = { if (clicksEnabled) model.togglePlayback() },
                 )
                 PlayerButton(
                     icon = R.drawable.ic_player_next,
@@ -480,7 +488,7 @@ internal fun PlayerTransportRow(
                     color = activeInk,
                     iconSize = 38.dp * scale,
                     touchSize = 52.dp * scale,
-                    onClick = model::next,
+                    onClick = { if (clicksEnabled) model.next() },
                 )
             }
         }
@@ -809,6 +817,7 @@ internal data class CoverThemeStageParams(
     val onQueue: () -> Unit,
     val onQualityMenuExpanded: (Boolean) -> Unit,
     val onDragActiveChange: (Boolean) -> Unit = {},
+    val onTransportPositioned: ((LayoutCoordinates) -> Unit)? = null,
 )
 
 @Composable
@@ -1020,6 +1029,8 @@ internal fun PlayerCoverThemeControlDock(
                 activeInk = activeInk,
                 scale = layout.transportScale,
                 spacing = layout.transportSpacing,
+                onPositioned = params.onTransportPositioned,
+                clicksEnabled = params.onTransportPositioned == null,
             )
         }
     }

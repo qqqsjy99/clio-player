@@ -80,6 +80,7 @@ import btm.m.auraplayer.AuraViewModel
 import btm.m.auraplayer.R
 import btm.m.auraplayer.data.*
 import btm.m.auraplayer.locallibrary.AlphabetIndex
+import btm.m.auraplayer.ui.player.PlayerNavigationGeometry
 import btm.m.auraplayer.ui.navigation.InteractiveHighlight
 import btm.m.auraplayer.ui.player.findCachedArtworkMemoryEntry
 import coil3.SingletonImageLoader
@@ -135,7 +136,7 @@ fun Artwork(
     cornerRadius: Dp = 16.dp,
     adaptIrregular: Boolean = !circular,
     shape: Shape? = null,
-    lookupPlaceholder: Boolean = true,
+    lookupPlaceholder: Boolean = false,
 ) {
     val context = LocalContext.current
     val adapt = adaptIrregular && !circular && LocalAdaptIrregularCovers.current && uri.isNotBlank()
@@ -161,31 +162,30 @@ fun Artwork(
     val placeholder = remember(colors.primaryContainer, colors.surfaceContainer) {
         Brush.linearGradient(listOf(colors.primaryContainer, colors.surfaceContainer))
     }
-    var imageReady by remember(uri) { mutableStateOf(false) }
     val cardModifier = (if (adapt) Modifier.fitCoverAspectRatio(aspectRatio) else Modifier.fillMaxSize())
         .clip(effectiveShape)
         .background(placeholder)
     Box(modifier, contentAlignment = Alignment.Center) {
         Box(cardModifier, contentAlignment = Alignment.Center) {
-            if (!imageReady) Text("♫", fontSize = 28.sp, color = colors.primary.copy(alpha = .7f))
-            if (request != null) AsyncImage(
-                model = request,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                onLoading = { imageReady = false },
-                onError = { imageReady = false },
-                onSuccess = { state ->
-                    imageReady = true
-                    if (adapt) {
-                        recordCoverAspectRatio(
-                            uri,
-                            state.result.image.width.toFloat(),
-                            state.result.image.height.toFloat(),
-                        )?.let { measuredRatio = it }
-                    }
-                },
-                modifier = Modifier.fillMaxSize(),
-            )
+            if (request == null) {
+                Text("♫", fontSize = 28.sp, color = colors.primary.copy(alpha = .7f))
+            } else {
+                AsyncImage(
+                    model = request,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    onSuccess = { state ->
+                        if (adapt) {
+                            recordCoverAspectRatio(
+                                uri,
+                                state.result.image.width.toFloat(),
+                                state.result.image.height.toFloat(),
+                            )?.let { measuredRatio = it }
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
         }
     }
 }
@@ -578,27 +578,42 @@ fun SongsPage(
 ) {
     val songs = model.sortedSongs
     val addFolder = rememberMusicFolderPicker(model)
-    val columns = LocalAuraLayout.current.listColumns
+    val layout = LocalAuraLayout.current
+    val nameSorted = model.songSort.order == SongSort.TITLE_ASC
+    val columns = if (layout.landscape && nameSorted) minOf(layout.listColumns, if (layout.tablet) 2 else 1) else layout.listColumns
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val view = LocalView.current
     val context = LocalContext.current
     val pullToRefreshState = rememberPullToRefreshState(refreshThreshold = 0.18f)
-    val nameSorted = model.songSort.order == SongSort.TITLE_ASC
     val layoutDirection = androidx.compose.ui.platform.LocalLayoutDirection.current
-    val alphabetRailInset = if (nameSorted) 8.dp else 0.dp
+    val landscape = layout.landscape
+    val safePadding = if (landscape) WindowInsets.safeDrawing.asPaddingValues() else null
+    val railTopInset = if (safePadding != null) maxOf(safePadding.calculateTopPadding(), padding.calculateTopPadding()) + 24.dp else 0.dp
+    val railBottomInset = if (safePadding != null) {
+        maxOf(24.dp, safePadding.calculateBottomPadding()) + PlayerNavigationGeometry.barHeight + 8.dp
+    } else 0.dp
+    val railEndInset = (safePadding?.calculateEndPadding(layoutDirection) ?: 0.dp) + 6.dp
+    val landscapeRailWidth = 70.dp
+    val listEndPadding = padding.calculateEndPadding(layoutDirection).let { end ->
+        when {
+            !nameSorted -> end
+            landscape -> maxOf(end, railEndInset + landscapeRailWidth + 4.dp)
+            else -> end + 8.dp
+        }
+    }
     val effectivePadding = if (selectionMode) {
         PaddingValues(
             start = padding.calculateStartPadding(layoutDirection),
             top = padding.calculateTopPadding(),
-            end = padding.calculateEndPadding(layoutDirection) + alphabetRailInset,
+            end = listEndPadding,
             bottom = padding.calculateBottomPadding() + 72.dp,
         )
     } else {
         PaddingValues(
             start = padding.calculateStartPadding(layoutDirection),
             top = padding.calculateTopPadding(),
-            end = padding.calculateEndPadding(layoutDirection) + alphabetRailInset,
+            end = listEndPadding,
             bottom = padding.calculateBottomPadding(),
         )
     }
@@ -615,7 +630,7 @@ fun SongsPage(
             alphabetSections.getOrNull(listState.firstVisibleItemIndex.coerceAtLeast(0) * columns)
         }
     }
-    val headerInsetPx = with(LocalDensity.current) { LibraryListHeaderInset.roundToPx() }
+    val headerInsetPx = with(LocalDensity.current) { if (landscape) 0 else LibraryListHeaderInset.roundToPx() }
     // Pointer moves outpace the frame clock. Keep only the newest jump and apply
     // it one frame at a time, otherwise every crossed letter forces a full list
     // remeasure and the rail lags behind the finger.
@@ -658,7 +673,7 @@ fun SongsPage(
         if (!model.scanning) pullRefreshing = false
     }
 
-    Box(Modifier.fillMaxSize()) {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
         PullToRefresh(
             isRefreshing = pullRefreshing && model.scanning,
             onRefresh = {
@@ -702,15 +717,19 @@ fun SongsPage(
             }
         }
         if (alphabetTargets.isNotEmpty()) {
+            val landscapeRailHeight = if (landscape) (maxHeight - railTopInset - railBottomInset).coerceAtLeast(0.dp) else null
             AlphabetSectionBar(
                 targets = alphabetTargets,
                 current = { alphabetCurrent.value },
                 showLocate = model.current != null,
                 firstSongRow = 0,
-                modifier = Modifier
-                    .align(Alignment.CenterEnd)
-                    .offset(y = 26.dp)
-                    .padding(end = 6.dp),
+                compactHeight = landscapeRailHeight,
+                railWidth = if (landscape) landscapeRailWidth else 56.dp,
+                modifier = if (landscape) {
+                    Modifier.align(Alignment.TopEnd).padding(top = railTopInset, end = railEndInset)
+                } else {
+                    Modifier.align(Alignment.CenterEnd).offset(y = 26.dp).padding(end = 6.dp)
+                },
                 onDragStart = {
                     pageScroll?.state?.let { state ->
                         if (state.heightOffsetLimit < 0f && state.heightOffset != state.heightOffsetLimit) {
@@ -799,6 +818,8 @@ private fun AlphabetSectionBar(
     showLocate: Boolean,
     firstSongRow: Int,
     modifier: Modifier = Modifier,
+    compactHeight: Dp? = null,
+    railWidth: Dp = 56.dp,
     onDragStart: () -> Unit = {},
     onSelect: (Int) -> Unit,
     onLocate: () -> Unit,
@@ -811,7 +832,7 @@ private fun AlphabetSectionBar(
     val bubbleY = remember { mutableFloatStateOf(0f) }
     val lastScrollTarget = remember { intArrayOf(-1) }
     val configuration = LocalConfiguration.current
-    val railHeight = (configuration.screenHeightDp * 0.48f).coerceIn(300f, 380f).dp
+    val railHeight = compactHeight ?: (configuration.screenHeightDp * 0.48f).coerceIn(300f, 380f).dp
     // One equal-height band per letter: the rail draws 27 weighted slots, so the
     // finger position and the glyph under it always map to the same entry.
     val slots = remember(targets, firstSongRow) {
@@ -844,7 +865,7 @@ private fun AlphabetSectionBar(
     // The rail sits in the system back-gesture strip on gesture-navigation
     // phones. Without an exclusion rect a drag (or even a deliberate tap near
     // the letters) is stolen by the system and navigates out of the app.
-    Box(modifier.width(56.dp).height(railHeight).zIndex(2f).systemGestureExclusion()) {
+    Box(modifier.width(railWidth).height(railHeight).zIndex(2f).systemGestureExclusion()) {
         if (showLocate) {
             val locateSize = 38.dp
             Box(
@@ -910,6 +931,7 @@ private fun AlphabetSectionBar(
                     available = letter in targets,
                     active = active,
                     current = current,
+                    compact = compactHeight != null,
                     modifier = Modifier.weight(1f).width(24.dp),
                 )
             }
@@ -921,7 +943,7 @@ private fun AlphabetSectionBar(
             railHeight = railHeight,
             modifier = Modifier
                 .align(Alignment.TopStart)
-                .offset(x = (-4).dp),
+                .offset(x = if (compactHeight != null) (-52).dp else (-4).dp),
         )
     }
 }
@@ -932,6 +954,7 @@ private fun AlphabetLetter(
     available: Boolean,
     active: State<String?>,
     current: () -> String?,
+    compact: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val strong = MiuixTheme.colorScheme.onSurface
@@ -942,7 +965,8 @@ private fun AlphabetLetter(
     Box(modifier = modifier, contentAlignment = Alignment.Center) {
         Text(
             text = letter,
-            fontSize = 9.sp,
+            fontSize = if (compact) 8.sp else 9.sp,
+            lineHeight = if (compact) 8.sp else androidx.compose.ui.unit.TextUnit.Unspecified,
             fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
             color = when {
                 isActive || isCurrent -> strong
@@ -979,7 +1003,7 @@ private fun AlphabetBubble(
         modifier = modifier
             .requiredSize(48.dp)
             .graphicsLayer {
-                translationY = (bubbleY.value - bubbleSizePx / 2f).coerceIn(0f, railHeightPx - bubbleSizePx)
+                translationY = (bubbleY.value - bubbleSizePx / 2f).coerceIn(0f, (railHeightPx - bubbleSizePx).coerceAtLeast(0f))
                 this.alpha = alpha
                 scaleX = scale
                 scaleY = scale
@@ -1479,7 +1503,7 @@ private fun PlaylistHeroHeader(
     onShuffle: () -> Unit,
 ) {
     val layout = LocalAuraLayout.current
-    val coverSize = if (layout.tablet) 132.dp else 116.dp
+    val coverSize = if (layout.landscape) 84.dp else if (layout.tablet) 132.dp else 116.dp
     val adaptiveTextColors = rememberAdaptiveBannerTextColors(
         bannerUri = coverUri,
         bannerStyle = LocalBannerStyle.IMMERSIVE,
@@ -1491,7 +1515,7 @@ private fun PlaylistHeroHeader(
     val playAccent = if (bannerTheme.isCustom) bannerTheme.accent else MiuixTheme.colorScheme.primary
     val playOnAccent = if (bannerTheme.isCustom) bannerTheme.onAccent else MiuixTheme.colorScheme.onPrimary
     val shuffleBg = titleColor.copy(alpha = 0.14f)
-    val topPad = immersiveTopPadding + 10.dp
+    val topPad = immersiveTopPadding + if (layout.landscape) 4.dp else 10.dp
 
     Box(Modifier.fillMaxWidth()) {
         ImmersiveBannerSurfaceBackdrop(
@@ -1508,7 +1532,7 @@ private fun PlaylistHeroHeader(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = topPad, start = pageMargin, end = pageMargin, bottom = 28.dp),
+                .padding(top = topPad, start = pageMargin, end = pageMargin, bottom = if (layout.landscape) 12.dp else 28.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             val coverModifier = if (LocalAdaptIrregularCovers.current && coverUri.isNotBlank()) {

@@ -85,11 +85,15 @@ data class DownloadSource(
 object PlaybackStreams {
     val records = java.util.concurrent.ConcurrentHashMap<Long, StreamInfo>()
     val qqRecords = java.util.concurrent.ConcurrentHashMap<String, StreamInfo>()
+    val providerRecords = java.util.concurrent.ConcurrentHashMap<String, StreamInfo>()
 
     fun forSong(song: btm.m.auraplayer.data.Song): StreamInfo? =
         if (song.provider == btm.m.auraplayer.data.PROVIDER_QQ) {
             val mid = song.uri.substringAfter("aura://qqmusic/", "").substringBefore('?').trim('/')
             if (mid.isNotEmpty()) qqRecords[mid] else null
+        } else if (song.provider.isNotBlank() && song.provider != btm.m.auraplayer.data.PROVIDER_NETEASE) {
+            val trackId = song.uri.substringAfter("aura://${song.provider}/", "").substringBefore('?').trim('/')
+            if (trackId.isNotEmpty()) providerRecords["${song.provider}:$trackId"] else null
         } else if (song.cloud) {
             records[song.id]
         } else {

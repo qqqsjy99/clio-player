@@ -11,7 +11,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Constraints
-import btm.m.auraplayer.ui.player.findCachedArtworkMemoryEntry
 import coil3.SingletonImageLoader
 import coil3.request.ImageRequest
 import coil3.request.SuccessResult
@@ -49,13 +48,8 @@ internal fun recordCoverAspectRatio(uri: String, width: Float, height: Float): F
 private fun peekCoverAspectRatio(context: Context, uri: String): Float? {
     if (uri.isBlank()) return null
     synchronized(coverAspectRatioCache) {
-        coverAspectRatioCache[uri]?.let { return it }
+        return coverAspectRatioCache[uri]
     }
-    val cachedImage = findCachedArtworkMemoryEntry(SingletonImageLoader.get(context), uri)?.image
-    if (cachedImage != null) {
-        return recordCoverAspectRatio(uri, cachedImage.width.toFloat(), cachedImage.height.toFloat())
-    }
-    return null
 }
 
 private suspend fun resolveCoverAspectRatio(context: Context, uri: String): Float? {

@@ -64,11 +64,6 @@ import btm.m.auraplayer.data.MusicCollection
 import btm.m.auraplayer.data.QqChart
 import btm.m.auraplayer.data.Song
 import btm.m.auraplayer.data.cloudSection
-import com.kyant.backdrop.backdrops.layerBackdrop
-import com.kyant.backdrop.backdrops.rememberLayerBackdrop
-import com.kyant.backdrop.drawPlainBackdrop
-import com.kyant.backdrop.effects.blur as backdropBlur
-import com.kyant.backdrop.effects.vibrancy
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -129,17 +124,18 @@ internal fun CloudHomePage(
     }
     val spotlightCards = rememberSpotlightCards(model, user != null, feature, radar)
     val homeLayout = settings.homeLayout(HomeSectionTarget.NETEASE)
+    val showPlaceholders = model.cloudHomeLoading && !model.cloudHomeFailed
     val renderedSections = homeLayout.order.filter { sectionId ->
         if (sectionId in homeLayout.hidden) return@filter false
         when (sectionId) {
-            "daily_radar" -> spotlightCards.isNotEmpty()
+            "daily_radar" -> spotlightCards.isNotEmpty() || showPlaceholders
             "singles" -> true
-            "recent" -> recentDisplaySongs.isNotEmpty()
-            "recommend" -> playlists.isNotEmpty()
-            "charts" -> charts.isNotEmpty()
-            "banners" -> model.cloudPublicBanners.isNotEmpty()
+            "recent" -> recentDisplaySongs.isNotEmpty() || (showPlaceholders && user != null)
+            "recommend" -> playlists.isNotEmpty() || showPlaceholders
+            "charts" -> charts.isNotEmpty() || showPlaceholders
+            "banners" -> model.cloudPublicBanners.isNotEmpty() || showPlaceholders
             "follow" -> model.cloudFollowedAlbums.isNotEmpty()
-            "discover_albums" -> albums.isNotEmpty()
+            "discover_albums" -> albums.isNotEmpty() || showPlaceholders
             else -> false
         }
     }
@@ -178,12 +174,16 @@ internal fun CloudHomePage(
                                 CloudHomeHeader(tr("today_for_you", "今日精选"))
                             }
                         }
-                        SnappingHomeRow(rowContentPadding, 12.dp) {
-                            itemsIndexed(spotlightCards, key = { _, card -> card.key }) { index, card ->
-                                if (index < 3) {
-                                    CloudDailySpotlightTile(card)
-                                } else {
-                                    CloudSpotlightTile(card, bannerTheme = activeBannerTheme, isBlurBg = isBlurBg)
+                        if (spotlightCards.isEmpty()) {
+                            CloudHomeRowSkeleton(itemHorizontalPadding, cardWidth = 148.dp, cardHeight = 188.dp)
+                        } else {
+                            SnappingHomeRow(rowContentPadding, 12.dp) {
+                                itemsIndexed(spotlightCards, key = { _, card -> card.key }) { index, card ->
+                                    if (index < 3) {
+                                        CloudDailySpotlightTile(card)
+                                    } else {
+                                        CloudSpotlightTile(card, bannerTheme = activeBannerTheme, isBlurBg = isBlurBg)
+                                    }
                                 }
                             }
                         }
@@ -218,16 +218,20 @@ internal fun CloudHomePage(
                                 )
                             }
                         }
-                        PopularSongStrip(
-                            songs = recentDisplaySongs,
-                            model = model,
-                            margin = itemHorizontalPadding,
-                            accent = sectionAccent,
-                            subtitle = { it.artist },
-                            rowsPerColumn = 3,
-                            columnMajor = true,
-                        ) { index ->
-                            model.play(recentDisplaySongs, index)
+                        if (recentDisplaySongs.isEmpty()) {
+                            CloudHomeListSkeleton(itemHorizontalPadding, rows = 3)
+                        } else {
+                            PopularSongStrip(
+                                songs = recentDisplaySongs,
+                                model = model,
+                                margin = itemHorizontalPadding,
+                                accent = sectionAccent,
+                                subtitle = { it.artist },
+                                rowsPerColumn = 3,
+                                columnMajor = true,
+                            ) { index ->
+                                model.play(recentDisplaySongs, index)
+                            }
                         }
                     }
                 }
@@ -237,7 +241,13 @@ internal fun CloudHomePage(
                             CloudHomeHeader(tr("recommended_playlists", "推荐歌单"), arrow = true, accentOverride = activeBannerTheme?.takeIf { it.isCustom }?.accent, onClick = onRecommended)
                         }
                     }
-                    item("recommend") { CloudHomeItemRow(playlists.take(6), model, contentPadding = rowContentPadding) }
+                    item("recommend") {
+                        if (playlists.isEmpty()) {
+                            CloudHomeRowSkeleton(itemHorizontalPadding, cardWidth = 142.dp, cardHeight = 180.dp)
+                        } else {
+                            CloudHomeItemRow(playlists.take(6), model, contentPadding = rowContentPadding)
+                        }
+                    }
                 }
                 "charts" -> item("charts") {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -266,7 +276,11 @@ internal fun CloudHomePage(
                             }
                         }
                         Box(Modifier.padding(horizontal = itemHorizontalPadding)) {
-                            CloudHomeBannerStack(model.cloudPublicBanners, model, aspectRatio = 2.7f)
+                            if (model.cloudPublicBanners.isEmpty()) {
+                                CloudHomeBannerSkeleton(aspectRatio = 2.7f)
+                            } else {
+                                CloudHomeBannerStack(model.cloudPublicBanners, model, aspectRatio = 2.7f)
+                            }
                         }
                     }
                 }
@@ -295,7 +309,11 @@ internal fun CloudHomePage(
                                 }
                             }
                         }
-                        CloudHomeItemRow(albums.take(12), model, contentPadding = rowContentPadding)
+                        if (albums.isEmpty()) {
+                            CloudHomeRowSkeleton(itemHorizontalPadding, cardWidth = 142.dp, cardHeight = 180.dp)
+                        } else {
+                            CloudHomeItemRow(albums.take(12), model, contentPadding = rowContentPadding)
+                        }
                     }
                 }
             }
@@ -418,16 +436,17 @@ internal fun QqHomePage(
             }
         }
         val qqHomeLayout = settings.homeLayout(HomeSectionTarget.QQ)
+        val showQqPlaceholders = model.qqLoading && !model.qqFailed
         val qqRenderedSections = qqHomeLayout.order.filter { sectionId ->
             if (sectionId in qqHomeLayout.hidden) return@filter false
             when (sectionId) {
-                "singles" -> singles != null
-                "banners" -> model.qqPublicBanners.isNotEmpty()
-                "playlists" -> recommended.isNotEmpty()
-                "new_songs" -> model.qqNewSongs.isNotEmpty()
-                "hot_playlists" -> model.qqHotPlaylists.isNotEmpty()
-                "new_albums" -> model.qqNewAlbums.isNotEmpty()
-                "charts" -> model.qqCharts.isNotEmpty()
+                "singles" -> singles != null || showQqPlaceholders
+                "banners" -> model.qqPublicBanners.isNotEmpty() || showQqPlaceholders
+                "playlists" -> recommended.isNotEmpty() || showQqPlaceholders
+                "new_songs" -> model.qqNewSongs.isNotEmpty() || showQqPlaceholders
+                "hot_playlists" -> model.qqHotPlaylists.isNotEmpty() || showQqPlaceholders
+                "new_albums" -> model.qqNewAlbums.isNotEmpty() || showQqPlaceholders
+                "charts" -> model.qqCharts.isNotEmpty() || showQqPlaceholders
                 else -> false
             }
         }
@@ -436,20 +455,33 @@ internal fun QqHomePage(
                 val showTitle = true
                 when (sectionId) {
                     "singles" -> {
-                        val state = singles ?: return@forEachIndexed
+                        val state = singles
                         item("qq_singles") {
-                            CloudSinglesSection(
-                                model = model,
-                                state = state,
-                                horizontalPadding = itemHorizontalPadding,
-                                accentOverride = activeBannerTheme?.takeIf { it.isCustom }?.accent,
-                                showTitle = showTitle,
-                            )
+                            if (state == null) {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Box(Modifier.padding(horizontal = itemHorizontalPadding)) {
+                                        CloudHomeHeader(tr("recommended_singles", "推荐单曲"))
+                                    }
+                                    CloudHomeListSkeleton(itemHorizontalPadding, rows = 3)
+                                }
+                            } else {
+                                CloudSinglesSection(
+                                    model = model,
+                                    state = state,
+                                    horizontalPadding = itemHorizontalPadding,
+                                    accentOverride = activeBannerTheme?.takeIf { it.isCustom }?.accent,
+                                    showTitle = showTitle,
+                                )
+                            }
                         }
                     }
                     "banners" -> item("qq_banners") {
                         Box(Modifier.padding(horizontal = itemHorizontalPadding)) {
-                            CloudHomeBannerStack(model.qqPublicBanners, model, aspectRatio = 2.5f)
+                            if (model.qqPublicBanners.isEmpty()) {
+                                CloudHomeBannerSkeleton(aspectRatio = 2.5f)
+                            } else {
+                                CloudHomeBannerStack(model.qqPublicBanners, model, aspectRatio = 2.5f)
+                            }
                         }
                     }
                     "new_songs" -> item("qq_new_songs") {
@@ -460,13 +492,17 @@ internal fun QqHomePage(
                             Box(Modifier.padding(horizontal = itemHorizontalPadding)) {
                                 CloudHomeHeader(tr("new_song_feed", "新歌速递"))
                             }
-                            PopularSongStrip(
-                                songs = songs,
-                                model = model,
-                                margin = itemHorizontalPadding,
-                                accent = accent,
-                                subtitle = { it.artist },
-                            ) { index -> model.play(songs, index) }
+                            if (songs.isEmpty()) {
+                                CloudHomeListSkeleton(itemHorizontalPadding, rows = 3)
+                            } else {
+                                PopularSongStrip(
+                                    songs = songs,
+                                    model = model,
+                                    margin = itemHorizontalPadding,
+                                    accent = accent,
+                                    subtitle = { it.artist },
+                                ) { index -> model.play(songs, index) }
+                            }
                         }
                     }
                     "hot_playlists" -> item("qq_hot_playlists") {
@@ -474,10 +510,14 @@ internal fun QqHomePage(
                             Box(Modifier.padding(horizontal = itemHorizontalPadding)) {
                                 CloudHomeHeader(tr("hot_playlists", "精选热门歌单"))
                             }
-                            SnappingHomeRow(rowContentPadding, 12.dp) {
-                                items(model.qqHotPlaylists.take(12), key = { it.id }) { playlist ->
-                                    CloudFeatureCard(playlist.name, playlist.artwork, Modifier.width(142.dp)) {
-                                        model.openCloudPlaylist(playlist)
+                            if (model.qqHotPlaylists.isEmpty()) {
+                                CloudHomeRowSkeleton(itemHorizontalPadding, cardWidth = 142.dp, cardHeight = 180.dp)
+                            } else {
+                                SnappingHomeRow(rowContentPadding, 12.dp) {
+                                    items(model.qqHotPlaylists.take(12), key = { it.id }) { playlist ->
+                                        CloudFeatureCard(playlist.name, playlist.artwork, Modifier.width(142.dp)) {
+                                            model.openCloudPlaylist(playlist)
+                                        }
                                     }
                                 }
                             }
@@ -488,26 +528,30 @@ internal fun QqHomePage(
                             Box(Modifier.padding(horizontal = itemHorizontalPadding)) {
                                 CloudHomeHeader(tr("new_albums", "新碟上架"))
                             }
-                            SnappingHomeRow(rowContentPadding, 14.dp) {
-                                items(model.qqNewAlbums.take(12), key = { it.id }) { album ->
-                                    Column(
-                                        Modifier.width(122.dp).clickable { model.openQqAlbum(album) },
-                                    ) {
-                                        Artwork(album.artwork, Modifier.fillMaxWidth().aspectRatio(1f))
-                                        Text(
-                                            album.title,
-                                            Modifier.padding(top = 8.dp),
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            style = MiuixTheme.textStyles.body2,
-                                        )
-                                        Text(
-                                            album.artist,
-                                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                            fontSize = 12.sp,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
+                            if (model.qqNewAlbums.isEmpty()) {
+                                CloudHomeRowSkeleton(itemHorizontalPadding, cardWidth = 122.dp, cardHeight = 166.dp)
+                            } else {
+                                SnappingHomeRow(rowContentPadding, 14.dp) {
+                                    items(model.qqNewAlbums.take(12), key = { it.id }) { album ->
+                                        Column(
+                                            Modifier.width(122.dp).clickable { model.openQqAlbum(album) },
+                                        ) {
+                                            Artwork(album.artwork, Modifier.fillMaxWidth().aspectRatio(1f))
+                                            Text(
+                                                album.title,
+                                                Modifier.padding(top = 8.dp),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                style = MiuixTheme.textStyles.body2,
+                                            )
+                                            Text(
+                                                album.artist,
+                                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                                fontSize = 12.sp,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -518,9 +562,13 @@ internal fun QqHomePage(
                             Box(Modifier.padding(horizontal = itemHorizontalPadding)) {
                                 CloudHomeHeader(tr("qq_charts", "QQ音乐排行榜"))
                             }
-                            SnappingHomeRow(rowContentPadding, 12.dp) {
-                                items(model.qqCharts, key = { it.id }) { chart ->
-                                    QqChartCard(chart, Modifier.width(160.dp)) { model.openQqChart(chart) }
+                            if (model.qqCharts.isEmpty()) {
+                                CloudHomeRowSkeleton(itemHorizontalPadding, cardWidth = 160.dp, cardHeight = 154.dp)
+                            } else {
+                                SnappingHomeRow(rowContentPadding, 12.dp) {
+                                    items(model.qqCharts, key = { it.id }) { chart ->
+                                        QqChartCard(chart, Modifier.width(160.dp)) { model.openQqChart(chart) }
+                                    }
                                 }
                             }
                         }
@@ -530,9 +578,13 @@ internal fun QqHomePage(
                             Box(Modifier.padding(horizontal = itemHorizontalPadding)) {
                                 CloudHomeHeader(tr("recommended_playlists", "推荐歌单"))
                             }
-                            SnappingHomeRow(rowContentPadding, 12.dp) {
-                                items(recommended.take(12), key = { it.id }) { playlist ->
-                                    CloudFeatureCard(playlist.name, playlist.artwork, Modifier.width(142.dp)) { model.openCloudPlaylist(playlist) }
+                            if (recommended.isEmpty()) {
+                                CloudHomeRowSkeleton(itemHorizontalPadding, cardWidth = 142.dp, cardHeight = 180.dp)
+                            } else {
+                                SnappingHomeRow(rowContentPadding, 12.dp) {
+                                    items(recommended.take(12), key = { it.id }) { playlist ->
+                                        CloudFeatureCard(playlist.name, playlist.artwork, Modifier.width(142.dp)) { model.openCloudPlaylist(playlist) }
+                                    }
                                 }
                             }
                         }
@@ -1335,10 +1387,6 @@ private fun lerpFloat(start: Float, end: Float, fraction: Float): Float = start 
 @Composable
 internal fun CloudHomeBannerCard(item: CloudHomeItem, modifier: Modifier = Modifier) {
     val surfaceColor = MiuixTheme.colorScheme.surfaceContainerHigh
-    val tagBackdrop = rememberLayerBackdrop {
-        drawRect(surfaceColor)
-        drawContent()
-    }
     Box(
         modifier
             .clip(RoundedCornerShape(18.dp))
@@ -1346,7 +1394,7 @@ internal fun CloudHomeBannerCard(item: CloudHomeItem, modifier: Modifier = Modif
     ) {
         val badge = item.section.takeIf { it.isNotBlank() }
         val showTitleLine = item.title.isNotBlank() && item.title != badge && item.title.length > 8
-        Box(Modifier.fillMaxSize().layerBackdrop(tagBackdrop)) {
+        Box(Modifier.fillMaxSize()) {
             Artwork(
                 item.artwork,
                 Modifier.fillMaxSize(),
@@ -1385,24 +1433,11 @@ internal fun CloudHomeBannerCard(item: CloudHomeItem, modifier: Modifier = Modif
             val tag = badge ?: item.title.takeIf { it.isNotBlank() && !showTitleLine }
             if (tag == null) return@Row
             val tagShape = RoundedCornerShape(999.dp)
-            val tagBgModifier = if (LocalAdvancedMaterialEnabled.current) {
-                Modifier.drawPlainBackdrop(
-                    backdrop = tagBackdrop,
-                    shape = { tagShape },
-                    effects = {
-                        vibrancy()
-                        backdropBlur(14.dp.toPx())
-                    },
-                    onDrawSurface = { drawRect(Color.Black.copy(alpha = 0.22f)) },
-                )
-            } else {
-                Modifier.background(Color.Black.copy(alpha = 0.50f), tagShape)
-            }
             Box(
                 Modifier
                     .widthIn(max = 112.dp)
                     .clip(tagShape)
-                    .then(tagBgModifier)
+                    .background(Color.Black.copy(alpha = 0.44f), tagShape)
                     .padding(horizontal = 9.dp, vertical = 3.dp),
             ) {
                 Text(
@@ -1441,4 +1476,66 @@ private fun CloudAlbumRow(albums: List<CatalogAlbum>, model: AuraViewModel) {
             }
         }
     }
+}
+
+/** 静态轻量占位：冷启动无快照时先占住固定高度，无逐帧动画，确保滑动流畅。 */
+@Composable
+private fun CloudHomeRowSkeleton(
+    horizontalPadding: Dp,
+    cardWidth: Dp,
+    cardHeight: Dp,
+) {
+    val placeholderColor = MiuixTheme.colorScheme.surfaceContainer.copy(alpha = 0.55f)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = horizontalPadding),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        repeat(3) {
+            Box(
+                modifier = Modifier
+                    .width(cardWidth)
+                    .height(cardHeight)
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(placeholderColor),
+            )
+        }
+    }
+}
+
+@Composable
+private fun CloudHomeListSkeleton(
+    horizontalPadding: Dp,
+    rows: Int,
+) {
+    val placeholderColor = MiuixTheme.colorScheme.surfaceContainer.copy(alpha = 0.55f)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = horizontalPadding),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        repeat(rows) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(54.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(placeholderColor),
+            )
+        }
+    }
+}
+
+@Composable
+private fun CloudHomeBannerSkeleton(aspectRatio: Float) {
+    val placeholderColor = MiuixTheme.colorScheme.surfaceContainer.copy(alpha = 0.55f)
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .aspectRatio(aspectRatio)
+            .clip(RoundedCornerShape(18.dp))
+            .background(placeholderColor),
+    )
 }

@@ -6,7 +6,13 @@ import btm.m.auraplayer.provider.core.ProviderQuality
 import btm.m.auraplayer.provider.core.ProviderSearchRequest
 import btm.m.auraplayer.provider.core.ProviderStream
 import btm.m.auraplayer.provider.core.ProviderTrack
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
+import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URLDecoder
@@ -41,7 +47,8 @@ class KuwoProvider(
             ),
             mapOf("User-Agent" to USER_AGENT, "Referer" to "https://www.kuwo.cn/"),
         )
-        return parseSearch(response.optJSONArray("abslist") ?: JSONArray())
+        val parsed = parseSearch(response.optJSONArray("abslist") ?: JSONArray())
+        return resolveReachableArtworks(parsed)
     }
 
     override suspend fun stream(track: ProviderTrack, quality: ProviderQuality): ProviderStream? {
@@ -73,7 +80,19 @@ class KuwoProvider(
             val title = item.decodedField("NAME").ifBlank { item.decodedField("SONGNAME") }
             if (rid.isBlank() || title.isBlank()) continue
             val artist = item.decodedField("ARTIST").replace(escapedArtistSeparator, "&")
-            val artwork = item.decodedField("web_albumpic_short").ifBlank { item.decodedField("PICPATH") }
+            val albumCover = normalizeArtworkUrl(
+                item.decodedField("web_albumpic_short").ifBlank { item.decodedField("PICPATH") },
+                prefix = "https://img2.kuwo.cn/star/albumcover/",
+            )
+            val artistCover = normalizeArtworkUrl(
+                item.decodedField("web_artistpic_short"),
+                prefix = "https://img1.kuwo.cn/star/starheads/",
+            )
+            val mvCover = normalizeArtworkUrl(
+                item.decodedField("hts_MVPIC"),
+                prefix = "https://img4.kuwo.cn/wmvpic/",
+            )
+            val artwork = albumCover.ifBlank { artistCover }.ifBlank { mvCover }
             val numericId = rid.substringAfterLast('_').takeIf(String::isNotBlank) ?: rid
             add(
                 ProviderTrack(
@@ -86,7 +105,11 @@ class KuwoProvider(
                     album = htmlDecode(item.decodedField("ALBUM")),
                     durationMs = item.optLong("DURATION").coerceAtLeast(0L) * 1000L,
                     artworkUrl = artwork.https(),
-                    metadata = mapOf("rid" to rid),
+                    metadata = buildMap {
+                        put("rid", rid)
+                        if (artistCover.isNotBlank() && artistCover != artwork) put("artistCover", artistCover)
+                        if (mvCover.isNotBlank() && mvCover != artwork) put("mvCover", mvCover)
+                    },
                 ),
             )
         }
@@ -96,6 +119,42 @@ class KuwoProvider(
         val raw = optString(key)
         return runCatching { URLDecoder.decode(raw.replace("+", "%2B"), "UTF-8") }.getOrDefault(raw)
     }
+
+    private fun normalizeArtworkUrl(
+        raw: String,
+        prefix: String = "https://img2.kuwo.cn/star/albumcover/",
+    ): String {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return ""
+        if (trimmed.startsWith("http://", ignoreCase = true) || trimmed.startsWith("https://", ignoreCase = true)) {
+            return trimmed.https()
+        }
+        val clean = trimmed.trimStart('/').let { path ->
+            if (path.startsWith("120/")) "500/" + path.removePrefix("120/") else path
+        }
+        return "$prefix$clean"
+    }
+
+    private suspend fun resolveReachableArtworks(tracks: List<ProviderTrack>): List<ProviderTrack> =
+        coroutineScope {
+            tracks.map { track ->
+                async(Dispatchers.IO) {
+                    val candidates = listOfNotNull(
+                        track.artworkUrl.takeIf(String::isNotBlank),
+                        track.metadata["artistCover"]?.takeIf(String::isNotBlank),
+                        track.metadata["mvCover"]?.takeIf(String::isNotBlank),
+                    ).distinct()
+                    if (candidates.size <= 1) return@async track
+                    val reachable = candidates.firstOrNull { isImageReachable(it) } ?: track.artworkUrl
+                    if (reachable == track.artworkUrl) track else track.copy(artworkUrl = reachable)
+                }
+            }.awaitAll()
+        }
+
+    private fun isImageReachable(url: String): Boolean = runCatching {
+        val req = Request.Builder().url(url).head().build()
+        client.newCall(req).execute().use { it.isSuccessful }
+    }.getOrDefault(false)
 
     companion object {
         const val ID = "kuwo"

@@ -72,6 +72,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
     var restoringLocalLibrary by mutableStateOf(true); private set
     private val selectedFolderStore = btm.m.auraplayer.folderscan.SelectedFolderStore(application)
     private val localCache = LocalLibraryCache(application)
+    private val cloudHomeSnapshotStore = btm.m.auraplayer.data.CloudHomeSnapshotStore(application)
     private var scanGeneration = 0
     private val downloadsDuringScan = linkedMapOf<String, Song>()
     var selectedFolders by mutableStateOf(selectedFolderStore.list()); private set
@@ -184,6 +185,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         llmApiKeyProvider = { app.llmTranslation.apiKeyFor() },
     )
     private var lyricJob: Job? = null
+    private var lyricPublishRetry: Job? = null
     private var lyricKey: String? = null
     private var lyricSessionGenerationKey: String? = null
     private var lyricSessionGeneration = 0L
@@ -285,6 +287,26 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
                     newSongList?.let { qqNewSongs = it }
                     newAlbumList?.let { qqNewAlbums = it }
                     chartList?.let { qqCharts = it }
+                    val qqUserId = qqAccount?.userId ?: 0L
+                    val snapRec = qqRecommended
+                    val snapHot = qqHotPlaylists
+                    val snapSongs = qqNewSongs
+                    val snapAlbums = qqNewAlbums
+                    val snapCharts = qqCharts
+                    val snapBanners = qqPublicBanners
+                    viewModelScope.launch(Dispatchers.IO) {
+                        cloudHomeSnapshotStore.saveQq(
+                            btm.m.auraplayer.data.QqHomeSnapshot(
+                                userId = qqUserId,
+                                recommended = snapRec,
+                                hotPlaylists = snapHot,
+                                newSongs = snapSongs,
+                                newAlbums = snapAlbums,
+                                charts = snapCharts,
+                                publicBanners = snapBanners,
+                            ),
+                        )
+                    }
                 }
             } catch (e: CancellationException) { throw e }
             catch (_: Exception) { if (generation == qqGeneration) qqFailed = true }
@@ -456,6 +478,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
     private var controller: MediaController? = null
     private var transportOverride: Boolean? = null
     private var transportOverrideAt = 0L
+    private var autoRecoverKey: String? = null
     private val knownSongs = mutableMapOf<String, Song>()
     private val artistArtworkCache = mutableStateMapOf<Long, String>()
     private val songArtistCache = mutableMapOf<String, List<SongArtist>>()
@@ -470,6 +493,8 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
             current = player.currentMediaItem?.let(::songFor)
             if (current?.key != lastCurrentKey) {
                 lastCurrentKey = current?.key
+                // 切歌后先把上一首的歌词撤下来，再等新歌词到达时补发。
+                syncSystemStatusLyric()
                 lastRecordedCloudKey = null
                 qualityJob?.cancel()
                 qualitySongKey = null
@@ -495,6 +520,9 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
             loadLyrics(current)
             if (current?.cloud == false) localAudioDetails = (localAudioBase ?: btm.m.auraplayer.playback.AudioDetails()).withFormat(audioFormat)
             playing = player.isPlaying
+            if (playing && current?.key != null) {
+                autoRecoverKey = null
+            }
             current?.takeIf { playing && it.cloud && it.key != lastRecordedCloudKey }?.let { song ->
                 lastRecordedCloudKey = song.key
                 cloudLibrary.recordRecent(song)
@@ -523,7 +551,50 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         override fun onPlayerError(e: PlaybackException) {
+            val failedSong = current?.takeIf { it.cloud && it.title.isNotBlank() }
+            if (failedSong != null && autoRecoverKey != failedSong.key && !sourceSwitching) {
+                autoRecoverKey = failedSong.key
+                autoRecoverCloudPlayback(failedSong)
+                return
+            }
             error = tr("playback_error", "播放失败，请检查文件、网络或歌曲播放权限")
+        }
+    }
+
+    private fun autoRecoverCloudPlayback(song: Song) {
+        viewModelScope.launch {
+            val recovered = runCatching {
+                withTimeout(15_000L) {
+                    app.providers.resolveSource(song, "lossless", preferAlternate = true)
+                        ?: app.providers.resolveSource(song, "standard", preferAlternate = true)
+                }
+            }.getOrNull()
+            val player = controller
+            if (recovered != null && player != null && current?.key == song.key) {
+                val sameTrack = recovered.track.providerId == providerIdOf(song) &&
+                    recovered.track.trackId == providerTrackIdOf(song)
+                val replacement = app.providers.playbackSong(
+                    if (sameTrack) song else app.providers.toSong(recovered.track),
+                    recovered.stream,
+                )
+                knownSongs[replacement.key] = replacement
+                val index = player.currentMediaItemIndex
+                if (index >= 0) {
+                    val pos = player.currentPosition.coerceAtLeast(0L)
+                    player.stop()
+                    player.replaceMediaItem(index, mediaItem(replacement))
+                    if (pos > 0L) player.seekTo(index, pos)
+                    player.prepare()
+                    transportOverride = true
+                    transportOverrideAt = android.os.SystemClock.elapsedRealtime()
+                    playbackRequested = true
+                    player.play()
+                    return@launch
+                }
+            }
+            if (current?.key == song.key) {
+                error = tr("playback_error", "播放失败，请检查文件、网络或歌曲播放权限")
+            }
         }
     }
     private val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
@@ -532,6 +603,9 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
     init {
+        // 冷启动时没人调 refreshLibrary()，hasPermission 会一直是 false，
+        // 首页每次都弹「授权读取音乐」。这里先按系统真实状态初始化一次。
+        refreshPermissionState()
         app.contentResolver.registerContentObserver(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, true, observer)
         future.addListener({
             runCatching { future.get() }.onSuccess { controller = it; it.addListener(listener); listener.onEvents(it, Player.Events(androidx.media3.common.FlagSet.Builder().build())) }
@@ -570,6 +644,54 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         restoreAccount()
+        if (cloudEnabled) {
+            viewModelScope.launch {
+                val (neteaseSnap, qqSnap) = withContext(Dispatchers.IO) {
+                    cloudHomeSnapshotStore.loadNetease() to cloudHomeSnapshotStore.loadQq()
+                }
+                if (neteaseSnap != null &&
+                    cloudHomeItems.isEmpty() &&
+                    cloudRecommendedPlaylists.isEmpty() &&
+                    cloudHomeLoadedAtMs == 0L
+                ) {
+                    val activeId = account?.userId ?: 0L
+                    if (neteaseSnap.userId == 0L || activeId == 0L || neteaseSnap.userId == activeId) {
+                        cloudHomeItems = neteaseSnap.homeItems
+                        if (neteaseSnap.discoverAlbums.isNotEmpty()) cloudDiscoverAlbums = neteaseSnap.discoverAlbums
+                        cloudRecommendedPlaylists = neteaseSnap.recommendedPlaylists
+                        cloudFollowedAlbums = neteaseSnap.followedAlbums
+                        cloudPublicBanners = neteaseSnap.publicBanners
+                        if (neteaseSnap.recentSongs.isNotEmpty()) {
+                            cloudRecentSongs = neteaseSnap.recentSongs
+                            knownSongs.putAll(neteaseSnap.recentSongs.associateBy { it.key })
+                        }
+                        if (neteaseSnap.dailySongs.isNotEmpty()) {
+                            cloudDailySongs = neteaseSnap.dailySongs
+                            knownSongs.putAll(neteaseSnap.dailySongs.associateBy { it.key })
+                        }
+                    }
+                }
+                if (qqSnap != null &&
+                    qqRecommended.isEmpty() &&
+                    qqHotPlaylists.isEmpty() &&
+                    qqNewSongs.isEmpty() &&
+                    qqCharts.isEmpty()
+                ) {
+                    val activeQqId = qqAccount?.userId ?: 0L
+                    if (qqSnap.userId == 0L || activeQqId == 0L || qqSnap.userId == activeQqId) {
+                        qqRecommended = qqSnap.recommended
+                        qqHotPlaylists = qqSnap.hotPlaylists
+                        qqNewSongs = qqSnap.newSongs
+                        qqNewAlbums = qqSnap.newAlbums
+                        qqCharts = qqSnap.charts
+                        qqPublicBanners = qqSnap.publicBanners
+                        if (qqSnap.newSongs.isNotEmpty()) {
+                            knownSongs.putAll(qqSnap.newSongs.associateBy { it.key })
+                        }
+                    }
+                }
+            }
+        }
         downloadsPreferences.registerOnSharedPreferenceChangeListener(downloadsListener)
         viewModelScope.launch {
             app.llmTranslation.revision.drop(1).collect {
@@ -740,12 +862,17 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         if (before.whitelist != after.whitelist || before.blacklist != after.blacklist || before.filenameBlockRules != after.filenameBlockRules ||
             before.durationFilter != after.durationFilter || before.minimumSeconds != after.minimumSeconds) refreshLibrary(debounce = true)
     }
+    /// 只同步权限状态，不触发扫描。从系统设置返回、冷启动时调用。
+    fun refreshPermissionState() {
+        hasPermission = ContextCompat.checkSelfPermission(app, Manifest.permission.READ_MEDIA_AUDIO) == PackageManager.PERMISSION_GRANTED
+    }
+
     fun refreshLibrary(
         debounce: Boolean = false,
         preserveCachedOnEmpty: Boolean = false,
         onComplete: ((Int) -> Unit)? = null,
     ) {
-        hasPermission = ContextCompat.checkSelfPermission(app, Manifest.permission.READ_MEDIA_AUDIO) == PackageManager.PERMISSION_GRANTED
+        refreshPermissionState()
         scanJob?.cancel()
         val generation = ++scanGeneration
         downloadsDuringScan.clear()
@@ -1071,6 +1198,8 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
                     hasDualTranslationSources = resolved.hasDualTranslationSources
                     lyrics = resolved.select(lyricTranslationSource)
                     if (lyrics.isNotEmpty()) lyricsLoading = false
+                    // 歌词一变就推给系统媒体会话；不依赖界面组合，锁屏/后台同样有效。
+                    syncSystemStatusLyric()
                 }
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) { android.util.Log.w("AuraLyrics", "Lyrics lookup failed", e) }
@@ -1080,11 +1209,13 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
     fun lyricsOptions(translation: Boolean, pronunciation: Boolean) {
         showTranslation = translation; showPronunciation = pronunciation
         playbackPreferences.translation = translation; playbackPreferences.pronunciation = pronunciation
+        syncSystemStatusLyric()
     }
     fun changeLyricTranslationSource(source: btm.m.auraplayer.playback.LyricTranslationSource) {
         lyricTranslationSource = source
         playbackPreferences.translationSource = source
         resolvedLyricsVariant?.let { lyrics = it.select(source) }
+        syncSystemStatusLyric()
         btm.m.auraplayer.playback.PlaybackService.activeInstance?.refreshLyricon()
     }
 
@@ -1092,17 +1223,35 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         config: btm.m.auraplayer.playback.StatusBarLyricConfig = app.statusLyric.state.value,
     ) {
         val song = current ?: return
-        val service = btm.m.auraplayer.playback.PlaybackService.activeInstance ?: return
+        val service = btm.m.auraplayer.playback.PlaybackService.activeInstance
+        if (service == null) {
+            // 冷启动时歌词常常先到、播放服务还没创建；这里放弃就会永久丢歌词，重试几秒。
+            if (lyricPublishRetry?.isActive != true) {
+                lyricPublishRetry = viewModelScope.launch {
+                    repeat(20) {
+                        delay(250)
+                        if (btm.m.auraplayer.playback.PlaybackService.activeInstance != null) {
+                            syncSystemStatusLyric()
+                            return@launch
+                        }
+                    }
+                    android.util.Log.w("ClioSystemLyric", "playback service unavailable; lyricInfo skipped")
+                }
+            }
+            return
+        }
         if (lyricSessionGenerationKey != song.key) {
             lyricSessionGenerationKey = song.key
             lyricSessionGeneration++
         }
-        val visible = config.enabled && (!config.onlyWhenPlaying || playbackRequested)
-        val lyricInfo = if (visible) {
+        // 系统媒体面板（通知栏 / 媒体空间 / 锁屏）的歌词来自 MediaSession 的 lyricInfo，
+        // 与「状态栏歌词（词幕 / Lyricon）」是两条独立通路。媒体面板只要求有歌词就发布，
+        // 不能挂在词幕开关上，否则开关默认关闭时媒体面板只剩歌名。
+        val lyricInfo = if (lyrics.isNotEmpty()) {
             btm.m.auraplayer.playback.ColorOsLyrics.buildLyricInfo(
                 song = song,
                 lines = lyrics,
-                showTranslation = config.showTranslation && showTranslation,
+                showTranslation = showTranslation,
                 sessionGeneration = lyricSessionGeneration,
             )
         } else {
@@ -1178,7 +1327,17 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }.orEmpty()
             try {
-                val fetched = if (song.isQq) app.qq.qualityDetails(song.qqMid()) else app.api.qualityDetails(song.id)
+                val fetched = when {
+                    song.isQq -> app.qq.qualityDetails(song.qqMid())
+                    song.isAdditionalProvider -> listOf(
+                        btm.m.auraplayer.playback.CloudQuality(btm.m.auraplayer.playback.StreamQuality.STANDARD, btm.m.auraplayer.playback.AudioDetails(codec = "mp3", sampleRate = 44_100, bitrate = 128_000)),
+                        btm.m.auraplayer.playback.CloudQuality(btm.m.auraplayer.playback.StreamQuality.HIGHER, btm.m.auraplayer.playback.AudioDetails(codec = "mp3", sampleRate = 44_100, bitrate = 192_000)),
+                        btm.m.auraplayer.playback.CloudQuality(btm.m.auraplayer.playback.StreamQuality.HIGH, btm.m.auraplayer.playback.AudioDetails(codec = "mp3", sampleRate = 44_100, bitrate = 320_000)),
+                        btm.m.auraplayer.playback.CloudQuality(btm.m.auraplayer.playback.StreamQuality.LOSSLESS, btm.m.auraplayer.playback.AudioDetails(codec = "flac", sampleRate = 44_100, bitrate = 900_000)),
+                        btm.m.auraplayer.playback.CloudQuality(btm.m.auraplayer.playback.StreamQuality.HIRES, btm.m.auraplayer.playback.AudioDetails(codec = "flac", sampleRate = 96_000, bitrate = 2_000_000)),
+                    )
+                    else -> app.api.qualityDetails(song.id)
+                }
                 // The stream endpoint can already have resolved a usable level while
                 // detail returns no catalogue (this is common for guest/DRM tracks).
                 val levels = if (fetched.isNotEmpty()) fetched else streamFallback
@@ -1220,18 +1379,32 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         if (player == null) return
         activeSong?.let { active ->
             if (active.isQq) btm.m.auraplayer.playback.PlaybackStreams.qqRecords.remove(active.qqMid())
+            else if (active.isAdditionalProvider) btm.m.auraplayer.playback.PlaybackStreams.providerRecords.remove("${active.provider}:${providerTrackIdOf(active)}")
             else if (active.netease) btm.m.auraplayer.playback.PlaybackStreams.records.remove(active.id)
             streamInfo = null
         }
         val index = player.currentMediaItemIndex
-        val pos = player.currentPosition
-        val resume = player.playWhenReady
-        // Replace cloud URIs so ExoPlayer resolves the newly requested level, preserving queue/time.
-        val items = (0 until player.mediaItemCount).map { i ->
-            val itemSong = songFor(player.getMediaItemAt(i))
-            mediaItem(itemSong, manualQuality = itemSong.isQq == activeIsQq, qualityOverride = if (itemSong.isQq == activeIsQq) value else null)
+        val pos = player.currentPosition.coerceAtLeast(0L)
+        val resume = player.playWhenReady || playbackRequested
+        if (index in 0 until player.mediaItemCount) {
+            // 先停止当前加载/解码，避免在同 mediaId 上带进度切源导致播放器卡在缓冲态
+            player.stop()
+            for (i in 0 until player.mediaItemCount) {
+                val itemSong = songFor(player.getMediaItemAt(i))
+                if (itemSong.isQq == activeIsQq) {
+                    player.replaceMediaItem(
+                        i,
+                        mediaItem(itemSong, manualQuality = true, qualityOverride = value),
+                    )
+                }
+            }
+            if (pos > 0L) player.seekTo(index, pos)
+            player.prepare()
+            transportOverride = resume
+            transportOverrideAt = android.os.SystemClock.elapsedRealtime()
+            playbackRequested = resume
+            if (resume) player.play() else player.pause()
         }
-        if (items.isNotEmpty()) { player.setMediaItems(items, index.coerceIn(items.indices), pos); player.prepare(); player.playWhenReady = resume }
     }
     fun changeNeteaseQuality(value: btm.m.auraplayer.playback.StreamQuality) {
         if (neteaseQuality == value) return
@@ -1257,12 +1430,21 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
                 else if (active.netease) btm.m.auraplayer.playback.PlaybackStreams.records.remove(active.id)
                 streamInfo = null
             }
-            val pos = player.currentPosition
-            val resume = player.playWhenReady
-            val items = (0 until player.mediaItemCount).map { i -> mediaItem(songFor(player.getMediaItemAt(i))) }
-            player.setMediaItems(items, index.coerceIn(items.indices), pos)
+            val pos = player.currentPosition.coerceAtLeast(0L)
+            val resume = player.playWhenReady || playbackRequested
+            player.stop()
+            for (i in 0 until player.mediaItemCount) {
+                val itemSong = songFor(player.getMediaItemAt(i))
+                if (itemSong.cloud && itemSong.isQq == targetIsQq) {
+                    player.replaceMediaItem(i, mediaItem(itemSong, qualityOverride = value))
+                }
+            }
+            if (pos > 0L) player.seekTo(index, pos)
             player.prepare()
-            player.playWhenReady = resume
+            transportOverride = resume
+            transportOverrideAt = android.os.SystemClock.elapsedRealtime()
+            playbackRequested = resume
+            if (resume) player.play() else player.pause()
         } else {
             for (i in 0 until player.mediaItemCount) {
                 val itemSong = songFor(player.getMediaItemAt(i))
@@ -3273,6 +3455,30 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
                     ensureActive()
                     cloudRecommendedPlaylists = playlists.map { item ->
                         covers[item.id]?.takeIf(String::isNotBlank)?.let { item.copy(artwork = it) } ?: item
+                    }
+                    if (!cloudHomeFailed) {
+                        val snapUserId = user?.userId ?: 0L
+                        val snapHome = cloudHomeItems
+                        val snapAlbums = cloudDiscoverAlbums
+                        val snapRec = cloudRecommendedPlaylists
+                        val snapFollowed = cloudFollowedAlbums
+                        val snapBanners = cloudPublicBanners
+                        val snapRecent = cloudRecentSongs
+                        val snapDaily = cloudDailySongs
+                        viewModelScope.launch(Dispatchers.IO) {
+                            cloudHomeSnapshotStore.saveNetease(
+                                btm.m.auraplayer.data.NeteaseHomeSnapshot(
+                                    userId = snapUserId,
+                                    homeItems = snapHome,
+                                    discoverAlbums = snapAlbums,
+                                    recommendedPlaylists = snapRec,
+                                    followedAlbums = snapFollowed,
+                                    publicBanners = snapBanners,
+                                    recentSongs = snapRecent,
+                                    dailySongs = snapDaily,
+                                ),
+                            )
+                        }
                     }
                     if (homeChartPreviews.isNotEmpty()) {
                         cloudHomeCharts = cloudHomeCharts.map { chart ->

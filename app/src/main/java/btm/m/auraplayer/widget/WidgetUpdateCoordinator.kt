@@ -104,14 +104,20 @@ internal object WidgetUpdateCoordinator {
         val currentUri = snapshot.current?.artworkUri.orEmpty()
         val currentArtwork = loadArtworkBitmap(context, currentUri, targetSizePx = 400)
         val seed = resolveSeed(currentUri, currentArtwork, useOklab)
-        val themeColors = WidgetThemeEngine.resolveThemeColors(
-            config = nowPlayingConfig,
-            appDark = appDark,
-            seedArgb = seed,
-            isPlaying = snapshot.isPlaying,
-            useOklab = useOklab,
-            paletteIndex = paletteIndex,
-        )
+        // 有封面时背景是「封面模糊 + 压暗」的深色底，配色必须跟着走深色玻璃，
+        // 否则浅色主题的黑字会糊在暗背景上。
+        val themeColors = if (currentArtwork != null) {
+            WidgetThemeEngine.darkGlassColors()
+        } else {
+            WidgetThemeEngine.resolveThemeColors(
+                config = nowPlayingConfig,
+                appDark = appDark,
+                seedArgb = seed,
+                isPlaying = snapshot.isPlaying,
+                useOklab = useOklab,
+                paletteIndex = paletteIndex,
+            )
+        }
 
         val needsUpcomingArt = activePlayerGroups.any { (spec, ids) ->
             ids.any { id ->
@@ -238,25 +244,33 @@ internal object WidgetUpdateCoordinator {
             WidgetLayoutTier.SIZE_4X3 -> 220 to 176
             WidgetLayoutTier.SIZE_4X4 -> 220 to 220
         }
-        val bgBitmap = WidgetThemeEngine.renderThemeBackgroundBitmap(
-            widthPx = bgW,
-            heightPx = bgH,
-            artwork = currentArtwork,
-            config = config,
-            advancedMaterial = advancedMaterial,
-            appDark = appDark,
-            seedArgb = seedArgb,
-            useOklab = useOklab,
-            paletteIndex = paletteIndex,
-        )
+        val bgBitmap = if (currentArtwork != null) {
+            WidgetThemeEngine.renderBlurredArtworkBackground(
+                widthPx = bgW,
+                heightPx = bgH,
+                artwork = currentArtwork,
+            )
+        } else {
+            WidgetThemeEngine.renderThemeBackgroundBitmap(
+                widthPx = bgW,
+                heightPx = bgH,
+                artwork = null,
+                config = config,
+                advancedMaterial = advancedMaterial,
+                appDark = appDark,
+                seedArgb = seedArgb,
+                useOklab = useOklab,
+                paletteIndex = paletteIndex,
+            )
+        }
         views.setImageViewBitmap(R.id.widget_bg_image, bgBitmap)
 
         val coverBitmap = when (tier) {
             WidgetLayoutTier.SIZE_2X2 -> WidgetThemeEngine.renderRoundedCoverBitmap(
                 artwork = currentArtwork,
-                widthPx = 220,
-                heightPx = 152,
-                cornerRadiusPx = colors.coverCornerDp * (220f / 140f),
+                widthPx = 180,
+                heightPx = 180,
+                cornerRadiusPx = colors.coverCornerDp * (180f / 56f),
                 placeholderBg = colors.placeholderBgColor,
                 placeholderIconColor = colors.placeholderIconColor,
                 brandDrawable = brandDrawable,
@@ -315,10 +329,7 @@ internal object WidgetUpdateCoordinator {
         views.setOnClickPendingIntent(R.id.widget_meta_click, openPlayerIntent)
         views.setOnClickPendingIntent(R.id.widget_cover, openPlayerIntent)
 
-        if (tier == WidgetLayoutTier.SIZE_2X2) {
-            views.setContentDescription(R.id.widget_content, "$title - $artist")
-            return views
-        }
+        views.setContentDescription(R.id.widget_content, "$title - $artist")
 
         bindTransportControls(
             context = context,
@@ -329,6 +340,8 @@ internal object WidgetUpdateCoordinator {
             config = config,
             openPlayerIntent = openPlayerIntent,
             lang = lang,
+            // 2x2 面积小，图标裸浮在封面上会显得廉价，固定给一层容器底。
+            forceButtonContainers = tier == WidgetLayoutTier.SIZE_2X2,
         )
 
         if (tier == WidgetLayoutTier.SIZE_4X3 || tier == WidgetLayoutTier.SIZE_4X4) {
@@ -473,40 +486,42 @@ internal object WidgetUpdateCoordinator {
         config: NowPlayingConfig,
         openPlayerIntent: PendingIntent,
         lang: String,
+        forceButtonContainers: Boolean = false,
     ) {
-        if (colors.usesButtonContainers) {
-            val secondaryShapeRes = if (config.theme == PlayerTheme.MATERIAL) {
-                R.drawable.widget_btn_squircle
-            } else {
-                R.drawable.widget_btn_circle
-            }
-            val playShapeRes = when {
-                (config.theme == PlayerTheme.MATERIAL || config.theme == PlayerTheme.ONE) && !isPlaying -> {
-                    R.drawable.widget_btn_squircle
-                }
-                else -> R.drawable.widget_btn_pill
-            }
+        if (colors.usesButtonContainers || forceButtonContainers) {
+            // 半透明玻璃底固定用白色（浅色卡片上染黑会发灰、发浊），
+            // 只有图标颜色跟随背景明暗，保证对比度。
+            val glassTint = 0xFFFFFFFF.toInt()
+            val glassIcon = if (colors.isDarkSurface) 0xFFFFFFFF.toInt() else 0xE6000000.toInt()
+            val glassIconMuted = if (colors.isDarkSurface) 0xE6FFFFFF.toInt() else 0xB3000000.toInt()
 
             views.setViewVisibility(R.id.widget_btn_prev_bg, View.VISIBLE)
             views.setViewVisibility(R.id.widget_btn_next_bg, View.VISIBLE)
             views.setViewVisibility(R.id.widget_btn_play_bg, View.VISIBLE)
 
-            views.setImageViewResource(R.id.widget_btn_prev_bg, secondaryShapeRes)
-            views.setImageViewResource(R.id.widget_btn_next_bg, secondaryShapeRes)
-            views.setImageViewResource(R.id.widget_btn_play_bg, playShapeRes)
+            views.setImageViewResource(R.id.widget_btn_prev_bg, R.drawable.widget_btn_glass)
+            views.setImageViewResource(R.id.widget_btn_next_bg, R.drawable.widget_btn_glass)
+            views.setImageViewResource(R.id.widget_btn_play_bg, R.drawable.widget_btn_glass_play)
 
-            views.setColorStateList(R.id.widget_btn_prev_bg, "setImageTintList", ColorStateList.valueOf(colors.secondaryBgColor))
-            views.setColorStateList(R.id.widget_btn_next_bg, "setImageTintList", ColorStateList.valueOf(colors.secondaryBgColor))
-            views.setColorStateList(R.id.widget_btn_play_bg, "setImageTintList", ColorStateList.valueOf(colors.playBgColor))
+            views.setColorStateList(R.id.widget_btn_prev_bg, "setImageTintList", ColorStateList.valueOf(glassTint))
+            views.setColorStateList(R.id.widget_btn_next_bg, "setImageTintList", ColorStateList.valueOf(glassTint))
+            views.setColorStateList(R.id.widget_btn_play_bg, "setImageTintList", ColorStateList.valueOf(glassTint))
+
+            views.setColorStateList(R.id.widget_btn_prev_icon, "setImageTintList", ColorStateList.valueOf(glassIconMuted))
+            views.setColorStateList(R.id.widget_btn_next_icon, "setImageTintList", ColorStateList.valueOf(glassIconMuted))
+            views.setColorStateList(R.id.widget_btn_play_icon, "setImageTintList", ColorStateList.valueOf(glassIcon))
         } else {
             views.setViewVisibility(R.id.widget_btn_prev_bg, View.GONE)
             views.setViewVisibility(R.id.widget_btn_play_bg, View.GONE)
             views.setViewVisibility(R.id.widget_btn_next_bg, View.GONE)
         }
 
-        views.setColorStateList(R.id.widget_btn_prev_icon, "setImageTintList", ColorStateList.valueOf(colors.secondaryIconColor))
-        views.setColorStateList(R.id.widget_btn_next_icon, "setImageTintList", ColorStateList.valueOf(colors.secondaryIconColor))
-        views.setColorStateList(R.id.widget_btn_play_icon, "setImageTintList", ColorStateList.valueOf(colors.playIconColor))
+        if (!(colors.usesButtonContainers || forceButtonContainers)) {
+            // 裸图标模式（无容器底的透明主题）沿用主题色。
+            views.setColorStateList(R.id.widget_btn_prev_icon, "setImageTintList", ColorStateList.valueOf(colors.secondaryIconColor))
+            views.setColorStateList(R.id.widget_btn_next_icon, "setImageTintList", ColorStateList.valueOf(colors.secondaryIconColor))
+            views.setColorStateList(R.id.widget_btn_play_icon, "setImageTintList", ColorStateList.valueOf(colors.playIconColor))
+        }
 
         views.setImageViewResource(
             R.id.widget_btn_play_icon,
