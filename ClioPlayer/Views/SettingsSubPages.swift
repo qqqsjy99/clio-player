@@ -1111,7 +1111,7 @@ struct AudioEffectsSettingsView: View {
     }
 }
 
-// MARK: - 音频（淡入淡出 / AuraMix / 倍速 / 上一首行为 / 混音 / 防爆音）
+// MARK: - 音频（淡入淡出 / 智能混音 / 倍速 / 上一首行为 / 混音 / 防爆音）
 struct AudioSettingsView: View {
     @EnvironmentObject var appState: AppState
 
@@ -1130,7 +1130,7 @@ struct AudioSettingsView: View {
                     if appState.settings.fadeEnabled {
                         Divider().padding(.leading, 16)
                         switchRow(
-                            title: "AuraMix 自动计算衔接时长",
+                            title: "智能混音自动计算衔接时长",
                             isOn: Binding(
                                 get: { appState.settings.auraMixAutoCrossfade },
                                 set: { v in appState.updateSettings { $0.auraMixAutoCrossfade = v } }
