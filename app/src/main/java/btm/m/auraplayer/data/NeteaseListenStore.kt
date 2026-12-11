@@ -27,8 +27,8 @@ data class NeteaseListenRecord(
 )
 
 /**
- * Persists NetEase tracks listened inside Aura Player so listening reports immediately
- * combine official NetEase client history with Aura Player playback without waiting for
+ * Persists NetEase tracks listened inside Clio Player so listening reports immediately
+ * combine official NetEase client history with Clio Player playback without waiting for
  * server aggregation delays.
  */
 class NeteaseListenStore(private val storageFile: File) {

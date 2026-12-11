@@ -65,7 +65,7 @@ internal fun generateSoundPresetFileName(
     val stamp = SimpleDateFormat("yyyyMMddHHmmss", Locale.ROOT).format(Date(timestampMs))
     val normalizedDigits = ((randomDigits % 10000) + 10000) % 10000
     val ext = extension.trimStart('.').ifBlank { "json" }
-    return "AuraSoundPreset_${stamp}_${String.format(Locale.ROOT, "%04d", normalizedDigits)}.$ext"
+    return "ClioSoundPreset_${stamp}_${String.format(Locale.ROOT, "%04d", normalizedDigits)}.$ext"
 }
 
 internal fun presetName(p: DspPreset): String = when (p.id) {

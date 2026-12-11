@@ -734,7 +734,7 @@ internal fun PlaylistToolbarMenu(
         ),
     )
     Box {
-        GlassToolbarIconButton(AuraMoreHorizontalIcon, tr("more", "更多")) {
+        GlassToolbarIconButton(ClioMoreHorizontalIcon, tr("more", "更多")) {
             if (pendingAction == null) {
                 if (menuOpen) dismiss() else menuOpen = true
             }

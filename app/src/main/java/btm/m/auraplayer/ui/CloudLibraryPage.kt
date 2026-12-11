@@ -412,7 +412,7 @@ private fun CloudPlaylistRow(model: AuraViewModel, playlist: CloudLibraryPlaylis
             DropdownEntry(listOf(DropdownItem(tr("rename", "重命名"), onClick = onRename), DropdownItem(tr("delete", "删除"), onClick = onDelete))),
             LocalToolbarBackdrop.current,
         ) {
-            Image(AuraMoreHorizontalIcon, tr("more", "更多"), Modifier.size(22.dp), colorFilter = ColorFilter.tint(MiuixTheme.colorScheme.onSurfaceVariantSummary))
+            Image(ClioMoreHorizontalIcon, tr("more", "更多"), Modifier.size(22.dp), colorFilter = ColorFilter.tint(MiuixTheme.colorScheme.onSurfaceVariantSummary))
         }
     }
 }

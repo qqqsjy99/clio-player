@@ -482,7 +482,7 @@ private fun HomeOrderCardRow(
                 contentAlignment = Alignment.CenterStart,
             ) {
                 Image(
-                    imageVector = AuraDragHandleIcon,
+                    imageVector = ClioDragHandleIcon,
                     contentDescription = null,
                     modifier = Modifier.size(20.dp),
                     colorFilter = ColorFilter.tint(MiuixTheme.colorScheme.onSurfaceVariantSummary),

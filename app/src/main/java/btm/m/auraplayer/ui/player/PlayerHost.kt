@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 package btm.m.auraplayer.ui.player
 
-import btm.m.auraplayer.ui.AuraMoreHorizontalIcon
+import btm.m.auraplayer.ui.ClioMoreHorizontalIcon
 import android.media.AudioManager
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -2996,7 +2996,7 @@ private fun PlayerMoreActionButton(
                 val ink = LocalPlayerSurfaceStyle.current.activeInk
                 Box(Modifier.size(46.dp * .85f * .92f).playerMenuMaterial(miuixBackdrop, menuTint, 50.dp)) {
                     Image(
-                        AuraMoreHorizontalIcon,
+                        ClioMoreHorizontalIcon,
                         tr("more", "更多"),
                         Modifier.align(Alignment.Center).size(24.dp * PlayerIconScale * .92f),
                         colorFilter = ColorFilter.tint(ink),

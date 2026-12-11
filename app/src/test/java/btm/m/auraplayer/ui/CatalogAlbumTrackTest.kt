@@ -160,9 +160,9 @@ class CatalogAlbumTrackTest {
 
     @Test
     fun horizontalMoreIconHasThreeDots() {
-        assertEquals(24f, AuraMoreHorizontalIcon.viewportWidth, .001f)
-        assertEquals(24f, AuraMoreHorizontalIcon.viewportHeight, .001f)
-        assertEquals(3, AuraMoreHorizontalIcon.root.size)
+        assertEquals(24f, ClioMoreHorizontalIcon.viewportWidth, .001f)
+        assertEquals(24f, ClioMoreHorizontalIcon.viewportHeight, .001f)
+        assertEquals(3, ClioMoreHorizontalIcon.root.size)
     }
 
     @Test

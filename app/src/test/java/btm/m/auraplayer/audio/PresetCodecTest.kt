@@ -68,9 +68,9 @@ class PresetCodecTest {
     }
     @Test fun soundPresetExportFileNameFollowsTimestampAndRandomDigitsTemplate() {
         val defaultName = generateSoundPresetFileName()
-        assertTrue(Regex("^AuraSoundPreset_\\d{14}_\\d{4}\\.json$").matches(defaultName))
+        assertTrue(Regex("^ClioSoundPreset_\\d{14}_\\d{4}\\.json$").matches(defaultName))
         val customPng = generateSoundPresetFileName(extension = "png", randomDigits = 42)
-        assertTrue(Regex("^AuraSoundPreset_\\d{14}_0042\\.png$").matches(customPng))
+        assertTrue(Regex("^ClioSoundPreset_\\d{14}_0042\\.png$").matches(customPng))
     }
 
     @Test fun effectsStateCodecDefaultsAndRoundTripsNativePreviousBehavior() {

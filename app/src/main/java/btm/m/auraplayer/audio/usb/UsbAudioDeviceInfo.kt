@@ -1,7 +1,7 @@
 /*
  * Adapted from decent-player (https://github.com/Ma145/decent-player)
  * Copyright (c) 2026 Marcelo Silva — MIT License
- * Modified for Aura Player (btm.m.auraplayer): UAC1/UAC2 Feature Unit (0x06) parsing,
+ * Modified for Clio Player (btm.m.auraplayer): UAC1/UAC2 Feature Unit (0x06) parsing,
  * playback topology tracing, and hardware volume metadata.
  */
 

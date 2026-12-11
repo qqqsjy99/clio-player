@@ -45,7 +45,7 @@ data class AuraSingUiState(
 }
 
 /**
- * Coordinates Aura Sing state, HTDemucs stem separation jobs, real-time PCM vocal/instrumental mixing,
+ * Coordinates Clio Sing state, HTDemucs stem separation jobs, real-time PCM vocal/instrumental mixing,
  * and dual OutputWaveform taps for real-time separated Vocal and Instrument spectrum rendering.
  */
 class AuraSingEngine(private val app: AuraApplication) {
@@ -248,7 +248,7 @@ class AuraSingEngine(private val app: AuraApplication) {
 
     /**
      * Called inside ExoPlayer's audio thread (`ProcessingAudioSink`) before EQ/DSP processing.
-     * Mutates [chunk] in-place when Aura Sing is active and separated stems are ready for the track,
+     * Mutates [chunk] in-place when Clio Sing is active and separated stems are ready for the track,
      * and feeds real-time separated Vocal and Instrument PCM streams into [vocalWaveform] and [instrumentWaveform].
      */
     fun processAudioChunk(

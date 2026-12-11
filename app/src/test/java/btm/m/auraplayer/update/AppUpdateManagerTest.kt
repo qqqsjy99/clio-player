@@ -8,21 +8,21 @@ import org.junit.Test
 
 class AppUpdateManagerTest {
     @Test
-    fun parseUpdateInfoReadsAuraPlayerSchema() {
+    fun parseUpdateInfoReadsClioPlayerSchema() {
         val raw = """
             {
               "VersionCode": 1000039,
               "VersionName": "1.0.0",
-              "ReleaseNoteURL": "https://coldp.github.io/AuraPlayer/RELEASE_NOTES_1.0.0.md",
-              "APKURL": "https://github.com/ColdP/AuraPlayer/releases/download/v1.0.0/AuraPlayer-v1.0.0.apk",
+              "ReleaseNoteURL": "https://coldp.github.io/ClioPlayer/RELEASE_NOTES_1.0.0.md",
+              "APKURL": "https://github.com/ColdP/ClioPlayer/releases/download/v1.0.0/ClioPlayer-v1.0.0.apk",
               "APKSize": 16849863
             }
         """.trimIndent()
         val parsed = AppUpdateManager.parseUpdateInfo(raw)
         assertEquals(1000039L, parsed.versionCode)
         assertEquals("1.0.0", parsed.versionName)
-        assertEquals("https://coldp.github.io/AuraPlayer/RELEASE_NOTES_1.0.0.md", parsed.releaseNoteUrl)
-        assertEquals("https://github.com/ColdP/AuraPlayer/releases/download/v1.0.0/AuraPlayer-v1.0.0.apk", parsed.apkUrl)
+        assertEquals("https://coldp.github.io/ClioPlayer/RELEASE_NOTES_1.0.0.md", parsed.releaseNoteUrl)
+        assertEquals("https://github.com/ColdP/ClioPlayer/releases/download/v1.0.0/ClioPlayer-v1.0.0.apk", parsed.apkUrl)
         assertEquals(16849863L, parsed.apkSize)
     }
 

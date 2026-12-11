@@ -300,7 +300,7 @@ fun LlmTranslationCachePage(
                                 onClick = {
                                     pendingZipExport = entries.filter { it.cacheKey in selectedKeys }
                                     val stamp = SimpleDateFormat("yyyyMMddHHmm", Locale.US).format(Date())
-                                    zipExporter.launch("AuraPlayer_Translations_$stamp.zip")
+                                    zipExporter.launch("ClioPlayer_Translations_$stamp.zip")
                                 },
                             ) {
                                 Icon(

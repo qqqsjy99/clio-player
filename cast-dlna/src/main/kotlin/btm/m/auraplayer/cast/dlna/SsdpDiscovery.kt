@@ -63,7 +63,7 @@ class SsdpDiscovery(
     }
 
     companion object {
-        private const val USER_AGENT = "AuraPlayer-DLNA/1.0 UPnP/1.1"
+        private const val USER_AGENT = "ClioPlayer-DLNA/1.0 UPnP/1.1"
 
         internal fun parseHeaders(raw: String): Map<String, String> = raw.lineSequence()
             .drop(1)

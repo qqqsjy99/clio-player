@@ -48,11 +48,11 @@ internal object WidgetUpdateCoordinator {
     )
 
     private val playerProviderSpecs = listOf(
-        PlayerProviderSpec(AuraPlayerWidget2x2Provider::class.java, WidgetLayoutTier.SIZE_2X2),
-        PlayerProviderSpec(AuraPlayerWidget4x1Provider::class.java, WidgetLayoutTier.SIZE_4X1),
-        PlayerProviderSpec(AuraPlayerWidgetProvider::class.java, WidgetLayoutTier.SIZE_4X2),
-        PlayerProviderSpec(AuraPlayerWidget4x3Provider::class.java, WidgetLayoutTier.SIZE_4X3),
-        PlayerProviderSpec(AuraPlayerWidget4x4Provider::class.java, WidgetLayoutTier.SIZE_4X4),
+        PlayerProviderSpec(ClioPlayerWidget2x2Provider::class.java, WidgetLayoutTier.SIZE_2X2),
+        PlayerProviderSpec(ClioPlayerWidget4x1Provider::class.java, WidgetLayoutTier.SIZE_4X1),
+        PlayerProviderSpec(ClioPlayerWidgetProvider::class.java, WidgetLayoutTier.SIZE_4X2),
+        PlayerProviderSpec(ClioPlayerWidget4x3Provider::class.java, WidgetLayoutTier.SIZE_4X3),
+        PlayerProviderSpec(ClioPlayerWidget4x4Provider::class.java, WidgetLayoutTier.SIZE_4X4),
     )
 
     init {
@@ -143,7 +143,7 @@ internal object WidgetUpdateCoordinator {
             emptyList()
         }
 
-        val brandDrawable = ContextCompat.getDrawable(context, R.drawable.ic_aura)
+        val brandDrawable = ContextCompat.getDrawable(context, R.drawable.ic_clio)
 
         if (activePlayerGroups.isNotEmpty()) {
             val tierViewsCache = HashMap<WidgetLayoutTier, RemoteViews>()

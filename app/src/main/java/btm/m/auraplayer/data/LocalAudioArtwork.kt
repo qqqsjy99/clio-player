@@ -26,7 +26,7 @@ import java.nio.charset.StandardCharsets
 /**
  * Local audio artwork URI builder & parser.
  *
- * Points Aura Player's image loader to read full-resolution embedded cover art
+ * Points Clio Player's image loader to read full-resolution embedded cover art
  * directly from the audio file (falling back to MediaStore's album art URI)
  * instead of relying solely on MediaStore's downscaled album-art thumbnail cache,
  * and embeds a version token so tag edits bust Coil caches immediately.

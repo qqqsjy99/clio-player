@@ -140,7 +140,7 @@ internal fun PopularSongStrip(
                                 }
                             }
                             IconButton(onClick = { openSongActions(SongActionRequest(song, backdrop)) }, modifier = Modifier.size(44.dp)) {
-                                Image(AuraMoreHorizontalIcon, tr("more", "更多"), Modifier.size(20.dp), colorFilter = ColorFilter.tint(muted))
+                                Image(ClioMoreHorizontalIcon, tr("more", "更多"), Modifier.size(20.dp), colorFilter = ColorFilter.tint(muted))
                             }
                         }
                     }
@@ -995,7 +995,7 @@ internal fun CatalogDetailPage(
                         }
                     }
                     IconButton(onClick = { openSongActions(SongActionRequest(song, songActionsBackdrop)) }, modifier = Modifier.size(44.dp)) {
-                        Image(AuraMoreHorizontalIcon, tr("more", "更多"), Modifier.size(20.dp), colorFilter = ColorFilter.tint(muted))
+                        Image(ClioMoreHorizontalIcon, tr("more", "更多"), Modifier.size(20.dp), colorFilter = ColorFilter.tint(muted))
                     }
                 }
             }

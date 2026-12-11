@@ -264,7 +264,7 @@ fun SongRow(
     fun TrailingActions(buttonSize: Dp, iconSize: Dp, moreTint: Color, dragTint: Color) {
         if (!selectionMode) {
             IconButton(onClick = { openActions(SongActionRequest(song, backdrop, onLongAction)) }, modifier = Modifier.size(buttonSize)) {
-                Image(AuraMoreHorizontalIcon, tr("more", "更多"), Modifier.size(iconSize), colorFilter = ColorFilter.tint(moreTint))
+                Image(ClioMoreHorizontalIcon, tr("more", "更多"), Modifier.size(iconSize), colorFilter = ColorFilter.tint(moreTint))
             }
         }
         if (showDragHandle && selectionMode) {
@@ -276,7 +276,7 @@ fun SongRow(
                 contentAlignment = Alignment.Center,
             ) {
                 Image(
-                    imageVector = AuraDragHandleIcon,
+                    imageVector = ClioDragHandleIcon,
                     contentDescription = tr("drag_to_reorder", "拖动排序"),
                     modifier = Modifier.size(20.dp),
                     colorFilter = ColorFilter.tint(dragTint),
@@ -2264,7 +2264,7 @@ private fun RankSongRow(
                 scaleOut(tween(200), targetScale = 0.8f),
         ) {
             IconButton(onClick = { openActions(SongActionRequest(song, backdrop)) }, modifier = Modifier.size(44.dp)) {
-                Image(AuraMoreHorizontalIcon, tr("more", "更多"), Modifier.size(22.dp), colorFilter = ColorFilter.tint(MiuixTheme.colorScheme.primary))
+                Image(ClioMoreHorizontalIcon, tr("more", "更多"), Modifier.size(22.dp), colorFilter = ColorFilter.tint(MiuixTheme.colorScheme.primary))
             }
         }
     }

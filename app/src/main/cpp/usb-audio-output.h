@@ -1,7 +1,7 @@
 /*
  * Adapted from decent-player (https://github.com/Ma145/decent-player)
  * Copyright (c) 2026 Marcelo Silva — MIT License
- * Modified for Aura Player (btm.m.auraplayer): configurable URB ring depth (40/100/200ms),
+ * Modified for Clio Player (btm.m.auraplayer): configurable URB ring depth (40/100/200ms),
  * UAC1/UAC2 rate scaling, full PCM bit-depth conversion matrix, and safety gain fallback.
  */
 

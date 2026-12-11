@@ -13,7 +13,7 @@ import kotlinx.coroutines.launch
 
 /**
  * Tracks actual listening time of NetEase tracks inside [PlaybackService], persists local
- * Aura Player listening records for the combined listening report, and submits official
+ * Clio Player listening records for the combined listening report, and submits official
  * NetEase scrobble telemetry (NCBL v3 / weblog) so plays count toward official history and
  * annual reports.
  */

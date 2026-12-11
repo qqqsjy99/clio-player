@@ -10,9 +10,9 @@ import androidx.compose.ui.unit.dp
 /**
  * Shared three-bar drag handle icon used for section reordering.
  */
-internal val AuraDragHandleIcon: ImageVector by lazy {
+internal val ClioDragHandleIcon: ImageVector by lazy {
     ImageVector.Builder(
-        name = "AuraDragHandle",
+        name = "ClioDragHandle",
         defaultWidth = 24.dp,
         defaultHeight = 24.dp,
         viewportWidth = 24f,
@@ -35,9 +35,9 @@ internal val AuraDragHandleIcon: ImageVector by lazy {
 /**
  * Shared horizontal three-dot overflow icon matching Apple Music / MIUIX action triggers.
  */
-internal val AuraMoreHorizontalIcon: ImageVector by lazy {
+internal val ClioMoreHorizontalIcon: ImageVector by lazy {
     ImageVector.Builder(
-        name = "AuraMoreHorizontal",
+        name = "ClioMoreHorizontal",
         defaultWidth = 24.dp,
         defaultHeight = 24.dp,
         viewportWidth = 24f,

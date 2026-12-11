@@ -10,7 +10,7 @@ back, GlassDropdownMenu, GlassWindowDialog, SoftGlassHeaderTabs, HomeSearchOverl
 NavigationAppSearchField, ScreenCornerAlignment, AboutMaterialBackground,
 MiuiBlendImageView, CompletionConfetti, and the About / Donate page layouts.
 Changes: app namespace, music-specific search results, removal of Xposed and
-ColorOS integration, independent persistence and Aura navigation destinations.
+ColorOS integration, independent persistence and Clio navigation destinations.
 Original author avatar, donation artwork and about branding retained on request.
 
 Retro Music Player — https://github.com/RetroMusicPlayer/RetroMusicPlayer
@@ -34,7 +34,7 @@ This includes the Heartbeat, daily and discovery recommendations, and user follo
 Original MIT license: licenses/NeteaseCloudMusicApiEnhanced-MIT.txt.
 Custom API server code remains an optional separate deployment.
 Original server authors and contributors retain their copyrights.
-Aura requests song/url/v1 with unblock=false. User-initiated downloads use
+Clio requests song/url/v1 with unblock=false. User-initiated downloads use
 song/download/url/v1 and Android DownloadManager. Downloaded NCM containers are
 decoded locally; FLAC Vorbis comments and MP3 ID3 tags are written without re-encoding audio.
 AndroidX WorkManager — Apache-2.0, https://developer.android.com/jetpack/androidx/releases/work
@@ -58,7 +58,7 @@ Imported via HyperChanger's 2026-10-30 snapshot: NcmLyrics, QqLyrics, KuwoLyrics
 WebLyrics, TtmlHub, QrcCrypt, TimedText, TrackName, LyricMatch, LyricParse,
 LyricLine, LyricMotion, LyricFocus, LyricTransition, LyricWordRenderer,
 LyricGlow and LyricGlowMask. Source hashes: docs/player-source-manifest.json.
-Changes: Aura namespace; hook/thread/logging dependencies replaced by app
+Changes: Clio namespace; hook/thread/logging dependencies replaced by app
 lifecycle adapters; current track IDs, coroutine cancellation and playback
 position supplied by Media3. PlayerLyricView adapts the original row layout,
 staggered springs, emphasis, cached depth blur and word rendering for a player
@@ -91,7 +91,7 @@ The former NetEase player controls have been replaced.
 ZXing Core 3.5.3 — https://github.com/zxing/zxing
 Copyright ZXing authors, Apache-2.0; used unmodified for DSP preset QR encoding
 and gallery-image decoding. Full license and third-party notices are included in
-licenses/ZXing-Apache-2.0.txt. Preset DSP algorithms and sharing glue are Aura's
+licenses/ZXing-Apache-2.0.txt. Preset DSP algorithms and sharing glue are the upstream project's
 independent implementations; research references: AUDIO_EFFECTS.md in the source distribution.
 
 Player appearance additions (2026-11-12): PlayerLyricView adds visual-center focus while browsing and smooth sharp/depth-mask blending to the HyperChanger/HyperMusicCover-derived renderer (AGPL-3.0). Lyrics render inline in SDR with the original held-note animation; the separate HDR panel and extended-range output have been removed. Existing upstream notices and license texts remain applicable.
@@ -116,13 +116,13 @@ Apple Music Motion Cover — Adapted from HyperChanger's HyperMusicCover snapsho
 
 ONNX Runtime Android 1.31.0 — https://github.com/microsoft/onnxruntime (MIT)
 Copyright (c) Microsoft Corporation.
-Java API (`com.microsoft.onnxruntime:onnxruntime-android:1.31.0`) powers Spatial Cover and Aura Sing inference; native `arm64-v8a` libraries (`libonnxruntime.so`, `libonnxruntime4j_jni.so`) are excluded from the APK and downloaded on demand with SHA-256 verification.
+Java API (`com.microsoft.onnxruntime:onnxruntime-android:1.31.0`) powers Spatial Cover and Clio Sing inference; native `arm64-v8a` libraries (`libonnxruntime.so`, `libonnxruntime4j_jni.so`) are excluded from the APK and downloaded on demand with SHA-256 verification.
 Full MIT license: licenses/ONNXRuntime-MIT.txt.
 
 Optional Qualcomm QNN Runtime Pack (`qnn-runtime-2.51.0-sd8elite-arm64-v8a.zip`, not bundled in the APK; downloaded on demand from https://coldp.github.io/hyperchanger-updateinfo/):
 Bundles `libonnxruntime_providers_qnn.so` (Microsoft ONNX Runtime, MIT) and Qualcomm AI Engine Direct (QNN SDK 2.51.0) Hexagon HTP (v79/v81) & Adreno GPU runtime libraries for Snapdragon 8 Elite+ acceleration. Qualcomm redistributable binaries remain subject to Qualcomm's proprietary license terms and are not relicensed under AGPL-3.0.
 
-Optional Spatial Cover & Aura Sing ONNX Models (not bundled in the APK; downloaded on demand from https://coldp.github.io/hyperchanger-updateinfo/):
+Optional Spatial Cover & Clio Sing ONNX Models (not bundled in the APK; downloaded on demand from https://coldp.github.io/hyperchanger-updateinfo/):
 - Depth Anything V2 Small (https://github.com/DepthAnything/Depth-Anything-V2, Apache-2.0)
 - Depth Anything 3 Base (https://github.com/ByteDance-Seed/depth-anything-3, Apache-2.0)
 - MiDaS v2.1 Small (https://github.com/isl-org/MiDaS, MIT)
@@ -139,7 +139,7 @@ Copyright (c) 2026 Marcelo Silva
 The native `usbdevfs` isochronous USB Audio Class driver (`app/src/main/cpp/usb-audio-output.{h,cpp}`) and Kotlin/Media3 exclusive USB audio pipeline (`btm/m/auraplayer/audio/usb/`: `UsbAudioDevice.kt`, `UsbAudioDeviceInfo.kt`, `UsbAudioStream.kt`, `UsbStreamingThread.kt`, `UsbExclusiveAudioSink.kt`) are adapted from `decent-usb-audio-driver` and `decent-usb-audio-wrapper-media3`. Changes: UAC 1.0 & UAC 2.0 descriptor/rate compatibility, full 16/24/32-bit PCM conversion matrix, live exclusive toggle & USB detach handling, mono-to-stereo expansion, and SonicAudioProcessor speed/pitch pass-through. Full MIT license: licenses/decent-player-MIT.txt.
 
 Aura Player 1.0.0 Original Components (AGPL-3.0-or-later, Copyright 2026 btm_m):
-Cover themes (Square, 3D Coverflow, and Tiled Cover Wall with MIUIX highlight outline, dwell switching, and gyroscope tilt parallax), Aura Sing on-device vocal/instrumental stem separation & live mixing (`btm/m/auraplayer/sing/`, `ui/AuraSingPages.kt`, `ui/player/AuraSingControl.kt`, Qualcomm QNN NPU/GPU hardware acceleration & auto-benchmark, multi-select WAV/ZIP cache export), OpenAI-compatible LLM lyric translation & raw response/cache inspector (`btm/m/auraplayer/lyrics/Llm*`), in-app GitHub release updater (`AppUpdateManager.kt`, `SoftwareUpdatePage.kt`), multi-account NetEase & QQ Music session management and WebView login (`OfficialLoginActivity.kt`, `CloudAccountSession.kt`, `SwitchUserPage.kt`, `QqMusicApi.kt`, `OfficialQqClient.kt`, `CloudHubPage.kt` source filter, and pure-local cloud toggle), custom AGSL lyric theme shaders (`PlayerLyricThemeShaders.kt`), 3D Cel-Shaded Tokyo cityscape and City Walk mode (`PlayerTokyoCityPrimitives.kt`, `PlayerTokyoCityScene.kt`), frameless Lyric Share Studio themes & Tokyo scene controls (`LyricShareTemplates.kt`, `LyricSharePages.kt`), global solid-color material fallback, and local audio detail inspection.
+Cover themes (Square, 3D Coverflow, and Tiled Cover Wall with MIUIX highlight outline, dwell switching, and gyroscope tilt parallax), Clio Sing on-device vocal/instrumental stem separation & live mixing (`btm/m/auraplayer/sing/`, `ui/AuraSingPages.kt`, `ui/player/AuraSingControl.kt`, Qualcomm QNN NPU/GPU hardware acceleration & auto-benchmark, multi-select WAV/ZIP cache export), OpenAI-compatible LLM lyric translation & raw response/cache inspector (`btm/m/auraplayer/lyrics/Llm*`), in-app GitHub release updater (`AppUpdateManager.kt`, `SoftwareUpdatePage.kt`), multi-account NetEase & QQ Music session management and WebView login (`OfficialLoginActivity.kt`, `CloudAccountSession.kt`, `SwitchUserPage.kt`, `QqMusicApi.kt`, `OfficialQqClient.kt`, `CloudHubPage.kt` source filter, and pure-local cloud toggle), custom AGSL lyric theme shaders (`PlayerLyricThemeShaders.kt`), 3D Cel-Shaded Tokyo cityscape and City Walk mode (`PlayerTokyoCityPrimitives.kt`, `PlayerTokyoCityScene.kt`), frameless Lyric Share Studio themes & Tokyo scene controls (`LyricShareTemplates.kt`, `LyricSharePages.kt`), global solid-color material fallback, and local audio detail inspection.
 
 Aura Player 1.0.1 Original Components (AGPL-3.0-or-later, Copyright 2026 btm_m):
 Multi-size desktop widgets (`btm/m/auraplayer/widget/`), Cutout Ring Indicator & overlay controller (`CutoutRingSettings.kt`, `CutoutRingGeometry.kt`, `CutoutRingOverlayController.kt`, `CutoutRingSettingsPage.kt`), OOBE onboarding flow (`Oobe.kt`, `OobeFeatureArt.kt`), Oklab & Monet curve theming (`OklabThemeEngine.kt`), custom effect visualizers (`CustomEffectsVisuals.kt`), home banner media & Motion Photo playback/export (`HomeBannerMedia.kt`, `BannerThemeColor.kt`, `BannerOverviewOverlay.kt`, `MotionPhotoSupport.kt`, `MotionPhotoExporter.kt`), home section ordering & irregular cover aspect-ratio adaptation (`HomeOrderPage.kt`, `CoverAspectRatio.kt`), NetEase listen report, scrobble tracker, discover albums & categorized charts (`NeteaseListenReport.kt`, `NeteaseListenStore.kt`, `NeteaseScrobbleTracker.kt`, `NeteaseCharts.kt`, `CloudChartsPage.kt`, `NeteaseHomeRecommendations.kt`, `NeteaseListenReportPage.kt`), cloud network policy (`CloudNetworkPolicy.kt`), and blocked songs / filename block rules (`BlockedSongsStore.kt`, `BlockedSongsPage.kt`, `FilenameBlockRules.kt`, `FilenameBlockRulesDialog.kt`).

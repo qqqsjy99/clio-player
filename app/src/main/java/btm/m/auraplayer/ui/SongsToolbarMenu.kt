@@ -95,7 +95,7 @@ internal fun SongsToolbarMenu(
             icon = { modifier -> Image(MiuixIcons.Regular.Sort, null, modifier.size(22.dp), colorFilter = ColorFilter.tint(iconColor)) }),
     )
     Box {
-        GlassToolbarIconButton(AuraMoreHorizontalIcon, tr("more", "更多")) {
+        GlassToolbarIconButton(ClioMoreHorizontalIcon, tr("more", "更多")) {
             if (pendingAction == null) {
                 if (menuOpen) dismiss() else menuOpen = true
             }

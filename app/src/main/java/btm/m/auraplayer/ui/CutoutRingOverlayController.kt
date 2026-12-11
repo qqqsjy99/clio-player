@@ -370,7 +370,7 @@ class CutoutRingOverlayController(
                 y = layout.windowTopPx
                 layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
                 fitInsetsTypes = 0
-                title = "AuraCutoutRing"
+                title = "ClioCutoutRing"
             }
             val view = CutoutRingOverlayView(ctx).apply {
                 updateConfigAndLayout(config, layout)

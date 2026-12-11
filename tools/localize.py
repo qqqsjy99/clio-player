@@ -37,7 +37,7 @@ recent_albums|Recent albums|最近のアルバム
 empty_library|Your library is empty|ライブラリは空です
 empty_library_summary|Add music to your phone, then refresh the library|音楽を追加してライブラリを更新してください
 song_count|songs|曲
-permission_title|Let Aura find your music|Aura に音楽を探してもらう
+permission_title|Let Clio find your music|Clio に音楽を探してもらう
 permission_summary|Allow audio access to see your songs, albums and artists|音声へのアクセスを許可すると曲やアルバムが表示されます
 grant_audio|Allow music access|音楽へのアクセスを許可
 scanning|Scanning…|スキャン中…
@@ -142,7 +142,7 @@ not_detected|Not detected|検出されませんでした
 device_model|Device model|デバイスモデル
 android_version|Android version|Android バージョン
 hyperos_version|HyperOS version|HyperOS バージョン
-supported_version|Aura Player compatibility|Aura Player 対応バージョン
+supported_version|Clio Player compatibility|Clio Player 対応バージョン
 license|LICENSE|ライセンス
 github_repository|GitHub Repository|GitHub リポジトリ
 telegram_group|Telegram group|Telegram グループ
@@ -301,7 +301,7 @@ extra.update({'cloud_load_retry': ('Loading failed. Tap to retry', '読み込め
  'cache_clean': ('Clear', '削除'),
  'download': ('Download', 'ダウンロード'),
  'downloads': ('Music downloads', '音楽のダウンロード'),
- 'download_complete': ('Download complete. Saved to Music/Aura Player', 'ダウンロード完了。Music/Aura Playerに保存しました'),
+ 'download_complete': ('Download complete. Saved to Music/Clio Player', 'ダウンロード完了。Music/Clio Playerに保存しました'),
  'download_failed': ('Download or processing failed. Please select a quality and retry',
                      'ダウンロードまたは処理に失敗しました。音質を選んで再試行してください'),
  'select_quality': ('Audio quality', '音質を選択'),
@@ -314,8 +314,8 @@ extra.update({'cloud_load_retry': ('Loading failed. Tap to retry', '読み込め
  'download_unavailable': ('Download unavailable. This quality may require a subscription or purchase. Try another '
                           'quality.',
                           'ダウンロードできません。この音質には会員登録または購入が必要な場合があります。別の音質をお試しください。'),
- 'download_destination': ('Uses the system downloader, writes music tags, and saves to Music/Aura Player',
-                          'システムでダウンロードし、タグを書き込んでMusic/Aura Playerに保存します'),
+ 'download_destination': ('Uses the system downloader, writes music tags, and saves to Music/Clio Player',
+                          'システムでダウンロードし、タグを書き込んでMusic/Clio Playerに保存します'),
  'preparing_download': ('Preparing…', '準備中…'),
  'cancel_timer': ('Cancel sleep timer', 'タイマーを解除'),
  'minutes': ('min', '分'),
@@ -356,7 +356,7 @@ extra.update({
  'download_again': ('Download again?', 'もう一度ダウンロードしますか？'),
  'downloaded': ('Downloaded', 'ダウンロード済み'),
  'downloaded_music': ('Downloaded music', 'ダウンロード済みの音楽'),
- 'downloaded_music_hint': ('NetEase Music saved by Aura Player appears here', 'Aura Playerで保存したNetEase Musicがここに表示されます'),
+ 'downloaded_music_hint': ('NetEase Music saved by Clio Player appears here', 'Clio Playerで保存したNetEase Musicがここに表示されます'),
  'local_playlist': ('Local playlist', 'ローカルプレイリスト'),
  'no_downloaded_music': ('No downloaded music', 'ダウンロード済みの音楽はありません'),
  'no_playlists': ('No playlists available', '利用できるプレイリストはありません'),
@@ -431,7 +431,7 @@ extra.update({
  'preset_import_failed': ('Import failed. Check the preset format, version and parameter ranges.', 'インポートできません。形式、バージョン、パラメータ範囲を確認してください。'),
  'preset_exported': ('Preset exported', 'プリセットをエクスポートしました'),
  'preset_export_failed': ('Export failed. Choose a save location again.', 'エクスポートできません。保存先を再度選択してください。'),
- 'preset_transfer_hint': ('Supports Aura JSON files, QR images and JSON text', 'Aura JSONファイル、QR画像、JSONテキストに対応'),
+ 'preset_transfer_hint': ('Supports Clio JSON files, QR images and JSON text', 'Clio JSONファイル、QR画像、JSONテキストに対応'),
  'preset_json_file': ('JSON file', 'JSONファイル'),
  'preset_qr_image': ('QR image', 'QRコード画像'),
  'paste_json': ('Paste JSON text', 'JSONテキストを貼り付け'),

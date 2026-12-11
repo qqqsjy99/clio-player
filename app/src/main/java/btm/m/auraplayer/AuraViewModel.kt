@@ -758,7 +758,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                android.util.Log.w("AuraDlna", "DLNA discovery failed", e)
+                android.util.Log.w("ClioDlna", "DLNA discovery failed", e)
                 dlnaDevices = emptyList()
                 dlnaStatus = tr("dlna_discovery_failed", "DLNA 搜索失败，请检查 Wi-Fi 与局域网权限")
             } finally {
@@ -922,7 +922,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
                 knownSongs.putAll(songs.associateBy { it.key })
                 onComplete?.invoke(songs.size)
             }
-            catch (e: Exception) { android.util.Log.e("AuraMediaLibrary", "Folder scan failed", e); error = tr("scan_error", "读取音乐失败，请重新扫描") }
+            catch (e: Exception) { android.util.Log.e("ClioMediaLibrary", "Folder scan failed", e); error = tr("scan_error", "读取音乐失败，请重新扫描") }
             finally {
                 if (generation == scanGeneration) {
                     scanning = false
@@ -969,7 +969,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
                 throw e
             } catch (e: Exception) {
                 failed++
-                android.util.Log.e("AuraMediaLibrary", "Selected folder scan failed: ${folder.uri}", e)
+                android.util.Log.e("ClioMediaLibrary", "Selected folder scan failed: ${folder.uri}", e)
             }
         }
         return FolderScanSummary(
@@ -1202,7 +1202,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
                     syncSystemStatusLyric()
                 }
             } catch (e: CancellationException) { throw e }
-            catch (e: Exception) { android.util.Log.w("AuraLyrics", "Lyrics lookup failed", e) }
+            catch (e: Exception) { android.util.Log.w("ClioLyrics", "Lyrics lookup failed", e) }
             finally { if (lyricKey == song.key) lyricsLoading = false }
         }
     }

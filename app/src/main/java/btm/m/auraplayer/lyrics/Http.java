@@ -1,4 +1,4 @@
-// Imported from HyperMusicCover snapshot 2026-10-30; adapted for Aura Player via HyperChanger.
+// Imported from HyperMusicCover snapshot 2026-10-30; adapted for Clio Player via HyperChanger.
 // Original licenses/notices: see NOTICE and docs/player-source-manifest.json.
 package btm.m.auraplayer.lyrics;
 
@@ -62,7 +62,7 @@ public final class Http {
             // Named rather than left to the platform's default: LrcLib asks callers to identify
             // themselves, and an unattributed request is one its operators cannot tell apart
             // from a scraper.
-            conn.setRequestProperty("User-Agent", "AuraPlayer (HyperMusicCover lyrics)");
+            conn.setRequestProperty("User-Agent", "ClioPlayer (HyperMusicCover lyrics)");
             int code = conn.getResponseCode();
             if (code != 200) {
                 Xp.log("[" + tag + "] HTTP " + code + " in "
@@ -99,7 +99,7 @@ public final class Http {
             conn = (HttpURLConnection) new URL(url).openConnection();
             conn.setConnectTimeout(CONNECT_TIMEOUT_MS);
             conn.setReadTimeout(READ_TIMEOUT_MS);
-            conn.setRequestProperty("User-Agent", "AuraPlayer (HyperMusicCover lyrics)");
+            conn.setRequestProperty("User-Agent", "ClioPlayer (HyperMusicCover lyrics)");
             for (int i = 0; i + 1 < headers.length; i += 2) {
                 conn.setRequestProperty(headers[i], headers[i + 1]);
             }

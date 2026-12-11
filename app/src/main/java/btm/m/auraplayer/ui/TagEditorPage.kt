@@ -123,7 +123,7 @@ internal fun TagEditorPage(model: AuraViewModel, song: Song, back: () -> Unit, i
                 } catch (_: Exception) { releasePending(); busy = false; message = tr("tag_permission_denied", "未获得修改权限，标签尚未保存") }
             } else { releasePending(); busy = false; message = tr("tag_permission_denied", "未获得修改权限，标签尚未保存") }
         } catch (e: Exception) {
-            android.util.Log.e("AuraTagEditor", "Could not save audio tags", e)
+            android.util.Log.e("ClioTagEditor", "Could not save audio tags", e)
             releasePending(); busy = false
             message = tr("tag_save_failed", "保存失败，请检查文件是否已被修改、存储空间及音频格式支持情况")
         } finally {
@@ -140,7 +140,7 @@ internal fun TagEditorPage(model: AuraViewModel, song: Song, back: () -> Unit, i
             try { val edit = LocalAudioTags.prepare(current, values); pending = edit; publish(edit, true) }
             catch (e: CancellationException) { throw e }
             catch (e: Exception) {
-                android.util.Log.e("AuraTagEditor", "Could not prepare audio tags", e)
+                android.util.Log.e("ClioTagEditor", "Could not prepare audio tags", e)
                 busy = false; message = tr("tag_save_failed", "保存失败，请检查文件是否已被修改、存储空间及音频格式支持情况")
             }
             finally { lifetime.publishing = false; if (lifetime.disposed) { pending?.close(); session?.close() } }

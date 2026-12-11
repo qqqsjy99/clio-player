@@ -255,7 +255,7 @@ fun LlmRawOutputHistoryPage(
                             } else {
                                 pendingZipExport = filteredEntries
                                 val stamp = SimpleDateFormat("yyyyMMddHHmm", Locale.US).format(Date())
-                                zipExporter.launch("AuraPlayer_RawOutputs_$stamp.zip")
+                                zipExporter.launch("ClioPlayer_RawOutputs_$stamp.zip")
                             }
                         },
                     )
@@ -312,7 +312,7 @@ fun LlmRawOutputHistoryPage(
                                 onClick = {
                                     pendingZipExport = entries.filter { it.id in selectedIds }
                                     val stamp = SimpleDateFormat("yyyyMMddHHmm", Locale.US).format(Date())
-                                    zipExporter.launch("AuraPlayer_RawOutputs_$stamp.zip")
+                                    zipExporter.launch("ClioPlayer_RawOutputs_$stamp.zip")
                                 },
                             ) {
                                 Icon(

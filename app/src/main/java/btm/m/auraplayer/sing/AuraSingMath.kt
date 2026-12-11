@@ -16,7 +16,7 @@ object AuraSingMath {
     const val VOCAL_EXIT_THRESHOLD = 0.99f
     const val DEFAULT_ACTIVE_VOCAL_VOLUME = 0.25f
 
-    /** Pull-to-full vocal volume exits Aura Sing and restores original mix. */
+    /** Pull-to-full vocal volume exits Clio Sing and restores original mix. */
     fun shouldExitAuraSing(vocalVolume: Float): Boolean = vocalVolume >= VOCAL_EXIT_THRESHOLD
 
     fun buildSegmentWindow(

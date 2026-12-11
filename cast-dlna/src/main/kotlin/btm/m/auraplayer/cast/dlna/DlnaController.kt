@@ -110,7 +110,7 @@ class DlnaController(private val device: DlnaDevice) {
         connection.doOutput = true
         connection.setRequestProperty("Content-Type", "text/xml; charset=\"utf-8\"")
         connection.setRequestProperty("SOAPACTION", "\"$serviceType#$action\"")
-        connection.setRequestProperty("User-Agent", "AuraPlayer-DLNA/1.0 UPnP/1.1")
+        connection.setRequestProperty("User-Agent", "ClioPlayer-DLNA/1.0 UPnP/1.1")
         connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
         val code = connection.responseCode
         val stream = if (code in 200..299) connection.inputStream else connection.errorStream

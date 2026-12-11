@@ -90,7 +90,7 @@ class MediaLibrary(private val context: Context) {
                 size = doc.size,
             )
         }
-        android.util.Log.d("AuraMediaLibrary", "Folder refresh ${android.os.SystemClock.elapsedRealtime() - started} ms, ${songs.size} songs, ${reused.size} reused")
+        android.util.Log.d("ClioMediaLibrary", "Folder refresh ${android.os.SystemClock.elapsedRealtime() - started} ms, ${songs.size} songs, ${reused.size} reused")
         PartialScanResult(volume, relativePrefix, songs)
     }
 

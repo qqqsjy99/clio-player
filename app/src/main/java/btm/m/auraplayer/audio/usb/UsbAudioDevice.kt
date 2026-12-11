@@ -1,7 +1,7 @@
 /*
  * Adapted from decent-player (https://github.com/Ma145/decent-player)
  * Copyright (c) 2026 Marcelo Silva — MIT License
- * Modified for Aura Player (btm.m.auraplayer): playback OUT endpoint filtering,
+ * Modified for Clio Player (btm.m.auraplayer): playback OUT endpoint filtering,
  * UAC1/UAC2 rate control, Feature Unit (0x06) hardware gain control, and detach invalidation.
  */
 

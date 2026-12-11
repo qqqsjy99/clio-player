@@ -73,7 +73,7 @@ class DlnaCastService : Service() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_aura)
+            .setSmallIcon(R.drawable.ic_clio)
             .setContentTitle("正在投送到 ${device.ifBlank { "DLNA 设备" }}")
             .setContentText(title.ifBlank { "Aura 正在控制局域网播放设备" })
             .setContentIntent(open)

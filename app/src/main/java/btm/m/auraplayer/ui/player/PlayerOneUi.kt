@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 package btm.m.auraplayer.ui.player
 
-import btm.m.auraplayer.ui.AuraMoreHorizontalIcon
+import btm.m.auraplayer.ui.ClioMoreHorizontalIcon
 import android.media.AudioManager
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -381,7 +381,7 @@ internal fun OneUiPlayerMoreButton(
         contentAlignment = Alignment.Center,
     ) {
         Image(
-            imageVector = AuraMoreHorizontalIcon,
+            imageVector = ClioMoreHorizontalIcon,
             contentDescription = label,
             modifier = Modifier.size(iconSize),
             colorFilter = ColorFilter.tint(colors.text),

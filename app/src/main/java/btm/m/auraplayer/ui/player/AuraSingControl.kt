@@ -45,9 +45,9 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 import kotlin.math.roundToInt
 
 /**
- * Right-side Aura Sing microphone trigger matching [LyricOptionsMenu]'s glass material, 44.dp size,
+ * Right-side Clio Sing microphone trigger matching [LyricOptionsMenu]'s glass material, 44.dp size,
  * and spring expansion animation. Expands vertically upward into a capsule slider controlling
- * separated Vocal track volume; dragging vocal volume to full (>= 99%) exits Aura Sing.
+ * separated Vocal track volume; dragging vocal volume to full (>= 99%) exits Clio Sing.
  */
 @Composable
 internal fun AuraSingControl(
@@ -111,7 +111,7 @@ internal fun AuraSingControl(
             )
         }
 
-        // Status hint pill when Aura Sing is active & missing models or actively separating.
+        // Status hint pill when Clio Sing is active & missing models or actively separating.
         val statusHint = when {
             !uiState.activeInPlayer -> null
             uiState.trackState is AuraSingTrackState.MissingModels ->

@@ -226,7 +226,7 @@ private fun DrawScope.drawSpatialCoverSvg(phase: Float, isDark: Boolean) {
 }
 
 /**
- * 2. Aura Sing On-Device Vocal Isolation
+ * 2. Clio Sing On-Device Vocal Isolation
  * Crisp Apple studio mic medallion flanked by two clean solid-stroke sine waves
  * smoothly separating out of phase.
  */

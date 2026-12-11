@@ -1,4 +1,4 @@
-// Imported from HyperMusicCover snapshot 2026-10-30; adapted for Aura Player via HyperChanger.
+// Imported from HyperMusicCover snapshot 2026-10-30; adapted for Clio Player via HyperChanger.
 // Original licenses/notices: see NOTICE and docs/player-source-manifest.json.
 /*
  * The catalogue protocol follows HyperLyrics Enhanced (juren233/HyperLyrics-Enhanced,

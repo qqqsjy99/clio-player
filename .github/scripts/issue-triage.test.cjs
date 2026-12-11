@@ -10,9 +10,9 @@ const {
   COMMENT_MARKER,
 } = require('./issue-triage.cjs');
 
-const attachment = '[aura-logcat.log](https://github.com/user-attachments/files/12345/aura-logcat.log)';
+const attachment = '[clio-logcat.log](https://github.com/user-attachments/files/12345/clio-logcat.log)';
 const details = '打开正在播放页面并切换为 3D 东京歌词主题后点击分享歌词，导出海报时出现闪退，连续操作三次均可稳定复现。重启应用再次进入分享页仍会复现。';
-const validBody = `### 设备型号\nXiaomi 17\n### Android 与系统版本\nAndroid 16 (HyperOS OS4.0.6.0)\n### Aura Player 版本\n1.0.0\n### Logcat 日志与异常信息\nLogcat 关键日志：\njava.lang.IllegalStateException: test\n### 问题描述\n${details}\n### 上传日志或相关文件\n${attachment}`;
+const validBody = `### 设备型号\nXiaomi 17\n### Android 与系统版本\nAndroid 16 (HyperOS OS4.0.6.0)\n### Clio Player 版本\n1.0.0\n### Logcat 日志与异常信息\nLogcat 关键日志：\njava.lang.IllegalStateException: test\n### 问题描述\n${details}\n### 上传日志或相关文件\n${attachment}`;
 
 const validFeatureTitle = '[New Features]: 支持 WebDAV 云盘曲库';
 const validFeatureBody = `### 新功能名称\n支持 WebDAV 云盘曲库\n\n### 大致效果描述与使用场景\n希望在设置中新增 WebDAV 服务器配置，挂载家庭 NAS 中的 FLAC 与 MP3 曲库并在本地媒体库中统一扫描播放。`;
@@ -54,7 +54,7 @@ function mockRun({
       paginate: async (_method, args) => { calls.push(['listComments', args]); return comments; },
     },
     // Deliberately stale payload: the implementation must fetch the current issue.
-    context: { repo: { owner: 'ColdP', repo: 'AuraPlayer' }, payload: { issue: { number: 42, body: 'stale payload' } } },
+    context: { repo: { owner: 'qqqsjy99', repo: 'clio-player' }, payload: { issue: { number: 42, body: 'stale payload' } } },
     core: { info() {} },
   };
 }
@@ -87,7 +87,7 @@ test('accept current and legacy GitHub file attachments with supported extension
   for (const url of [
     'https://github.com/user-attachments/files/12345/log.txt',
     'https://github.com/user-attachments/files/12345/logcat.ZIP',
-    'https://github.com/ColdP/AuraPlayer/files/12345/crash.log',
+    'https://github.com/qqqsjy99/clio-player/files/12345/crash.log',
   ]) {
     assert.deepEqual(validateReport(`${details}\n日志\n[下载文件](${url})`), []);
   }
@@ -96,7 +96,7 @@ test('accept current and legacy GitHub file attachments with supported extension
 test('accept GitHub screenshot attachments', () => {
   for (const screenshot of [
     'https://github.com/user-attachments/assets/01234567-89ab-cdef-0123-456789abcdef',
-    'https://github.com/ColdP/AuraPlayer/files/12345/screenshot.PNG',
+    'https://github.com/qqqsjy99/clio-player/files/12345/screenshot.PNG',
     ...['png', 'jpg', 'jpeg', 'gif', 'webp'].map((ext) => `https://github.com/user-attachments/files/12345/screenshot.${ext}`),
   ]) {
     assert.deepEqual(validateReport(`${details}\n日志\n![截图](${screenshot})`), []);

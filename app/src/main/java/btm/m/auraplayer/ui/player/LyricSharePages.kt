@@ -1496,7 +1496,7 @@ private enum class LyricExportAction {
 }
 
 internal fun buildLyricExportFileName(songTitle: String, timestampMs: Long = System.currentTimeMillis()): String {
-    val safeName = songTitle.replace(Regex("[\\\\/:*?\"<>|]"), "_").trim().ifBlank { "Aura_Lyrics" }
+    val safeName = songTitle.replace(Regex("[\\\\/:*?\"<>|]"), "_").trim().ifBlank { "Clio_Lyrics" }
     return "${safeName}_${timestampMs}.png"
 }
 
@@ -1548,7 +1548,7 @@ private suspend fun shareLyricBitmap(context: Context, bitmap: Bitmap) {
         type = "image/png"
         putExtra(Intent.EXTRA_STREAM, uri)
         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        clipData = ClipData.newRawUri("Aura Lyrics", uri)
+        clipData = ClipData.newRawUri("Clio Lyrics", uri)
     }
     context.startActivity(Intent.createChooser(intent, tr("share_lyrics", "分享歌词")))
 }

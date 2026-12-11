@@ -537,7 +537,7 @@ class MusicDownloadWorker(context: Context, parameters: WorkerParameters) : Coro
     private fun notify(title: String, message: String, uri: Uri? = null, mime: String? = null) = runCatching {
         val notifications = app.getSystemService(NotificationManager::class.java)
         notifications.createNotificationChannel(NotificationChannel("music-downloads", tr("downloads", "音乐下载"), NotificationManager.IMPORTANCE_DEFAULT))
-        val notification = NotificationCompat.Builder(app, "music-downloads").setSmallIcon(R.drawable.ic_aura)
+        val notification = NotificationCompat.Builder(app, "music-downloads").setSmallIcon(R.drawable.ic_clio)
             .setContentTitle(title).setContentText(message).setAutoCancel(true)
         if (uri != null) notification.setContentIntent(PendingIntent.getActivity(app, id.toInt(),
             Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), PendingIntent.FLAG_IMMUTABLE))

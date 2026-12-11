@@ -1,7 +1,7 @@
 /*
  * Adapted from decent-player (https://github.com/Ma145/decent-player)
  * Copyright (c) 2026 Marcelo Silva — MIT License
- * Modified for Aura Player (btm.m.auraplayer):
+ * Modified for Clio Player (btm.m.auraplayer):
  *   - Configurable URB pipeline depth (40ms / 100ms / 200ms).
  *   - Supports both High-Speed UAC2 (8000 uframes/s, 4-byte Q16.16 feedback)
  *     and Full-Speed UAC1 (1000 frames/s, 3-byte Q10.14 feedback).

@@ -1003,7 +1003,7 @@ private fun OobeFeaturesPage(
 
 /**
  * Stacked card deck inspired by CloudHomeBannerStack in CloudHomePage.kt,
- * showcasing Aura Player's Apple-style animated vector feature cards.
+ * showcasing Clio Player's Apple-style animated vector feature cards.
  */
 @Composable
 private fun OobeFeatureCardStack(

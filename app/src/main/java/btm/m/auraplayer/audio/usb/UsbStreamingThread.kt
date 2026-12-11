@@ -1,7 +1,7 @@
 /*
  * Adapted from decent-player (https://github.com/Ma145/decent-player)
  * Copyright (c) 2026 Marcelo Silva — MIT License
- * Modified for Aura Player (btm.m.auraplayer).
+ * Modified for Clio Player (btm.m.auraplayer).
  */
 
 package btm.m.auraplayer.audio.usb

@@ -129,7 +129,7 @@ internal object NeteaseHomeRecommendations {
                 }
             }
 
-            // Local Aura Player playback records capture listening habits immediately.
+            // Local Clio Player playback records capture listening habits immediately.
             for (record in localRecords) {
                 if (record.songId <= 0L || record.title.isBlank()) continue
                 val ageMs = (nowMs - record.timestampMs).coerceAtLeast(0L)

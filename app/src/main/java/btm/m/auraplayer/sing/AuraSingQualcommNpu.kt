@@ -171,7 +171,7 @@ object AuraSingQualcommNpu {
     private const val FAST_ENOUGH_MS = 250L
 
     /**
-     * Shared hardware-accelerated ORT session builder for both Aura Sing and Spatial Cover.
+     * Shared hardware-accelerated ORT session builder for both Clio Sing and Spatial Cover.
      * Prevents silent slow HTP+1-thread CPU fallback via `session.disable_cpu_ep_fallback=1`
      * on NPU/GPU, and automatically benchmarks candidates on first run per `(cacheTag, SoC)` to
      * pick and cache the fastest execution provider (QNN HTP NPU vs Adreno GPU vs XNNPACK Oryon).

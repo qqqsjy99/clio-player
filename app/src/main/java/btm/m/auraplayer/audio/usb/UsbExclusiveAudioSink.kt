@@ -1,7 +1,7 @@
 /*
  * Adapted from decent-player (https://github.com/Ma145/decent-player)
  * Copyright (c) 2026 Marcelo Silva — MIT License
- * Modified for Aura Player (btm.m.auraplayer):
+ * Modified for Clio Player (btm.m.auraplayer):
  *   - Feature Unit (0x06) hardware gain + safe software fallback gain.
  *   - Configurable USB buffer depth (40ms / 100ms / 200ms).
  *   - Compatibility mode: lock fixed 48 kHz / 16-bit with stateful resampler.

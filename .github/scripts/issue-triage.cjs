@@ -1,6 +1,6 @@
 const MIN_BUG_BODY_LENGTH = 60;
 const MIN_FEATURE_BODY_LENGTH = 20;
-const COMMENT_MARKER = '<!-- auraplayer-invalid-report -->';
+const COMMENT_MARKER = '<!-- clio-player-invalid-report -->';
 
 function stripNonUserText(body = '') {
   const content = (body || '').replace(/<!--.*?-->/gs, '');

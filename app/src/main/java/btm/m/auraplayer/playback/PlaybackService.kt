@@ -537,7 +537,7 @@ class PlaybackService : MediaSessionService() {
             )
         }
         val notification: Notification = NotificationCompat.Builder(this, WIDGET_FALLBACK_CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_aura)
+            .setSmallIcon(R.drawable.ic_clio)
             .setContentTitle("Clio Player")
             .setSilent(true)
             .build()
