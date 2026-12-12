@@ -173,6 +173,7 @@ class PlayerLyricView(context: Context) : View(context) {
     private var playhead = 0L
     private var sampledAt = 0L
     private var playing = false
+    private var lyricOffsetMs = 0
     private var manual = 0f
     private var manualUntil = 0L
     private var downY = 0f; private var lastY = 0f; private var dragging = false
@@ -314,6 +315,21 @@ class PlayerLyricView(context: Context) : View(context) {
         playhead = ms; sampledAt = now; playing = isPlaying
         invalidate()
     }
+
+    /**
+     * Positive values delay the lyric: the line that starts at 10 s is highlighted at 12 s.
+     * Applied to the local clock only, so the player keeps reporting the real position.
+     */
+    fun lyricOffset(ms: Int) {
+        val clamped = normalizeLyricOffsetMs(ms)
+        if (lyricOffsetMs == clamped) return
+        lyricOffsetMs = clamped
+        jumped = true
+        invalidate()
+    }
+
+    private fun lyricClock(now: Long): Long =
+        lyricClockMs(playhead + if (playing) now - sampledAt else 0L, lyricOffsetMs)
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
         if (w != oldw) rebuild()
@@ -360,7 +376,7 @@ class PlayerLyricView(context: Context) : View(context) {
         val gen = ++generation
         val targetWidth = width
         val viewportHeight = height.toFloat()
-        val positionMs = (playhead + if (playing) SystemClock.uptimeMillis() - sampledAt else 0L)
+        val positionMs = lyricClock(SystemClock.uptimeMillis())
             .coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
         val horizontalPadPx = (insetDp * 2f * d).toInt()
         val textWidth = max(1, width - horizontalPadPx)
@@ -423,7 +439,7 @@ class PlayerLyricView(context: Context) : View(context) {
         val now = SystemClock.uptimeMillis()
         val dt = if (lastFrame == 0L) 1f / 60f else ((now - lastFrame) / 1000f).coerceIn(0f, .05f)
         lastFrame = now
-        val ms = (playhead + if (playing) now - sampledAt else 0).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+        val ms = lyricClock(now).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
         val index = source.indexOfLast { it.start <= ms }.coerceAtLeast(0)
         val previousCount = singing.count
         val groupChanged = singing.update(source, ms, LyricFocus.DEFAULT_LIMIT, index)
@@ -511,7 +527,8 @@ class PlayerLyricView(context: Context) : View(context) {
                 timestampPaint.color = inkArgb
                 timestampPaint.alpha = (browseAlpha * .85f * 255).toInt()
                 val metrics = timestampPaint.fontMetrics
-                val seconds = row.line.start.coerceAtLeast(0) / 1000
+                val stampedMs = shiftedLyricLineStartMs(row.line.start, lyricOffsetMs)
+                val seconds = stampedMs / 1000
                 val stamp = "${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')}"
                 canvas.drawText(stamp, width - stampRightInset, y + row.height / 2 - (metrics.ascent + metrics.descent) / 2, timestampPaint)
             }
@@ -882,7 +899,7 @@ class PlayerLyricView(context: Context) : View(context) {
                     tapSeekGuard.onTouchDragOrCancel()
                 } else if (!longPressTriggered) {
                     val hit = rowAt(event.y)
-                    val targetMs = if (hit >= 0) source[hit].start.toLong() else null
+                    val targetMs = if (hit >= 0) lyricSeekTargetMs(source[hit].start, lyricOffsetMs) else null
                     when (val action = tapSeekGuard.onTouchTapUp(targetMs, now)) {
                         is TapSeekAction.SeekNow -> {
                             onSeek(action.targetMs)
@@ -1166,8 +1183,9 @@ class PlayerLyricView(context: Context) : View(context) {
                 canvas.drawLine(right - mark, bottom, right, bottom, pvStrokePaint)
                 canvas.drawLine(right, bottom - mark, right, bottom, pvStrokePaint)
 
-                val sec = row.line.start.coerceAtLeast(0) / 1000
-                val frame = (row.line.start.coerceAtLeast(0) % 1000) / 42
+                val stampedMs = shiftedLyricLineStartMs(row.line.start, lyricOffsetMs)
+                val sec = stampedMs / 1000
+                val frame = (stampedMs % 1000) / 42
                 val smpte = "${(sec / 60).toString().padStart(2, '0')}:${(sec % 60).toString().padStart(2, '0')}:${frame.toString().padStart(2, '0')}"
                 pvTextPaint.set(row.underPaint)
                 pvTextPaint.clearShadowLayer()

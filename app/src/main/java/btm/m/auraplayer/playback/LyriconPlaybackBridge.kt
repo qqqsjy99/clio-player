@@ -1,5 +1,6 @@
 package btm.m.auraplayer.playback
 
+import android.content.SharedPreferences
 import android.media.session.PlaybackState
 import android.os.SystemClock
 import android.util.Log
@@ -7,6 +8,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import btm.m.auraplayer.AuraApplication
 import btm.m.auraplayer.data.Song
+import btm.m.auraplayer.lyrics.LyricOffsetPreferences
 import btm.m.auraplayer.lyrics.LyricsRepository
 import btm.m.auraplayer.lyrics.ResolvedLyrics
 import btm.m.auraplayer.lyrics.lyriconTimeline
@@ -43,6 +45,14 @@ internal class LyriconPlaybackBridge(
     private var publishedTranslation: Boolean? = null
     private var lookup: Job? = null
     private var retry: Job? = null
+    private val offsetPreferences = LyricOffsetPreferences(app)
+    private var offsetMs = 0
+    private val offsetListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        val song = track ?: return@OnSharedPreferenceChangeListener
+        if (!offsetPreferences.isOffsetKeyFor(key, song.key)) return@OnSharedPreferenceChangeListener
+        offsetMs = offsetPreferences.effectiveMs(song.key)
+        refreshTranslation()
+    }
     private val settingsJob = scope.launch {
         app.statusLyric.state.collect { settings ->
             config = settings
@@ -52,6 +62,7 @@ internal class LyriconPlaybackBridge(
 
     init {
         player.addListener(this)
+        offsetPreferences.observe(offsetListener)
     }
 
     override fun onEvents(player: Player, events: Player.Events) {
@@ -68,7 +79,11 @@ internal class LyriconPlaybackBridge(
 
     fun refreshTranslation() {
         val song = track ?: return
-        timeline = lyriconTimeline(song, resolved?.select(preferences.translationSource).orEmpty())
+        timeline = lyriconTimeline(
+            song = song,
+            lines = resolved?.select(preferences.translationSource).orEmpty(),
+            offsetMs = offsetMs,
+        )
         push()
     }
 
@@ -79,6 +94,7 @@ internal class LyriconPlaybackBridge(
             lookup = null
             mediaId = item?.mediaId
             track = item?.toPlaybackSong()
+            offsetMs = offsetPreferences.effectiveMs(track?.key)
             resolved = null
             timeline = null
             push()
@@ -200,6 +216,7 @@ internal class LyriconPlaybackBridge(
 
     fun close() {
         player.removeListener(this)
+        offsetPreferences.unobserve(offsetListener)
         settingsJob.cancel()
         disconnect()
     }

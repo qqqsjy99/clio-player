@@ -2,6 +2,8 @@ package btm.m.auraplayer.playback
 
 import btm.m.auraplayer.data.Song
 import btm.m.auraplayer.lyrics.LyricLine
+import btm.m.auraplayer.lyrics.normalizeLyricOffsetMs
+import btm.m.auraplayer.lyrics.shiftedLyricLineStartMs
 import btm.m.auraplayer.BuildConfig
 import org.json.JSONObject
 import java.util.Locale
@@ -16,11 +18,13 @@ internal object ColorOsLyrics {
         lines: List<LyricLine>,
         showTranslation: Boolean,
         sessionGeneration: Long,
+        offsetMs: Int = 0,
     ): String? {
         if (lines.isEmpty()) return null
-        val lyric = buildLrc(song, lines) { it.text }
+        val offset = normalizeLyricOffsetMs(offsetMs)
+        val lyric = buildLrc(song, lines, offset) { it.text }
         val translation = if (showTranslation) {
-            buildLrc(song, lines.filter { !it.translation.isNullOrBlank() }) { it.translation.orEmpty() }
+            buildLrc(song, lines.filter { !it.translation.isNullOrBlank() }, offset) { it.translation.orEmpty() }
         } else {
             null
         }
@@ -45,13 +49,20 @@ internal object ColorOsLyrics {
         }.toString()
     }
 
-    private fun buildLrc(song: Song, lines: List<LyricLine>, text: (LyricLine) -> String): String = buildString {
+    private fun buildLrc(
+        song: Song,
+        lines: List<LyricLine>,
+        offsetMs: Int,
+        text: (LyricLine) -> String,
+    ): String = buildString {
         append("[ti:").append(song.title.replace('\n', ' ')).append("]\n")
         append("[ar:").append(song.artist.replace('\n', ' ')).append("]\n")
         append("[al:").append(song.album.replace('\n', ' ')).append("]\n")
         lines.forEach { line ->
             val value = text(line).trim()
-            if (value.isNotEmpty()) append(formatTimestamp(line.start)).append(value).append('\n')
+            if (value.isNotEmpty()) {
+                append(formatTimestamp(shiftedLyricLineStartMs(line.start, offsetMs))).append(value).append('\n')
+            }
         }
     }
 

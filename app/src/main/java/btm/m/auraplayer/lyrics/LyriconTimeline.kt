@@ -5,7 +5,8 @@ import io.github.proify.lyricon.lyric.model.LyricWord
 import io.github.proify.lyricon.lyric.model.RichLyricLine
 import io.github.proify.lyricon.lyric.model.Song as LyriconSong
 
-internal fun lyriconTimeline(song: Song, lines: List<LyricLine>): LyriconSong? {
+internal fun lyriconTimeline(song: Song, lines: List<LyricLine>, offsetMs: Int = 0): LyriconSong? {
+    val shift = normalizeLyricOffsetMs(offsetMs)
     val timedLines = lines.filter { it.start >= 0 }.sortedBy { it.start }
     val lyrics = timedLines.mapIndexedNotNull { index, line ->
         if (line.text.isBlank()) return@mapIndexedNotNull null
@@ -14,13 +15,15 @@ internal fun lyriconTimeline(song: Song, lines: List<LyricLine>): LyriconSong? {
             ?: timedLines.getOrNull(index + 1)?.start?.toLong()?.takeIf { it > begin }
             ?: song.duration.takeIf { it > begin }
             ?: (begin + 4_000L)
+        val shiftedBegin = shiftClock(begin, shift)
+        val shiftedEnd = shiftClock(end, shift).coerceAtLeast(shiftedBegin + 1L)
         RichLyricLine(
-            begin = begin,
-            end = end,
+            begin = shiftedBegin,
+            end = shiftedEnd,
             text = line.text,
-            words = line.lyriconWords(),
+            words = line.lyriconWords(shift),
             secondary = line.bg?.text,
-            secondaryWords = line.bg?.lyriconWords(),
+            secondaryWords = line.bg?.lyriconWords(shift),
             isAlignedRight = line.opposite,
             translation = line.translation,
             roma = line.roma,
@@ -36,13 +39,18 @@ internal fun lyriconTimeline(song: Song, lines: List<LyricLine>): LyriconSong? {
     )
 }
 
-private fun LyricLine.lyriconWords(): List<LyricWord>? {
+/** Both the line and its syllables live on the playback clock. */
+private fun shiftClock(ms: Long, offsetMs: Int): Long = (ms + offsetMs).coerceAtLeast(0L)
+
+private fun LyricLine.lyriconWords(offsetMs: Int): List<LyricWord>? {
     if (!hasWords() || charEnd.last() != text.length) return null
     var from = 0
     return charEnd.mapIndexed { index, to ->
-        val begin = sylStart[index].toLong()
-        val end = sylEnd[index].toLong()
-        if (to <= from || to > text.length || begin < 0L || end <= begin) return null
+        val rawBegin = sylStart[index].toLong()
+        val rawEnd = sylEnd[index].toLong()
+        if (to <= from || to > text.length || rawBegin < 0L || rawEnd <= rawBegin) return null
+        val begin = shiftClock(rawBegin, offsetMs)
+        val end = shiftClock(rawEnd, offsetMs).coerceAtLeast(begin + 1L)
         LyricWord(begin = begin, end = end, text = text.substring(from, to)).also { from = to }
     }
 }

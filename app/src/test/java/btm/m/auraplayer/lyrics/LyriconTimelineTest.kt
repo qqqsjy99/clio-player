@@ -31,4 +31,20 @@ class LyriconTimelineTest {
         assertEquals(listOf(2_000L, 9_000L), lyrics.map { it.end })
         assertNull(lyriconTimeline(song, listOf(gap)))
     }
+
+    @Test
+    fun offsetMovesLinesAndWordTimingsTogether() {
+        val line = LyricLine("你好", "Hello", 1_000, 2_000, false, intArrayOf(1_000, 1_500), intArrayOf(1_500, 2_000), intArrayOf(1, 2))
+        val delayed = checkNotNull(lyriconTimeline(song, listOf(line), offsetMs = 2_000)?.lyrics).single()
+        assertEquals(3_000L, delayed.begin)
+        assertEquals(4_000L, delayed.end)
+        assertEquals(listOf(3_000L, 3_500L), delayed.words?.map { it.begin })
+        assertEquals(listOf(3_500L, 4_000L), delayed.words?.map { it.end })
+
+        val advanced = checkNotNull(lyriconTimeline(song, listOf(line), offsetMs = -2_000)?.lyrics).single()
+        assertEquals(0L, advanced.begin)
+        assertEquals(1L, advanced.end)
+        assertEquals(listOf(0L, 0L), advanced.words?.map { it.begin })
+        assertEquals(listOf(1L, 1L), advanced.words?.map { it.end })
+    }
 }

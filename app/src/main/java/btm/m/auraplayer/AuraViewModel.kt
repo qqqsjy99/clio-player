@@ -22,6 +22,8 @@ import androidx.media3.session.SessionToken
 import androidx.compose.runtime.*
 import btm.m.auraplayer.data.*
 import btm.m.auraplayer.download.MusicDownloads
+import btm.m.auraplayer.lyrics.LyricOffsetPreferences
+import btm.m.auraplayer.lyrics.normalizeLyricOffsetMs
 import btm.m.auraplayer.playback.PlaybackService
 import btm.m.auraplayer.ui.tr
 import kotlinx.coroutines.*
@@ -150,6 +152,91 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
     var lyricSize by mutableStateOf(lyricPreferences.size); private set
     fun changeLyricSize(value: btm.m.auraplayer.lyrics.LyricSize) {
         lyricSize = value; lyricPreferences.size = value
+    }
+
+    private val lyricOffsetPreferences = LyricOffsetPreferences(application)
+
+    /** Effective offset for the current song, or for [previewLyricOffsetMs] while a slider is dragged. */
+    var lyricOffsetMs by mutableIntStateOf(lyricOffsetPreferences.effectiveMs(null)); private set
+    var globalLyricOffsetMs by mutableIntStateOf(lyricOffsetPreferences.globalMs); private set
+    var lyricOffsetOverridden by mutableStateOf(false); private set
+
+    /**
+     * In-memory preview while a slider is being dragged. Persisting on every 0.1 s step would
+     * rebuild the media notification and Lyricon song dozens of times and make lock-screen text
+     * flash; the store is written once when the drag ends.
+     */
+    var previewLyricOffsetMs by mutableStateOf<Int?>(null); private set
+    var previewGlobalLyricOffsetMs by mutableStateOf<Int?>(null); private set
+    val effectiveLyricOffsetMs: Int
+        get() = previewLyricOffsetMs
+            ?: if (!lyricOffsetOverridden) previewGlobalLyricOffsetMs ?: lyricOffsetMs else lyricOffsetMs
+
+    /** The offset can only be calibrated when the current lyric has a real timeline. */
+    val canAdjustLyricOffset: Boolean
+        get() = lyrics.size >= 2 && lyrics.map { it.start }.distinct().size >= 2
+    val lyricOffsetDisabledReason: String?
+        get() = when {
+            lyricsLoading -> tr("lyric_offset_loading", "歌词加载中，暂不能校准")
+            lyrics.isEmpty() -> tr("lyric_offset_no_lyrics", "暂无歌词，暂不能校准")
+            !canAdjustLyricOffset -> tr("lyric_offset_untimed", "当前歌词没有时间轴，无法校准")
+            else -> null
+        }
+
+    private fun refreshLyricOffset() {
+        val key = current?.key
+        lyricOffsetMs = lyricOffsetPreferences.effectiveMs(key)
+        globalLyricOffsetMs = lyricOffsetPreferences.globalMs
+        lyricOffsetOverridden = key != null && lyricOffsetPreferences.songMs(key) != null
+        previewLyricOffsetMs = null
+        previewGlobalLyricOffsetMs = null
+    }
+
+    fun previewCurrentSongLyricOffset(ms: Int) {
+        if (!canAdjustLyricOffset) return
+        previewLyricOffsetMs = normalizeLyricOffsetMs(ms)
+    }
+
+    /** Drops an uncommitted drag preview without touching the stored value. */
+    fun cancelLyricOffsetPreview() {
+        previewLyricOffsetMs = null
+    }
+
+    fun commitCurrentSongLyricOffset(ms: Int) {
+        val key = current?.key
+        if (key != null) lyricOffsetPreferences.setSongMs(key, ms)
+        lyricOffsetMs = lyricOffsetPreferences.effectiveMs(key)
+        lyricOffsetOverridden = key != null && lyricOffsetPreferences.songMs(key) != null
+        previewLyricOffsetMs = null
+        syncSystemStatusLyric()
+    }
+
+    fun resetCurrentSongLyricOffset() {
+        val key = current?.key ?: return
+        lyricOffsetPreferences.clearSong(key)
+        lyricOffsetMs = lyricOffsetPreferences.effectiveMs(key)
+        lyricOffsetOverridden = false
+        previewLyricOffsetMs = null
+        syncSystemStatusLyric()
+    }
+
+    fun previewGlobalLyricOffset(ms: Int) {
+        // The settings slider always tracks the finger; only an uncalibrated song follows it on
+        // the playback page, while a per-song override keeps owning that song.
+        previewGlobalLyricOffsetMs = normalizeLyricOffsetMs(ms)
+    }
+
+    fun cancelGlobalLyricOffsetPreview() {
+        previewGlobalLyricOffsetMs = null
+    }
+
+    fun commitGlobalLyricOffset(ms: Int) {
+        lyricOffsetPreferences.globalMs = ms
+        globalLyricOffsetMs = lyricOffsetPreferences.globalMs
+        if (!lyricOffsetOverridden) lyricOffsetMs = globalLyricOffsetMs
+        previewGlobalLyricOffsetMs = null
+        previewLyricOffsetMs = null
+        syncSystemStatusLyric()
     }
     var position by mutableLongStateOf(0L); private set
     var duration by mutableLongStateOf(0L); private set
@@ -1184,6 +1271,9 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
     private fun songFor(item: MediaItem): Song = knownSongs.getOrPut(item.mediaId, item::toPlaybackSong)
     private fun loadLyrics(song: Song?) {
         if (lyricKey == song?.key) return
+        // Pick the new song's offset at the same moment its lyric is cleared, never carrying the
+        // previous track's value across the gap before the new lyric arrives.
+        refreshLyricOffset()
         audioJob?.cancel(); localAudioBase = null; localAudioDetails = null
         if (song != null && !song.cloud) audioJob = viewModelScope.launch {
             val detail = withContext(Dispatchers.IO) { btm.m.auraplayer.playback.AudioDetails.inspect(app, song) }
@@ -1253,6 +1343,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
                 lines = lyrics,
                 showTranslation = showTranslation,
                 sessionGeneration = lyricSessionGeneration,
+                offsetMs = lyricOffsetMs,
             )
         } else {
             null

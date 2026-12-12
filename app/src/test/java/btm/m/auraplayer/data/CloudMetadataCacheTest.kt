@@ -83,7 +83,13 @@ class CloudMetadataCacheTest {
         val server = MockWebServer().apply { start(InetAddress.getByName("127.0.0.1"), 0) }
         try {
             val base = "http://127.0.0.1:${server.port}"
-            val client = OfficialNeteaseClient({ "session" }, OkHttpClient(), base, base, CloudMetadataCache(temp.newFolder()))
+            val client = OfficialNeteaseClient(
+                { "session" },
+                OkHttpClient(),
+                base,
+                base,
+                metadataCache = CloudMetadataCache(temp.newFolder()),
+            )
             server.enqueue(MockResponse().setBody("""{"code":200,"playlist":{"trackIds":[{"id":1},{"id":2},{"id":3}]}}"""))
             server.enqueue(MockResponse().setBody("""{"code":200,"songs":[]}"""))
             val first = client.request("playlist/track/all", mapOf("id" to "10", "offset" to "0", "limit" to "2"), true)

@@ -8,7 +8,9 @@ import androidx.media3.common.util.UnstableApi
 import btm.m.auraplayer.AuraApplication
 import btm.m.auraplayer.data.Song
 import btm.m.auraplayer.lyrics.LyricLine
+import btm.m.auraplayer.lyrics.LyricOffsetPreferences
 import btm.m.auraplayer.lyrics.LyricsRepository
+import btm.m.auraplayer.lyrics.lyricClockMs
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -53,6 +55,8 @@ internal class MediaChannelLyricBridge(
     private var sessionGeneration: Long = 0L
     private var lookupJob: Job? = null
     private var tickerJob: Job? = null
+    private val offsetPreferences = LyricOffsetPreferences(app)
+    private var offsetMs = offsetPreferences.effectiveMs(null)
     private val preferenceListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         if (key == PlaybackPreferences.KEY_MEDIA_CARD_LIVE_LYRIC) {
             enabled = preferences.mediaCardLiveLyric
@@ -60,10 +64,17 @@ internal class MediaChannelLyricBridge(
             syncTrackAndTicker()
         }
     }
+    private val offsetListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        val song = currentSong ?: return@OnSharedPreferenceChangeListener
+        if (!offsetPreferences.isOffsetKeyFor(key, song.key)) return@OnSharedPreferenceChangeListener
+        offsetMs = offsetPreferences.effectiveMs(song.key)
+        restartTicker()
+    }
 
     init {
         player.addListener(this)
         sharedPreferences.registerOnSharedPreferenceChangeListener(preferenceListener)
+        offsetPreferences.observe(offsetListener)
         syncTrackAndTicker()
     }
 
@@ -84,6 +95,7 @@ internal class MediaChannelLyricBridge(
     fun release() {
         player.removeListener(this)
         sharedPreferences.unregisterOnSharedPreferenceChangeListener(preferenceListener)
+        offsetPreferences.unobserve(offsetListener)
         lookupJob?.cancel()
         tickerJob?.cancel()
         restoreTrackMetadata()
@@ -101,6 +113,9 @@ internal class MediaChannelLyricBridge(
             tickerJob?.cancel()
             currentMediaId = itemId
             currentSong = item?.toPlaybackSong()
+            // Take the new track's calibration together with its (still empty) line list, so the
+            // previous song's offset never applies to the new lyric while it loads.
+            offsetMs = offsetPreferences.effectiveMs(currentSong?.key)
             lines = emptyList()
             sessionGeneration++
             val song = currentSong
@@ -127,6 +142,7 @@ internal class MediaChannelLyricBridge(
                         lines = selected,
                         showTranslation = preferences.translation,
                         sessionGeneration = sessionGeneration,
+                        offsetMs = offsetMs,
                     )
                     publisher.publish(song.key, lyricInfo)
                     restartTicker()
@@ -166,7 +182,7 @@ internal class MediaChannelLyricBridge(
                     break
                 }
                 val posMs = player.currentPosition.coerceAtLeast(0L)
-                val activeIdx = findActiveIndex(currentLines, posMs)
+                val activeIdx = findActiveIndex(currentLines, lyricClockMs(posMs, offsetMs))
                 val activeLine = currentLines.getOrNull(activeIdx)
                 val activeText = activeLine?.text?.trim()?.takeIf { it.isNotEmpty() }
                 val translation = if (preferences.translation) {
@@ -183,7 +199,8 @@ internal class MediaChannelLyricBridge(
                     break
                 }
                 val speed = player.playbackParameters.speed.coerceIn(0.5f, 2.0f)
-                val rawWait = ((nextStartMs - posMs) / speed).toLong()
+                // The next line becomes active at its shifted time, not its file timestamp.
+                val rawWait = ((nextStartMs + offsetMs - posMs) / speed).toLong()
                 val sleepMs = rawWait.coerceIn(MIN_STEP_DELAY_MS, MAX_STEP_DELAY_MS)
                 delay(sleepMs)
             }

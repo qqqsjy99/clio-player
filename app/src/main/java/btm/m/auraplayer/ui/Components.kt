@@ -172,8 +172,8 @@ internal fun copyToClipboard(context: Context, label: String, text: String) {
 }
 
 @Composable
-fun SliderPreference(title: String, value: Float, range: ClosedFloatingPointRange<Float>, valueText: String, enabled: Boolean = true, steps: Int = 0, defaultValue: Float = range.start, centerValue: Float? = null, onChange: (Float) -> Unit) {
-    EditableSliderPreference(value = value, onValueChange = onChange, onValueChangeFinished = {},
+fun SliderPreference(title: String, value: Float, range: ClosedFloatingPointRange<Float>, valueText: String, enabled: Boolean = true, steps: Int = 0, defaultValue: Float = range.start, centerValue: Float? = null, onChangeFinished: () -> Unit = {}, onChange: (Float) -> Unit) {
+    EditableSliderPreference(value = value, onValueChange = onChange, onValueChangeFinished = onChangeFinished,
         title = title, valueText = valueText, valueRange = range, enabled = enabled, steps = steps, defaultValue = defaultValue, centerValue = centerValue)
 }
 

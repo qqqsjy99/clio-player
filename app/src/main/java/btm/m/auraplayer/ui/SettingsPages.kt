@@ -27,6 +27,7 @@ import btm.m.auraplayer.data.HomeBannerTarget
 import btm.m.auraplayer.data.LibraryFilter
 import btm.m.auraplayer.data.NAVIGATION_OFFSET_DP_RANGE
 import btm.m.auraplayer.data.homeContentSources
+import btm.m.auraplayer.ui.player.formatLyricOffset
 import top.yukonga.miuix.kmp.basic.*
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import kotlin.math.roundToInt
@@ -108,6 +109,19 @@ fun SettingsPage(model: AuraViewModel, padding: PaddingValues, open: (String) ->
                 Preference(tr("dlna_cast", "DLNA 投送")) { open("dlna") }
                 Preference(tr("now_playing_page", "正在播放界面")) { open("now_playing_settings") }
                 Preference(tr("status_bar_lyric", "词幕状态栏歌词")) { open("status_bar_lyric") }
+                val globalOffsetPreview = model.previewGlobalLyricOffsetMs ?: model.globalLyricOffsetMs
+                SliderPreference(
+                    title = tr("global_lyric_offset", "全局歌词偏移"),
+                    value = globalOffsetPreview / 1000f,
+                    range = -10f..10f,
+                    valueText = formatLyricOffset(globalOffsetPreview),
+                    steps = 199,
+                    defaultValue = 0f,
+                    onChange = { model.previewGlobalLyricOffset((it * 1000).roundToInt()) },
+                    onChangeFinished = {
+                        model.commitGlobalLyricOffset(model.previewGlobalLyricOffsetMs ?: model.globalLyricOffsetMs)
+                    },
+                )
                 Preference(tr("audio_settings", "音频")) { open("audio_settings") }
                 val cutoutRingState by model.app.cutoutRing.state.collectAsState()
                 Preference(

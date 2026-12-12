@@ -2157,6 +2157,7 @@ private fun FullPlayerChromeAndLyricsLayer(
                             bgTextScale = bgLyricScale,
                         )
                         it.position(model.position, model.playing)
+                        it.lyricOffset(model.effectiveLyricOffsetMs)
                         it.onSeek = model::seekTo
                         it.onLongPress = { index -> openSharePage(index, it.rowBoundsInWindow(index)?.toComposeRect(), it.viewportBoundsInWindow().toComposeRect()) }
                         it.keepScreenOn = appearance.keepLyricsAwake && active && lyricsOpen
@@ -2193,6 +2194,7 @@ private fun FullPlayerMetadataAndActionsLayer(
 ) {
     val landscapeGeom = m.landscapeGeom
     val immGeom = m.immGeom
+    var lyricOffsetPanelOpen by remember { mutableStateOf(false) }
     val metadataSize = if (m.squareCardFullscreen && !m.landscape) 1f - .12f * m.e * (1f - m.p) else 1f
     val measuredTextHeight = with(m.density) { if (textHeight > 0) textHeight.toDp() else (50.sp * metadataSize).toDp() }
     val miniTextX = 66.dp * m.miniScale
@@ -2564,6 +2566,7 @@ private fun FullPlayerMetadataAndActionsLayer(
                 .graphicsLayer { this.alpha = m.alpha * m.p * m.controlsVisibility * m.shareChromeAlpha }
                 .blur(((1f - m.p + 1f - m.controlsVisibility) * 14f).dp + m.shareChromeBlur),
             onLyricMenuExpanded,
+            onOpenLyricOffset = { lyricOffsetPanelOpen = true },
         )
         val singAnchorX = if (landscapeGeom != null) {
             landscapeGeom.rightPaneX + landscapeGeom.rightPaneWidth - 44.dp
@@ -2582,6 +2585,7 @@ private fun FullPlayerMetadataAndActionsLayer(
                 .blur(((1f - m.p + 1f - m.controlsVisibility) * 14f).dp + m.shareChromeBlur),
         )
     }
+    LyricOffsetPanel(model, lyricOffsetPanelOpen) { lyricOffsetPanelOpen = false }
 }
 
 @Composable

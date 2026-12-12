@@ -38,6 +38,7 @@ internal fun LyricOptionsMenu(
     anchorX: Dp, anchorY: Dp, screenWidth: Dp, topInset: Dp,
     modifier: Modifier = Modifier,
     onExpandedChange: (Boolean) -> Unit = {},
+    onOpenLyricOffset: () -> Unit = {},
 ) {
     var expanded by remember { mutableStateOf(false) }
     val progress = remember { Animatable(0f) }
@@ -54,8 +55,9 @@ internal fun LyricOptionsMenu(
     val menuInk = if (isLight) Color(0xFF1A1A1E) else Color.White
     val buttonSize = 44.dp
     val menuWidth = (minOf(260.dp, (screenWidth - anchorX - 16.dp).coerceAtLeast(buttonSize)) * .9f).coerceAtLeast(buttonSize)
-    // Seven 44dp rows plus the divider and size label fit in 348dp; expand when dual translation sources appear.
-    val baseMenuHeight = if (model.hasDualTranslationSources) 468.dp else 348.dp
+    // Seven 44dp rows plus the offset row, dividers and labels fit in 400dp; expand when dual
+    // translation sources appear.
+    val baseMenuHeight = if (model.hasDualTranslationSources) 520.dp else 400.dp
     val menuHeight = minOf(baseMenuHeight, (anchorY + buttonSize - topInset).coerceAtLeast(buttonSize))
     val width = buttonSize + (menuWidth - buttonSize) * p
     val height = buttonSize + (menuHeight - buttonSize) * p
@@ -104,6 +106,18 @@ internal fun LyricOptionsMenu(
                     }
                     Box(Modifier.padding(horizontal = 16.dp, vertical = 7.dp).fillMaxWidth()
                         .height(1.dp).background(menuInk.copy(alpha = .16f)))
+                    val offsetReason = model.lyricOffsetDisabledReason
+                    LyricOffsetMenuRow(
+                        value = formatLyricOffset(model.lyricOffsetMs),
+                        reason = offsetReason,
+                        inkColor = menuInk,
+                        enabled = expanded && offsetReason == null,
+                    ) {
+                        expanded = false
+                        onOpenLyricOffset()
+                    }
+                    Box(Modifier.padding(horizontal = 16.dp, vertical = 7.dp).fillMaxWidth()
+                        .height(1.dp).background(menuInk.copy(alpha = .16f)))
                     Text(tr("lyrics_size", "歌词大小"), color = menuInk.copy(alpha = .65f), fontSize = 12.sp,
                         modifier = Modifier.padding(start = 18.dp, bottom = 4.dp))
                     LyricSize.entries.forEach { size ->
@@ -118,6 +132,43 @@ internal fun LyricOptionsMenu(
                         .graphicsLayer { alpha = iconAlpha }.blur((p * 16).dp),
                     colorFilter = ColorFilter.tint(menuInk))
             }
+        }
+    }
+}
+
+/**
+ * Opens the calibration panel. Greyed with a reason when the current lyric has no usable
+ * timeline (still loading, missing, or plain text without timestamps).
+ */
+@Composable
+private fun LyricOffsetMenuRow(
+    value: String,
+    reason: String?,
+    inkColor: Color,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    Column(
+        Modifier.fillMaxWidth()
+            .height(if (reason == null) 44.dp else 58.dp)
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 18.dp),
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                tr("lyric_offset", "歌词偏移"),
+                color = inkColor.copy(alpha = if (enabled) 1f else .38f),
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier.weight(1f),
+            )
+            if (reason == null) {
+                Text(value, color = inkColor.copy(alpha = .65f), fontSize = 13.sp)
+            }
+        }
+        if (reason != null) {
+            Text(reason, color = inkColor.copy(alpha = .5f), fontSize = 11.sp, maxLines = 1)
         }
     }
 }
