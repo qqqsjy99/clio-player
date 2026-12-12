@@ -69,7 +69,9 @@ class PlaybackService : MediaSessionService() {
     private var playerInstance: ExoPlayer? = null
     private var transportInstance: btm.m.auraplayer.audio.FadingPlayer? = null
     private val systemLyricPublisher by lazy { SystemLyricPublisher { session } }
+    private val lyricNotificationProvider by lazy { LyricMediaNotificationProvider(this) }
     private var lyriconBridge: LyriconPlaybackBridge? = null
+    private var mediaChannelLyricBridge: MediaChannelLyricBridge? = null
     private var usbAudioSink: btm.m.auraplayer.audio.usb.UsbExclusiveAudioSink? = null
     private var usbReceiver: BroadcastReceiver? = null
     private var audioDeviceCallback: AudioDeviceCallback? = null
@@ -332,11 +334,20 @@ class PlaybackService : MediaSessionService() {
         playerInstance = player
         transportInstance = transport
         val bitmapLoader = CacheBitmapLoader(AuraMediaBitmapLoader(this, DataSourceBitmapLoader(this)))
+        setMediaNotificationProvider(lyricNotificationProvider)
         session = MediaSession.Builder(this, transport)
             .setSessionActivity(activity)
             .setBitmapLoader(bitmapLoader)
             .build()
         lyriconBridge = LyriconPlaybackBridge(app, player, serviceScope)
+        mediaChannelLyricBridge = MediaChannelLyricBridge(
+            app = app,
+            player = player,
+            scope = serviceScope,
+            publisher = systemLyricPublisher,
+            notificationProvider = lyricNotificationProvider,
+            requestNotificationUpdate = ::triggerNotificationUpdate,
+        )
         WidgetUpdateCoordinator.requestUpdate(this)
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
@@ -566,6 +577,8 @@ class PlaybackService : MediaSessionService() {
         audioDeviceCallback = null
         lyriconBridge?.close()
         lyriconBridge = null
+        mediaChannelLyricBridge?.release()
+        mediaChannelLyricBridge = null
         serviceScope.cancel()
         auraMix?.close(); auraMix = null
         (application as AuraApplication).effects.audioSessionId = 0

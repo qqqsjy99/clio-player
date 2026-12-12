@@ -26,11 +26,17 @@ internal class SystemLyricPublisher(private val sessionProvider: () -> MediaSess
     private var lastBaseTitle: String? = null
     private var lastBaseArtist: String? = null
     private var lastLiveLine: String? = null
+    private var lastLiveSubtitle: String? = null
 
     fun publish(trackKey: String, lyricInfo: String?) {
         if (trackKey != lastTrackKey) {
             lastTrackKey = trackKey
             lastLiveLine = null
+            lastLiveSubtitle = null
+            // A new track owns new identity fields; never re-apply the previous track's
+            // title/artist when the live-line bridge is off.
+            lastBaseTitle = null
+            lastBaseArtist = null
         }
         lastPayload = lyricInfo?.takeIf { it.isNotBlank() }
         apply()
@@ -38,17 +44,25 @@ internal class SystemLyricPublisher(private val sessionProvider: () -> MediaSess
 
     /**
      * 向系统媒体通道（锁屏 / 息屏 AOD / 媒体空间 / 蓝牙）同步当前实时歌词行。
-     * 仅更新平台 MediaSession 的展示元数据，绝不改写 Media3 内部 MediaItem，不影响队列、迷你栏与小组件。
+     *
+     * 只改展示字段（DISPLAY_TITLE / DISPLAY_SUBTITLE），TITLE / ARTIST 仍是稳定的歌曲身份，
+     * 这样只渲染歌名+歌手的息屏媒体卡也能把当前歌词行当成标题显示；避免 SystemUI 把
+     * 「标题变了」误判成换曲。仅更新平台 MediaSession 的展示元数据，绝不改写 Media3
+     * 内部 MediaItem，不影响队列、迷你栏与小组件。
      */
     fun publishLiveLine(
         trackKey: String,
         songTitle: String,
         songArtist: String,
         lyricLine: String?,
+        secondaryLine: String? = null,
     ) {
         val cleaned = lyricLine?.trim()?.takeIf { it.isNotEmpty() }
+        val cleanedSecondary = secondaryLine?.trim()?.takeIf { it.isNotEmpty() }
         val sameTrack = trackKey == lastTrackKey
-        if (sameTrack && lastLiveLine == cleaned && lastBaseTitle == songTitle && lastBaseArtist == songArtist) {
+        if (sameTrack && lastLiveLine == cleaned && lastLiveSubtitle == cleanedSecondary &&
+            lastBaseTitle == songTitle && lastBaseArtist == songArtist
+        ) {
             return
         }
         if (!sameTrack) {
@@ -58,6 +72,7 @@ internal class SystemLyricPublisher(private val sessionProvider: () -> MediaSess
         lastBaseTitle = songTitle
         lastBaseArtist = songArtist
         lastLiveLine = cleaned
+        lastLiveSubtitle = if (cleaned != null) cleanedSecondary else null
         apply()
     }
 
@@ -91,31 +106,44 @@ internal class SystemLyricPublisher(private val sessionProvider: () -> MediaSess
                 ?: current.getString(MediaMetadata.METADATA_KEY_TITLE).orEmpty()
             val baseArtist = lastBaseArtist ?: current.getString(MediaMetadata.METADATA_KEY_ARTIST).orEmpty()
 
-            val targetTitle = lastLiveLine ?: baseTitle
-            val targetArtist = if (lastLiveLine != null && baseTitle.isNotBlank()) {
-                if (baseArtist.isNotBlank()) "$baseTitle · $baseArtist" else baseTitle
+            val displayTitle = lastLiveLine ?: baseTitle
+            val displaySubtitle = if (lastLiveLine != null) {
+                lastLiveSubtitle?.takeIf { it.isNotBlank() }
+                    ?: listOf(baseTitle, baseArtist).filter { it.isNotBlank() }.joinToString(" · ")
             } else {
                 baseArtist
             }
 
             val sameLyricInfo = current.getString(ColorOsLyrics.LYRIC_INFO_KEY) == payload
-            val sameTitle = current.getString(MediaMetadata.METADATA_KEY_TITLE) == targetTitle &&
-                current.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE) == targetTitle
-            val sameArtist = current.getString(MediaMetadata.METADATA_KEY_ARTIST) == targetArtist &&
-                current.getString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE) == targetArtist
+            val sameTitle = current.getString(MediaMetadata.METADATA_KEY_TITLE) == baseTitle &&
+                current.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE) == displayTitle
+            val sameArtist = current.getString(MediaMetadata.METADATA_KEY_ARTIST) == baseArtist &&
+                current.getString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE) == displaySubtitle
             if (sameLyricInfo && sameTitle && sameArtist) return
 
             val builder = MediaMetadata.Builder(current)
             builder.putString(ColorOsLyrics.LYRIC_INFO_KEY, payload)
-            if (targetTitle.isNotBlank()) {
-                builder.putString(MediaMetadata.METADATA_KEY_TITLE, targetTitle)
-                builder.putString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE, targetTitle)
+            // TITLE / ARTIST stay on the real track so SystemUI identity, media history and
+            // Bluetooth metadata keep matching; only the display fields carry the live line.
+            if (baseTitle.isNotBlank()) {
+                builder.putString(MediaMetadata.METADATA_KEY_TITLE, baseTitle)
             }
-            if (targetArtist.isNotBlank()) {
-                builder.putString(MediaMetadata.METADATA_KEY_ARTIST, targetArtist)
-                builder.putString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE, targetArtist)
+            if (baseArtist.isNotBlank()) {
+                builder.putString(MediaMetadata.METADATA_KEY_ARTIST, baseArtist)
+            }
+            if (displayTitle.isNotBlank()) {
+                builder.putString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE, displayTitle)
+            }
+            // ColorOS AOD/lock media cards consume TITLE for the song line; project the
+            // live lyric there while a line is active and restore the song on pause/stop.
+            if (lastLiveLine != null && displayTitle.isNotBlank()) {
+                builder.putString(MediaMetadata.METADATA_KEY_TITLE, displayTitle)
+            }
+            if (displaySubtitle.isNotBlank()) {
+                builder.putString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE, displaySubtitle)
             }
             platform.setMetadata(builder.build())
+            Log.d(TAG, "published lyricInfo ${payload?.length ?: 0} chars")
         }.onFailure {
             Log.w(TAG, "Unable to publish system lyric metadata", it)
         }

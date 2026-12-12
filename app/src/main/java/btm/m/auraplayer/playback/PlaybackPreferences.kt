@@ -10,6 +10,7 @@ class PlaybackPreferences(context: Context) {
     companion object {
         const val CELLULAR_QUALITY_FOLLOW = "follow"
         const val DEFAULT_AUDIO_CACHE_MAX_MB = 2048
+        const val KEY_MEDIA_CARD_LIVE_LYRIC = "media_card_live_lyric"
         val AUDIO_CACHE_LIMIT_OPTIONS_MB = listOf(512, 1024, 2048, 4096, 8192)
     }
 
@@ -43,6 +44,14 @@ class PlaybackPreferences(context: Context) {
     var wifiOnlyMotionCover: Boolean
         get() = prefs.getBoolean("wifi_only_motion_cover", true)
         set(value) { prefs.edit().putBoolean("wifi_only_motion_cover", value).apply() }
+    /**
+     * Experimental stock-system fallback for AOD / lockscreen media cards that render only the
+     * media title/subtitle: project the current lyric line into the display fields while keeping
+     * TITLE/ARTIST (track identity) untouched. Off by default.
+     */
+    var mediaCardLiveLyric: Boolean
+        get() = prefs.getBoolean(KEY_MEDIA_CARD_LIVE_LYRIC, false)
+        set(value) { prefs.edit().putBoolean(KEY_MEDIA_CARD_LIVE_LYRIC, value).apply() }
     var audioCacheMaxMb: Int
         get() = prefs.getInt("audio_cache_max_mb", DEFAULT_AUDIO_CACHE_MAX_MB).coerceIn(512, 8192)
         set(value) { prefs.edit().putInt("audio_cache_max_mb", value.coerceIn(512, 8192)).apply() }
