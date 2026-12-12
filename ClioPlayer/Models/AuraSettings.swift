@@ -425,7 +425,7 @@ struct AuraSettings: Codable, Equatable {
     var homeBannerStyle: HomeBannerStyle = .roundedCard
     var neteaseHomeOrder: [String] = ["banners", "daily_radar", "singles", "recent", "recommend", "charts", "discover_albums"]
     var neteaseHomeHidden: [String] = []
-    var qqHomeOrder: [String] = ["singles", "new_songs", "hot_playlists", "charts"]
+    var qqHomeOrder: [String] = ["singles", "banners", "new_songs", "hot_playlists", "new_albums", "charts", "playlists"]
     var qqHomeHidden: [String] = []
 
     // 本地个人资料
@@ -514,7 +514,13 @@ struct AuraSettings: Codable, Equatable {
               let decoded = try? JSONDecoder().decode(AuraSettings.self, from: data) else {
             return AuraSettings()
         }
-        return decoded
+        var settings = decoded
+        // 1.0.28 新增 QQ 海报 / 新碟 / 推荐歌单板块：旧默认顺序一次性迁移到完整默认顺序，
+        // 用户自定义过的顺序保持不动（首页渲染时还会再次补齐缺失板块）。
+        if settings.qqHomeOrder == ["singles", "new_songs", "hot_playlists", "charts"] {
+            settings.qqHomeOrder = ["singles", "banners", "new_songs", "hot_playlists", "new_albums", "charts", "playlists"]
+        }
+        return settings
     }
 
     func save() {
@@ -530,12 +536,14 @@ enum HomeSectionMeta {
         case "daily_radar": return "今日精选"
         case "singles": return "为你推荐的单曲"
         case "recent": return "最近常听"
-        case "banners": return "网易云音乐推荐"
+        case "banners": return "官方推荐海报"
         case "recommend": return "推荐歌单"
         case "charts": return "排行榜"
         case "discover_albums": return "发现专辑"
         case "new_songs": return "新歌首发"
         case "hot_playlists": return "热门歌单"
+        case "new_albums": return "新专辑"
+        case "playlists": return "推荐歌单"
         default: return id
         }
     }

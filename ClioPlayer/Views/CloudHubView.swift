@@ -11,60 +11,35 @@ struct CloudHubView: View {
     @State private var newPlaylistName = ""
     @State private var showReport = false
     @State private var actionSong: Song?
-    @Namespace private var hubNamespace
 
     private let titles = ["通用", "网易云音乐", "QQ音乐"]
 
-    private var allKnownCloudSongs: [Song] {
-        var seen = Set<String>()
-        var out: [Song] = []
-        for s in (appState.favoriteSongs + appState.recentSongs + appState.recommendedSongs + appState.qqRecommendedSongs) {
-            if seen.insert(s.id).inserted { out.append(s) }
-        }
-        return out
+    private var isNeteaseLoggedIn: Bool { !appState.neteaseCookie.isEmpty }
+
+    /// 已登录时展示服务端「我喜欢的音乐」，未登录时回退到本地收藏（明确区分，不伪造云端数据）。
+    private var likedSongsForDisplay: [Song] {
+        isNeteaseLoggedIn ? appState.neteaseLikedSongs : appState.favoriteSongs
     }
 
-    private var groupedAlbums: [(name: String, artwork: String, songs: [Song])] {
-        let groups = Dictionary(grouping: allKnownCloudSongs.filter { !$0.album.isEmpty }) { $0.album }
-        return groups.map { (name: $0.key, artwork: $0.value.first?.artworkURL ?? "", songs: $0.value) }
-            .sorted { $0.songs.count > $1.songs.count }
+    private var likedCountForDisplay: Int {
+        isNeteaseLoggedIn ? appState.neteaseLikedCount : appState.favoriteSongs.count
     }
 
-    private var groupedArtists: [(name: String, artwork: String, songs: [Song])] {
-        let groups = Dictionary(grouping: allKnownCloudSongs.filter { !$0.artist.isEmpty }) { $0.artist }
-        return groups.map { (name: $0.key, artwork: $0.value.first?.artworkURL ?? "", songs: $0.value) }
-            .sorted { $0.songs.count > $1.songs.count }
+    private var allOnlinePlaylists: [CloudPlaylist] {
+        appState.neteaseUserPlaylists + appState.qqUserPlaylists
+            + appState.qqRecommendedPlaylists + appState.qqHotPlaylists
     }
 
     var body: some View {
         NavigationStack {
             VStack(spacing: 12) {
-                // 顶部三栏液态玻璃分段切换
-                HStack(spacing: 4) {
-                    ForEach(0..<titles.count, id: \.self) { idx in
-                        let selected = selectedTab == idx
-                        Button {
-                            ClioHaptics.selection()
-                            withAnimation(ClioSpring.liquid) {
-                                selectedTab = idx
-                            }
-                        } label: {
-                            Text(titles[idx])
-                                .font(.subheadline.weight(selected ? .semibold : .medium))
-                                .foregroundStyle(selected ? .primary : .secondary)
-                                .frame(maxWidth: .infinity)
-                                .frame(height: 36)
-                                .background {
-                                    if selected {
-                                        Capsule()
-                                            .fill(Color.primary.opacity(0.11))
-                                            .matchedGeometryEffect(id: "cloud-hub-tab", in: hubNamespace)
-                                    }
-                                }
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
+                // 顶部三栏液态玻璃分段切换（按住拖动预览、松手切换）
+                ClioDragSegmentedControl(
+                    items: Array(0..<titles.count),
+                    title: { titles[$0] },
+                    selection: $selectedTab,
+                    height: 36
+                )
                 .padding(4)
                 .clioGlass(Capsule(), shadowRadius: 8, tintOpacity: 0.12)
                 .padding(.horizontal, 18)
@@ -137,40 +112,53 @@ struct CloudHubView: View {
                     NavigationLink {
                         SongCollectionDetailView(
                             title: "喜欢的歌曲",
-                            subtitle: "\(appState.favoriteSongs.count) 首收藏曲目",
-                            songs: appState.favoriteSongs
+                            subtitle: "\(likedCountForDisplay) 首收藏曲目",
+                            songs: likedSongsForDisplay
                         )
                     } label: {
-                        quickTile(title: "喜欢的歌曲", count: "\(appState.favoriteSongs.count) 首", icon: "heart.fill", color: .pink)
+                        quickTile(title: "喜欢的歌曲", count: "\(likedCountForDisplay) 首", icon: "heart.fill", color: .pink)
                     }
                     .buttonStyle(.plain)
 
                     NavigationLink {
-                        AlbumCollectionListView(title: "专辑", albums: groupedAlbums)
+                        CloudAlbumCollectionListView(title: "收藏专辑", albums: appState.neteaseSubscribedAlbums)
                     } label: {
-                        quickTile(title: "专辑", count: "\(groupedAlbums.count) 张", icon: "square.stack.fill", color: .indigo)
+                        quickTile(title: "专辑", count: "\(appState.neteaseSubscribedAlbums.count) 张", icon: "square.stack.fill", color: .indigo)
                     }
                     .buttonStyle(.plain)
 
                     NavigationLink {
-                        ArtistCollectionListView(title: "艺人", artists: groupedArtists)
+                        CloudArtistCollectionListView(title: "关注艺人", artists: appState.neteaseFollowedArtists)
                     } label: {
-                        quickTile(title: "艺人", count: "\(groupedArtists.count) 位", icon: "person.2.fill", color: .teal)
+                        quickTile(title: "艺人", count: "\(appState.neteaseFollowedArtists.count) 位", icon: "person.2.fill", color: .teal)
                     }
                     .buttonStyle(.plain)
 
                     NavigationLink {
-                        SongCollectionDetailView(
-                            title: "全部推荐",
-                            subtitle: "\(allKnownCloudSongs.count) 首曲目",
-                            songs: allKnownCloudSongs
+                        CloudPlaylistCollectionListView(
+                            title: "在线歌单",
+                            playlists: allOnlinePlaylists
+                        ) { playlist in
+                            selectedPlaylist = playlist
+                        }
+                    } label: {
+                        quickTile(
+                            title: "歌单",
+                            count: "\(appState.userPlaylists.count + appState.neteaseUserPlaylists.count + appState.qqUserPlaylists.count) 个",
+                            icon: "music.note.list",
+                            color: .orange
                         )
-                    } label: {
-                        quickTile(title: "歌单", count: "\(appState.userPlaylists.count + appState.neteaseUserPlaylists.count) 个", icon: "music.note.list", color: .orange)
                     }
                     .buttonStyle(.plain)
                 }
                 .padding(.horizontal, 18)
+
+                if !isNeteaseLoggedIn {
+                    Text("登录网易云音乐后，这里会显示服务端的红心歌曲、收藏专辑与关注艺人")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 18)
+                }
 
                 // 最近播放（预览前 3 首 + 查看全部）
                 VStack(alignment: .leading, spacing: 10) {
@@ -273,6 +261,9 @@ struct CloudHubView: View {
             }
             .padding(.top, 8)
             .padding(.bottom, appState.currentSong != nil ? 156 : 96)
+        }
+        .refreshable {
+            await appState.refreshCloudLibrary()
         }
     }
 
@@ -407,15 +398,43 @@ struct CloudHubView: View {
                 .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
                 .padding(.horizontal, 18)
 
-                if !appState.qqRecommendedSongs.isEmpty {
+                // QQ 音乐个人歌单（服务端 user/songlist 等官方接口）
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("QQ 音乐歌单")
+                        .font(.title3.bold())
+                        .padding(.horizontal, 18)
+
+                    if appState.qqUserPlaylists.isEmpty {
+                        Text(appState.qqCookie.isEmpty ? "登录 QQ 音乐后同步个人歌单" : "暂无 QQ 音乐歌单")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 18)
+                    } else {
+                        VStack(spacing: 0) {
+                            ForEach(Array(appState.qqUserPlaylists.enumerated()), id: \.element.id) { idx, pl in
+                                cloudPlaylistRow(pl)
+                                if idx < appState.qqUserPlaylists.count - 1 {
+                                    Divider().padding(.leading, 72)
+                                }
+                            }
+                        }
+                        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                        .padding(.horizontal, 18)
+                    }
+                }
+
+                if !appState.qqRecommendedPlaylists.isEmpty {
                     VStack(alignment: .leading, spacing: 10) {
-                        Text("QQ 音乐热门单曲")
+                        Text("QQ 音乐推荐歌单")
                             .font(.title3.bold())
                             .padding(.horizontal, 18)
 
                         VStack(spacing: 0) {
-                            ForEach(Array(appState.qqRecommendedSongs.prefix(10).enumerated()), id: \.element.id) { idx, song in
-                                songRow(song: song, list: appState.qqRecommendedSongs, index: idx)
+                            ForEach(Array(appState.qqRecommendedPlaylists.prefix(12).enumerated()), id: \.element.id) { idx, pl in
+                                cloudPlaylistRow(pl)
+                                if idx < min(12, appState.qqRecommendedPlaylists.count) - 1 {
+                                    Divider().padding(.leading, 72)
+                                }
                             }
                         }
                         .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
@@ -427,8 +446,28 @@ struct CloudHubView: View {
             .padding(.bottom, appState.currentSong != nil ? 156 : 96)
         }
         .refreshable {
-            await appState.refreshHome()
+            await appState.refreshQqHome()
         }
+    }
+
+    private func cloudPlaylistRow(_ pl: CloudPlaylist) -> some View {
+        Button {
+            selectedPlaylist = pl
+        } label: {
+            HStack(spacing: 12) {
+                CoverArtworkView(urlString: pl.artworkURL, size: 48, cornerRadius: 12)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(pl.title).font(.body.weight(.medium)).foregroundStyle(.primary).lineLimit(1)
+                    Text(pl.subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
+                Spacer()
+                Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     private func quickTile(title: String, count: String, icon: String, color: Color) -> some View {
@@ -639,6 +678,243 @@ struct ArtistCollectionListView: View {
                     }
                 }
                 .listRowSeparator(.hidden)
+            }
+        }
+        .navigationTitle(title)
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+// MARK: - 按住拖动预览、松手切换的分段控件（云端三栏 / 首页分栏 / 搜索平台栏复用）
+
+struct ClioDragSegmentedControl<Item: Hashable>: View {
+    let items: [Item]
+    let title: (Item) -> String
+    @Binding var selection: Item
+    var height: CGFloat = 36
+    var font: Font = .subheadline
+    var selectedWeight: Font.Weight = .semibold
+    var unselectedWeight: Font.Weight = .medium
+    var onChange: (() -> Void)? = nil
+
+    @State private var dragX: CGFloat = 0
+    @State private var dragging = false
+
+    var body: some View {
+        GeometryReader { geo in
+            let count = max(1, items.count)
+            let tabW = geo.size.width / CGFloat(count)
+            let index = items.firstIndex(of: selection) ?? 0
+            let pillX = max(0, min(geo.size.width - tabW, CGFloat(index) * tabW + dragX))
+
+            ZStack(alignment: .leading) {
+                Capsule()
+                    .fill(Color.primary.opacity(0.11))
+                    .frame(width: tabW, height: height)
+                    .scaleEffect(x: dragging ? 1.03 : 1.0, y: dragging ? 1.04 : 1.0)
+                    .offset(x: pillX)
+                    .animation(dragging ? nil : ClioSpring.liquid, value: selection)
+                    .animation(ClioSpring.snappy, value: dragging)
+
+                HStack(spacing: 0) {
+                    ForEach(items, id: \.self) { item in
+                        let selected = item == selection
+                        Button {
+                            guard !dragging else { return }
+                            ClioHaptics.selection()
+                            withAnimation(ClioSpring.liquid) { selection = item }
+                            onChange?()
+                        } label: {
+                            Text(title(item))
+                                .font(font.weight(selected ? selectedWeight : unselectedWeight))
+                                .foregroundStyle(selected ? .primary : .secondary)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.82)
+                                .frame(maxWidth: .infinity)
+                                .frame(height: height)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+            .contentShape(Rectangle())
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 8)
+                    .onChanged { value in
+                        guard count > 1 else { return }
+                        if !dragging { dragging = true }
+                        dragX = value.translation.width
+                    }
+                    .onEnded { value in
+                        guard count > 1 else { return }
+                        let predicted = CGFloat(index) * tabW + value.predictedEndTranslation.width
+                        let target = max(0, min(count - 1, Int((predicted / tabW).rounded())))
+                        if items.indices.contains(target), items[target] != selection {
+                            ClioHaptics.selection()
+                            withAnimation(ClioSpring.liquid) { selection = items[target] }
+                            onChange?()
+                        }
+                        withAnimation(ClioSpring.liquid) {
+                            dragX = 0
+                            dragging = false
+                        }
+                    }
+            )
+        }
+        .frame(height: height)
+    }
+}
+
+// MARK: - 云端专辑 / 艺人列表（服务端真实数据，按需拉取曲目）
+
+struct CloudAlbumCollectionListView: View {
+    @EnvironmentObject var appState: AppState
+    let title: String
+    let albums: [CloudAlbum]
+
+    var body: some View {
+        List {
+            if albums.isEmpty {
+                Text("暂无收藏专辑").foregroundStyle(.secondary)
+            } else {
+                ForEach(albums) { album in
+                    NavigationLink {
+                        CloudAlbumDetailLoader(album: album)
+                    } label: {
+                        HStack(spacing: 12) {
+                            CoverArtworkView(urlString: album.artworkURL, size: 48, cornerRadius: 10)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(album.title).font(.body.weight(.medium)).lineLimit(1)
+                                Text(album.artist).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                            }
+                        }
+                    }
+                    .listRowSeparator(.hidden)
+                }
+            }
+        }
+        .navigationTitle(title)
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+struct CloudArtistCollectionListView: View {
+    @EnvironmentObject var appState: AppState
+    let title: String
+    let artists: [CloudArtist]
+
+    var body: some View {
+        List {
+            if artists.isEmpty {
+                Text("暂无关注艺人").foregroundStyle(.secondary)
+            } else {
+                ForEach(artists) { artist in
+                    NavigationLink {
+                        CloudArtistDetailLoader(artist: artist)
+                    } label: {
+                        HStack(spacing: 12) {
+                            CoverArtworkView(urlString: artist.artworkURL, size: 46, cornerRadius: 23)
+                            Text(artist.name).font(.body.weight(.medium))
+                        }
+                    }
+                    .listRowSeparator(.hidden)
+                }
+            }
+        }
+        .navigationTitle(title)
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+struct CloudAlbumDetailLoader: View {
+    @EnvironmentObject var appState: AppState
+    let album: CloudAlbum
+    @State private var songs: [Song] = []
+    @State private var loading = true
+
+    var body: some View {
+        Group {
+            if loading {
+                ProgressView("加载专辑曲目…")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                SongCollectionDetailView(
+                    title: album.title,
+                    subtitle: "\(album.artist) · \(songs.count) 首曲目",
+                    songs: songs
+                )
+            }
+        }
+        .task {
+            songs = await CloudMusicService.shared.fetchAlbumSongs(
+                album: album,
+                cookieNetease: appState.neteaseCookie,
+                cookieQq: appState.qqCookie
+            )
+            loading = false
+        }
+    }
+}
+
+struct CloudArtistDetailLoader: View {
+    @EnvironmentObject var appState: AppState
+    let artist: CloudArtist
+    @State private var songs: [Song] = []
+    @State private var loading = true
+
+    var body: some View {
+        Group {
+            if loading {
+                ProgressView("加载艺人曲目…")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                SongCollectionDetailView(
+                    title: artist.name,
+                    subtitle: "热门曲目 · \(songs.count) 首",
+                    songs: songs
+                )
+            }
+        }
+        .task {
+            songs = await CloudMusicService.shared.fetchArtistSongs(
+                artist: artist,
+                cookieNetease: appState.neteaseCookie
+            )
+            loading = false
+        }
+    }
+}
+
+struct CloudPlaylistCollectionListView: View {
+    let title: String
+    let playlists: [CloudPlaylist]
+    let onSelect: (CloudPlaylist) -> Void
+
+    var body: some View {
+        List {
+            if playlists.isEmpty {
+                Text("暂无在线歌单").foregroundStyle(.secondary)
+            } else {
+                ForEach(playlists) { playlist in
+                    Button {
+                        onSelect(playlist)
+                    } label: {
+                        HStack(spacing: 12) {
+                            CoverArtworkView(urlString: playlist.artworkURL, size: 48, cornerRadius: 12)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(playlist.title).font(.body.weight(.medium)).lineLimit(1)
+                                Text(playlist.subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                            }
+                            Spacer()
+                            Text(playlist.provider.displayName)
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .listRowSeparator(.hidden)
+                }
             }
         }
         .navigationTitle(title)

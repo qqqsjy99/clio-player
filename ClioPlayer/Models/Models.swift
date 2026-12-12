@@ -175,9 +175,13 @@ struct CloudPlaylist: Identifiable, Codable, Hashable {
     let provider: MusicProviderKind
     let trackCount: Int
     var previewTracks: [Song] = []
+    /// 网易云歌单类型（5 = 我喜欢的音乐），与 Android CloudPlaylist.specialType 对齐。
+    var specialType: Int = 0
+    /// 网易云歌单创建者 ID，用于识别当前账号的「我喜欢的音乐」。
+    var creatorId: String = ""
 
     enum CodingKeys: String, CodingKey {
-        case id, title, subtitle, artworkURL, provider, trackCount, previewTracks
+        case id, title, subtitle, artworkURL, provider, trackCount, previewTracks, specialType, creatorId
     }
 
     init(
@@ -187,7 +191,9 @@ struct CloudPlaylist: Identifiable, Codable, Hashable {
         artworkURL: String,
         provider: MusicProviderKind,
         trackCount: Int,
-        previewTracks: [Song] = []
+        previewTracks: [Song] = [],
+        specialType: Int = 0,
+        creatorId: String = ""
     ) {
         self.id = id
         self.title = title
@@ -196,6 +202,8 @@ struct CloudPlaylist: Identifiable, Codable, Hashable {
         self.provider = provider
         self.trackCount = trackCount
         self.previewTracks = previewTracks
+        self.specialType = specialType
+        self.creatorId = creatorId
     }
 
     init(from decoder: Decoder) throws {
@@ -207,6 +215,49 @@ struct CloudPlaylist: Identifiable, Codable, Hashable {
         provider = try c.decode(MusicProviderKind.self, forKey: .provider)
         trackCount = try c.decode(Int.self, forKey: .trackCount)
         previewTracks = (try? c.decode([Song].self, forKey: .previewTracks)) ?? []
+        specialType = (try? c.decode(Int.self, forKey: .specialType)) ?? 0
+        creatorId = (try? c.decode(String.self, forKey: .creatorId)) ?? ""
+    }
+}
+
+/// 云端专辑（网易云收藏专辑 / QQ 新碟上架），字段与 Android CatalogAlbum 对齐。
+struct CloudAlbum: Identifiable, Codable, Hashable {
+    let id: String
+    let title: String
+    let artist: String
+    let artworkURL: String
+    let provider: MusicProviderKind
+    let trackCount: Int
+
+    init(
+        id: String,
+        title: String,
+        artist: String,
+        artworkURL: String,
+        provider: MusicProviderKind,
+        trackCount: Int = 0
+    ) {
+        self.id = id
+        self.title = title
+        self.artist = artist
+        self.artworkURL = artworkURL
+        self.provider = provider
+        self.trackCount = trackCount
+    }
+}
+
+/// 云端关注艺人（网易云 artist/sublist），字段与 Android CloudArtist 对齐。
+struct CloudArtist: Identifiable, Codable, Hashable {
+    let id: String
+    let name: String
+    let artworkURL: String
+    let provider: MusicProviderKind
+
+    init(id: String, name: String, artworkURL: String, provider: MusicProviderKind) {
+        self.id = id
+        self.name = name
+        self.artworkURL = artworkURL
+        self.provider = provider
     }
 }
 

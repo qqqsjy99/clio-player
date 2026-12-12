@@ -7,7 +7,6 @@ struct HomeSearchOverlayView: View {
     @State private var selectedCategory = "综合"
     @State private var actionSong: Song?
     @Namespace private var scopeNamespace
-    @Namespace private var sourceNamespace
     @Namespace private var catNamespace
 
     private let categories = ["综合", "单曲", "专辑", "艺术家"]
@@ -72,35 +71,17 @@ struct HomeSearchOverlayView: View {
                 .padding(.horizontal, 18)
 
                 // 云端平台筛选胶囊（网易云 / QQ音乐 / 酷我音乐 / 酷狗音乐 / 全部平台）
+                // 支持按住拖动预览、松手切换。
                 if appState.searchIsCloud {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 4) {
-                            ForEach([SearchScope.netease, .qq, .kuwo, .kugou, .all]) { scope in
-                                let selected = appState.searchScope == scope
-                                Button {
-                                    withAnimation(ClioSpring.snappy) {
-                                        appState.searchScope = scope
-                                        appState.performSearch()
-                                    }
-                                } label: {
-                                    Text(scope.title)
-                                        .font(.footnote.weight(selected ? .semibold : .medium))
-                                        .foregroundStyle(selected ? .primary : .secondary)
-                                        .padding(.horizontal, 14)
-                                        .frame(height: 34)
-                                        .background {
-                                            if selected {
-                                                Capsule()
-                                                    .fill(Color.primary.opacity(0.11))
-                                                    .matchedGeometryEffect(id: "source-pill", in: sourceNamespace)
-                                            }
-                                        }
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                        .padding(4)
-                    }
+                    ClioDragSegmentedControl(
+                        items: [SearchScope.netease, .qq, .kuwo, .kugou, .all],
+                        title: { $0.title },
+                        selection: $appState.searchScope,
+                        height: 34,
+                        font: .footnote,
+                        onChange: { appState.performSearch() }
+                    )
+                    .padding(4)
                     .clioGlass(Capsule(), shadowRadius: 8, tintOpacity: 0.12)
                     .padding(.horizontal, 18)
                 }
@@ -240,29 +221,16 @@ struct NativeSearchTabView: View {
                 }
 
                 if appState.searchIsCloud {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
-                            ForEach([SearchScope.netease, .qq, .kuwo, .kugou, .all]) { scope in
-                                let selected = appState.searchScope == scope
-                                Button {
-                                    appState.searchScope = scope
-                                    appState.performSearch()
-                                } label: {
-                                    Text(scope.title)
-                                        .font(.caption.weight(selected ? .semibold : .medium))
-                                        .padding(.horizontal, 12)
-                                        .padding(.vertical, 6)
-                                        .background(
-                                            selected ? appState.effectiveAccentColor.opacity(0.18) : Color.secondary.opacity(0.12),
-                                            in: Capsule()
-                                        )
-                                        .foregroundStyle(selected ? appState.effectiveAccentColor : .primary)
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                        .padding(.horizontal, 18)
-                    }
+                    // 支持按住拖动预览、松手切换
+                    ClioDragSegmentedControl(
+                        items: [SearchScope.netease, .qq, .kuwo, .kugou, .all],
+                        title: { $0.title },
+                        selection: $appState.searchScope,
+                        height: 34,
+                        font: .caption,
+                        onChange: { appState.performSearch() }
+                    )
+                    .padding(.horizontal, 18)
                 }
 
                 if appState.isSearching {

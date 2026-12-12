@@ -72,8 +72,19 @@ final class AppState: ObservableObject {
     @Published var recentSongs: [Song] = []
     @Published var qqRecommendedSongs: [Song] = []
     @Published var qqNewSongs: [Song] = []
+    @Published var qqBanners: [CloudBanner] = []
+    @Published var qqUserPlaylists: [CloudPlaylist] = []
+    @Published var qqRecommendedPlaylists: [CloudPlaylist] = []
+    @Published var qqHotPlaylists: [CloudPlaylist] = []
+    @Published var qqNewAlbums: [CloudAlbum] = []
+    @Published var qqCharts: [CloudPlaylist] = []
     @Published var neteaseProfile: CloudUserProfile?
     @Published var neteaseUserPlaylists: [CloudPlaylist] = []
+    // 云端「通用」服务端真实数据
+    @Published var neteaseLikedSongs: [Song] = []
+    @Published var neteaseLikedCount: Int = 0
+    @Published var neteaseSubscribedAlbums: [CloudAlbum] = []
+    @Published var neteaseFollowedArtists: [CloudArtist] = []
     @Published var userPlaylists: [UserPlaylist] = []
     @Published var blockedSongIds: Set<String> = []
     @Published var cloudCharts: [CloudPlaylist] = [
@@ -289,12 +300,19 @@ final class AppState: ObservableObject {
         if !result.playlists.isEmpty { recommendedPlaylists = result.playlists }
         if !result.newSongs.isEmpty { recommendedSongs = result.newSongs }
         cloudCharts = await chartsTask
-        let qqResult = await qqTask
-        if !qqResult.songs.isEmpty { qqRecommendedSongs = qqResult.songs }
-        if !qqResult.newSongs.isEmpty { qqNewSongs = qqResult.newSongs }
+        applyQqPayload(await qqTask)
         if let profile = await profileTask {
             neteaseProfile = profile
-            neteaseUserPlaylists = await CloudMusicService.shared.fetchNeteaseUserPlaylists(uid: profile.userId, cookie: neteaseCookie)
+            let playlists = await CloudMusicService.shared.fetchNeteaseUserPlaylists(uid: profile.userId, cookie: neteaseCookie)
+            if !playlists.isEmpty { neteaseUserPlaylists = playlists }
+            let likedPlaylist = playlists.first { $0.specialType == 5 && $0.creatorId == profile.userId }
+                ?? neteaseUserPlaylists.first { $0.specialType == 5 && $0.creatorId == profile.userId }
+            let library = await CloudMusicService.shared.fetchNeteaseCloudLibrary(
+                uid: profile.userId,
+                likedPlaylist: likedPlaylist,
+                cookie: neteaseCookie
+            )
+            applyNeteaseLibrary(library)
         }
         isLoadingHome = false
         if !recommendedPlaylists.isEmpty || !recommendedSongs.isEmpty {
@@ -302,6 +320,62 @@ final class AppState: ObservableObject {
             if let data = try? JSONEncoder().encode(snap) {
                 try? data.write(to: snapshotURL(), options: .atomic)
             }
+        }
+    }
+
+    private func applyQqPayload(_ payload: QqHomePayload) {
+        if !payload.banners.isEmpty { qqBanners = payload.banners }
+        if !payload.playlists.isEmpty { qqUserPlaylists = payload.playlists }
+        if !payload.recommendedPlaylists.isEmpty { qqRecommendedPlaylists = payload.recommendedPlaylists }
+        if !payload.hotPlaylists.isEmpty { qqHotPlaylists = payload.hotPlaylists }
+        if !payload.recommendedSongs.isEmpty { qqRecommendedSongs = payload.recommendedSongs }
+        if !payload.newSongs.isEmpty { qqNewSongs = payload.newSongs }
+        if !payload.newAlbums.isEmpty { qqNewAlbums = payload.newAlbums }
+        if !payload.charts.isEmpty { qqCharts = payload.charts }
+    }
+
+    private func applyNeteaseLibrary(_ library: NeteaseCloudLibraryPayload) {
+        if !library.likedSongs.isEmpty { neteaseLikedSongs = library.likedSongs }
+        if library.likedCount > 0 { neteaseLikedCount = library.likedCount }
+        if !library.albums.isEmpty { neteaseSubscribedAlbums = library.albums }
+        if !library.artists.isEmpty { neteaseFollowedArtists = library.artists }
+    }
+
+    /// 首页板块刷新：推荐单曲 / 推荐歌单（服务端重新拉取）。
+    func refreshRecommendedSingles() async {
+        let songs = await CloudMusicService.shared.fetchNeteaseNewSongs(cookie: neteaseCookie)
+        if !songs.isEmpty { recommendedSongs = songs }
+    }
+
+    func refreshRecommendedPlaylists() async {
+        let playlists = await CloudMusicService.shared.fetchNeteaseRecommendedPlaylists(cookie: neteaseCookie)
+        if !playlists.isEmpty { recommendedPlaylists = playlists }
+    }
+
+    /// QQ 首页板块刷新：海报 / 歌单 / 推荐 / 新歌 / 新碟 / 榜单一次拉齐。
+    func refreshQqHome() async {
+        guard !qqCookie.isEmpty else { return }
+        let payload = await CloudMusicService.shared.fetchQqHome(cookie: qqCookie)
+        applyQqPayload(payload)
+    }
+
+    /// 云端「通用」下拉刷新：喜欢 / 收藏专辑 / 关注艺人。
+    func refreshCloudLibrary() async {
+        guard !neteaseCookie.isEmpty else { return }
+        if let profile = neteaseProfile {
+            let playlists = await CloudMusicService.shared.fetchNeteaseUserPlaylists(uid: profile.userId, cookie: neteaseCookie)
+            if !playlists.isEmpty { neteaseUserPlaylists = playlists }
+            let likedPlaylist = playlists.first { $0.specialType == 5 && $0.creatorId == profile.userId }
+                ?? neteaseUserPlaylists.first { $0.specialType == 5 && $0.creatorId == profile.userId }
+            let library = await CloudMusicService.shared.fetchNeteaseCloudLibrary(
+                uid: profile.userId,
+                likedPlaylist: likedPlaylist,
+                cookie: neteaseCookie
+            )
+            applyNeteaseLibrary(library)
+        } else if let profile = await CloudMusicService.shared.fetchNeteaseUserProfile(cookie: neteaseCookie) {
+            neteaseProfile = profile
+            await refreshCloudLibrary()
         }
     }
 
