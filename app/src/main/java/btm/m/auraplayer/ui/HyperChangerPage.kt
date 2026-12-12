@@ -99,6 +99,9 @@ internal fun AppPage(
     )
     val recordProgressiveBackdrop = !useLegacyTopBarBackdrop && uiStyle != AppUiStyle.MATERIAL &&
         LocalAdvancedMaterialEnabled.current && topBarMaterialProgress > 0f
+    // 横屏分栏详情：背景已由根容器整窗绘制，页面自身不能再铺实色/重复画一层背景，
+    // 否则左右两栏会重新被切开。
+    val ambientBackground = LocalLandscapeAmbientBackground.current
     val provideScope: @Composable (@Composable () -> Unit) -> Unit = { inner ->
         if (couiBackdrop != null) ProvideCouiBackdrop(couiBackdrop, inner) else inner()
     }
@@ -109,9 +112,13 @@ internal fun AppPage(
         LocalAuraCouiBackdrop provides couiBackdrop,
     ) {
     provideScope {
-    Box(Modifier.fillMaxSize().background(resolvedSurface)) {
+    Box(
+        Modifier.fillMaxSize().then(
+            if (ambientBackground) Modifier else Modifier.background(resolvedSurface),
+        ),
+    ) {
     if (useLegacyTopBarBackdrop) pageBackground?.let {
-        Box(Modifier.fillMaxSize().layerBackdrop(backdrop)) { it() }
+        if (!ambientBackground) Box(Modifier.fillMaxSize().layerBackdrop(backdrop)) { it() }
     }
     Scaffold(
         modifier = Modifier.blur(coveredBlur),
@@ -298,7 +305,7 @@ internal fun AppPage(
         Box(
             if (recordProgressiveBackdrop) contentModifier.miuixLayerBackdrop(progressiveBackdrop) else contentModifier
         ) {
-            if (!useLegacyTopBarBackdrop) pageBackground?.invoke(this)
+            if (!useLegacyTopBarBackdrop && !ambientBackground) pageBackground?.invoke(this)
             // 不画顶栏时必须把滚动交给列表自己：否则 MiuixScrollBehavior 的 nestedScroll
             // 会吃掉竖直拖动，而它要驱动的顶栏并不存在——表现就是「右侧列表滑不动」。
             CompositionLocalProvider(LocalPageScroll provides if (showTopBar) scroll else null) {

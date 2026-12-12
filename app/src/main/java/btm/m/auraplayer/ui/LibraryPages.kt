@@ -1622,7 +1622,7 @@ internal fun resolvePlaylistCoverUri(
 }
 
 @Composable
-private fun BlurredPlaylistCoverBackdrop(
+internal fun BlurredPlaylistCoverBackdrop(
     coverUri: String,
     bannerTheme: HomeBannerTheme,
     modifier: Modifier = Modifier,
@@ -1689,6 +1689,8 @@ private fun PlaylistHeroHeader(
     onShuffle: () -> Unit,
 ) {
     val layout = LocalAuraLayout.current
+    // 横屏分栏时整窗背景由根容器绘制，这里不再重复铺一层裁切不同的封面模糊图。
+    val ambientBackground = LocalLandscapeAmbientBackground.current
     val coverSize = if (layout.landscape) 84.dp else if (layout.tablet) 132.dp else 116.dp
     val adaptiveTextColors = rememberAdaptiveBannerTextColors(
         bannerUri = coverUri,
@@ -1704,16 +1706,18 @@ private fun PlaylistHeroHeader(
     val topPad = immersiveTopPadding + if (layout.landscape) 4.dp else 10.dp
 
     Box(Modifier.fillMaxWidth()) {
-        ImmersiveBannerSurfaceBackdrop(
-            bannerTheme = bannerTheme,
-            backgroundStyle = HomeBackgroundStyle.COLOR,
-            modifier = Modifier.matchParentSize(),
-        ) {
-            BlurredPlaylistCoverBackdrop(
-                coverUri = coverUri,
+        if (!ambientBackground) {
+            ImmersiveBannerSurfaceBackdrop(
                 bannerTheme = bannerTheme,
-                modifier = Modifier.fillMaxSize(),
-            )
+                backgroundStyle = HomeBackgroundStyle.COLOR,
+                modifier = Modifier.matchParentSize(),
+            ) {
+                BlurredPlaylistCoverBackdrop(
+                    coverUri = coverUri,
+                    bannerTheme = bannerTheme,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
         }
         Row(
             modifier = Modifier

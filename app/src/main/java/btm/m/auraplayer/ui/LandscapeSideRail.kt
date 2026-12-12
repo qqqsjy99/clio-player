@@ -19,6 +19,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -50,6 +51,7 @@ fun LandscapeSideRail(
     onPage: (Int) -> Unit,
     open: (String) -> Unit,
     modifier: Modifier = Modifier,
+    ambient: Boolean = false,
 ) {
     val scheme = MiuixTheme.colorScheme
     val settings = model.settings.value
@@ -61,10 +63,18 @@ fun LandscapeSideRail(
     // 不要在这里自动滚动队列：分类段占多少项是变化的，用固定 HEADER_ITEMS 估算会滚到错的位置，
     // 表现就是「点一首歌，列表自己乱跳」。当前曲目靠高亮标记就够了。
 
+    // 详情页横屏时整窗共用一层封面模糊背景，侧栏只留半透明 scrim 保证文字可读，
+    // 不再用实色 surfaceContainer 把左栏和右栏切成两块。
+    val darkBackground = scheme.surface.luminance() < .5f
+    val railBackground = if (ambient) {
+        scheme.surfaceContainer.copy(alpha = if (darkBackground) .50f else .42f)
+    } else {
+        scheme.surfaceContainer
+    }
     Column(
         modifier
             .clip(RoundedCornerShape(24.dp))
-            .background(scheme.surfaceContainer)
+            .background(railBackground)
             // 侧栏背景本身没有手势，横向拖动会穿透到下层主分栏 pager
             // （表现就是「在分类条上滑一下就切了首页/云端/本地」）。这里吃掉横向拖动。
             .pointerInput(Unit) {

@@ -256,6 +256,8 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
     } else null
     val railPagers = remember { mutableStateMapOf<Int, PagerState>() }
     val landscapeContentOffset = if (landscapeHomeSplit) Modifier.padding(start = landscapePanelWidth) else Modifier
+    // 横屏分栏详情：整窗（含左栏）共用详情页的封面/模糊背景，避免左右割裂。
+    val landscapeAmbient = landscapeHomeSplit && visibleCollection != null
     val applySystemBars: () -> Unit = {
         val activity = context as btm.m.auraplayer.MainActivity
         val controller = WindowCompat.getInsetsController(activity.window, activity.window.decorView)
@@ -763,6 +765,15 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                         }
                     }
                 }
+                if (landscapeAmbient) {
+                    // 根容器级别的一层背景：从左侧栏一直铺到右栏，详情页与首页内容都盖在它上面。
+                    LandscapeDetailAmbientBackground(
+                        route = topRoute,
+                        collection = visibleCollection,
+                        nowPlayingConfig = nowPlayingConfig,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
                 if (landscapeHomeSplit) {
                     val railTab = selected.intValue
                     val railPager = railPagers[railTab]
@@ -776,6 +787,7 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                             if (railPager != null) scope.launch { railPager.animateScrollToPage(index, animationSpec = TabPagerSpring) }
                         },
                         open = open,
+                        ambient = landscapeAmbient,
                         modifier = Modifier
                             .align(Alignment.CenterStart)
                             .width(landscapePanelWidth)
@@ -784,6 +796,7 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                             .padding(start = 12.dp, top = 12.dp, bottom = 24.dp),
                     )
                 }
+                CompositionLocalProvider(LocalLandscapeAmbientBackground provides landscapeAmbient) {
                 pages.forEachIndexed { index, stackPage ->
                     key(index, stackPage) {
                         val entry = remember { seamless.entries[index] }
@@ -821,6 +834,7 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                             }
                         }
                     }
+                }
                 }
                 }
                 }
