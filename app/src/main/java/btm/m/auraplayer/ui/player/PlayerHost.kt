@@ -1159,8 +1159,6 @@ private fun rememberFullPlayerMetrics(
             computeLandscapeImmersiveCoverGeometry(
                 width = w,
                 height = h,
-                rightPaneX = landscapeGeom.rightPaneX,
-                leftPaneWidth = landscapeGeom.leftPaneWidth,
             )
         } else {
             computeImmersiveCoverGeometry(

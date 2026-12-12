@@ -165,15 +165,15 @@ internal fun computeImmersiveCoverGeometry(
 internal fun computeLandscapeImmersiveCoverGeometry(
     width: Dp,
     height: Dp,
-    rightPaneX: Dp,
-    leftPaneWidth: Dp,
 ): ImmersiveCoverGeometry = ImmersiveCoverGeometry(
     coverX = 0.dp,
     coverY = 0.dp,
-    coverWidth = (rightPaneX + 24.dp).coerceIn(
-        (leftPaneWidth + 24.dp).coerceAtLeast(1.dp),
-        maxOf(width * 0.60f, (leftPaneWidth + 24.dp).coerceAtLeast(1.dp)),
-    ),
+    // Landscape used to stop the expanded cover at the right pane, which left the rest of the
+    // screen (including the area behind the status/navigation bars) as a flat fill and made the
+    // backdrop look cut in half. Keep one continuous cover-derived layer across the full width;
+    // the horizontal feather still blends it out behind the controls. Portrait keeps its own
+    // geometry, so its existing look is unchanged.
+    coverWidth = width.coerceAtLeast(1.dp),
     coverHeight = height.coerceAtLeast(1.dp),
     titleY = 0.dp,
     seekY = 0.dp,

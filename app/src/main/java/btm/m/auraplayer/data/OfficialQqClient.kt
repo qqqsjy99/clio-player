@@ -177,9 +177,14 @@ internal class OfficialQqClient(
         if (effUin == "0") return CloudPage(emptyList(), 0, false, 0)
         val gTk = gtk()
         val result = mutableListOf<CloudPlaylist>()
+        // Each section is best-effort so one flaky endpoint cannot hide the others, but a
+        // response where *every* section failed must not masquerade as an empty account:
+        // callers use that distinction to keep the last successfully loaded playlist list.
+        var succeededSections = 0
         // 1. "我喜欢" playlist from profile homepage (often has tid == 0 in created_diss).
         runCatching {
             val myMusic = profileHomepage().optJSONObject("data")?.optJSONArray("mymusic") ?: JSONArray()
+            succeededSections++
             for (i in 0 until myMusic.length()) {
                 val item = myMusic.getJSONObject(i)
                 val id = item.optLong("id")
@@ -198,6 +203,7 @@ internal class OfficialQqClient(
             val url = "$cOrigin/rsc/fcgi-bin/fcg_user_created_diss?hostuin=$effUin&sin=0&size=200&r=${System.currentTimeMillis()}&g_tk=$gTk&format=json&inCharset=utf8&outCharset=utf-8&notice=0&platform=yqq.json&needNewCode=0"
             val json = getJson(url)
             if (json.optInt("code", 0) == 0) {
+                succeededSections++
                 val list = json.optJSONObject("data")?.optJSONArray("disslist") ?: JSONArray()
                 for (i in 0 until list.length()) {
                     val o = list.getJSONObject(i)
@@ -218,6 +224,7 @@ internal class OfficialQqClient(
             val url = "$cOrigin/fav/fcgi-bin/fcg_get_profile_order_asset.fcg?ct=24&cv=4747474&cid=205360956&userid=$effUin&reqtype=3&sin=0&ein=50&format=json&g_tk=$gTk"
             val json = getJson(url)
             if (json.optInt("code", 0) == 0) {
+                succeededSections++
                 val list = json.optJSONObject("data")?.optJSONArray("cdlist") ?: JSONArray()
                 for (i in 0 until list.length()) {
                     val o = list.getJSONObject(i)
@@ -232,6 +239,7 @@ internal class OfficialQqClient(
                 }
             }
         }
+        if (succeededSections == 0) throw CloudApiException(502, "QQ_PLAYLISTS_UNAVAILABLE")
         val items = result.distinctBy { it.id }
         return CloudPage(items, items.size, false, items.size)
     }

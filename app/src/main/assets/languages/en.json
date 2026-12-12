@@ -1096,6 +1096,7 @@
     "qq_quality_spatial": "Super Clarity",
     "qq_quality_vivid": "Spatial Audio",
     "qq_relogin": "Sign in again",
+    "qq_playlists_failed": "Could not load playlists, pull down to retry",
     "qq_request_failed": "QQ Music request failed, check your network or service URL",
     "qq_use_official": "Use official QQ Music connection",
     "quality_dolby": "Dolby Atmos",

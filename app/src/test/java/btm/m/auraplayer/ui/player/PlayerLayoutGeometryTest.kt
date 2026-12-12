@@ -151,25 +151,15 @@ class PlayerLayoutGeometryTest {
         assertFalse(shouldShowSpatialCoverButton(spatialCoverEnabled = true, appleMusicAnimatedCoverEnabled = true, motionVideoPath = "/cache/am/cover.mp4"))
         assertFalse(shouldShowSpatialCoverButton(spatialCoverEnabled = false, appleMusicAnimatedCoverEnabled = false, motionVideoPath = null))
 
-        val landscape = computeLandscapePlayerGeometry(
-            width = 860.dp,
-            height = 412.dp,
-            leftInset = 32.dp,
-            topInset = 18.dp,
-            rightInset = 16.dp,
-            bottomInset = 20.dp,
-            showVolume = true,
-        )
         val landscapeImm = computeLandscapeImmersiveCoverGeometry(
             width = 860.dp,
             height = 412.dp,
-            rightPaneX = landscape.rightPaneX,
-            leftPaneWidth = landscape.leftPaneWidth,
         )
         assertEquals(0f, landscapeImm.coverX.value, 0.001f)
         assertEquals(0f, landscapeImm.coverY.value, 0.001f)
         assertEquals(412f, landscapeImm.coverHeight.value, 0.001f)
-        assertTrue(landscapeImm.coverWidth >= landscape.rightPaneX)
-        assertTrue(landscapeImm.coverWidth.value <= 860f * 0.60f + 0.01f)
+        // The cover-derived backdrop must be continuous across the whole landscape width,
+        // including the left edge; stopping at the right pane left a flat strip behind it.
+        assertEquals(860f, landscapeImm.coverWidth.value, 0.001f)
     }
 }

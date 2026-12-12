@@ -215,6 +215,35 @@ class QqMusicApiTest {
     }
 
     @Test
+    fun officialPlaylistFailureIsReportedInsteadOfLookingLikeAnEmptyAccount() {
+        val base = "http://127.0.0.1:${server.port}"
+        val cookie = "uin=o10001; qqmusic_key=test; skey=test"
+        val client = OfficialQqClient({ cookie }, { "" }, OkHttpClient(), base, base)
+        repeat(3) { server.enqueue(MockResponse().setResponseCode(500)) }
+        try {
+            client.playlists()
+            fail("Expected playlist failure")
+        } catch (expected: CloudApiException) {
+            assertEquals(502, expected.status)
+        }
+        // All three sections were attempted, so this is a real total failure, not "no account".
+        assertEquals(3, server.requestCount)
+    }
+
+    @Test
+    fun officialEmptyPlaylistsStillSucceedForAGenuinelyEmptyAccount() {
+        val base = "http://127.0.0.1:${server.port}"
+        val cookie = "uin=o10001; qqmusic_key=test; skey=test"
+        val client = OfficialQqClient({ cookie }, { "" }, OkHttpClient(), base, base)
+        reply("""{"code":0,"data":{"mymusic":[]}}""")
+        reply("""{"code":0,"data":{"disslist":[]}}""")
+        reply("""{"code":0,"data":{"cdlist":[]}}""")
+        assertTrue(client.playlists().items.isEmpty())
+        // Empty is only trusted because every section answered successfully.
+        assertEquals(3, server.requestCount)
+    }
+
+    @Test
     fun officialAndCustomFetchQualitiesAndResolveRequestedTier() = runBlocking {
         reply("""{"code":0,"songinfo":{"code":0,"data":{"track_info":{"mid":"003Song","interval":240,"file":{"media_mid":"003Media","size_128mp3":3840000,"size_192ogg":5760000,"size_320mp3":9600000,"size_flac":28800000,"size_hires":72000000,"size_new":[90000000,60000000,75000000]}}}}}""")
         val officialQualities = official.qualityDetails("003Song")

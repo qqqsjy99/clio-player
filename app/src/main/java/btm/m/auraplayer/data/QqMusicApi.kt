@@ -20,6 +20,23 @@ const val PROVIDER_KUWO = "kuwo"
 val Song.netease: Boolean get() = cloud && (provider.isBlank() || provider == PROVIDER_NETEASE)
 val Song.isQq: Boolean get() = cloud && provider == PROVIDER_QQ
 val Song.isAdditionalProvider: Boolean get() = cloud && provider in setOf(PROVIDER_KUGOU, PROVIDER_KUWO)
+
+/**
+ * Chooses the list to show after a QQ playlist refresh.
+ *
+ * [fetched] is null when the request failed (or could not be attempted), which must never erase
+ * a previously loaded list. An empty list is only authoritative for a logged-in account whose
+ * request actually succeeded; otherwise the last successful snapshot is kept.
+ */
+internal fun refreshQqPlaylistList(
+    previous: List<CloudPlaylist>,
+    fetched: List<CloudPlaylist>?,
+    loggedIn: Boolean,
+): List<CloudPlaylist> = when {
+    fetched == null -> previous
+    fetched.isEmpty() && !loggedIn -> previous
+    else -> fetched
+}
 fun Song.qqMid(): String = uri.substringAfter("aura://qqmusic/", "").substringBefore('?').trim('/')
 
 private val qqAlbumImageName = Regex("T002R[0-9]+x[0-9]+M000([A-Za-z0-9]+)\\.(?:jpg|png|webp)")

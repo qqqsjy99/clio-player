@@ -113,7 +113,12 @@ private fun CloudHubPane(
         }
     }
 
-    LaunchedEffect(showQq, model.app.qqEndpoint) { if (showQq && model.qqPlaylists.isEmpty() && model.qqRecommended.isEmpty()) model.refreshQq() }
+    // A cached home snapshot restores recommendations but not the private playlist list, so an
+    // empty recommendation state is not a valid "already loaded" signal. Load whenever the QQ
+    // page is shown with no playlist data instead of waiting for a manual pull-to-refresh.
+    LaunchedEffect(showQq, model.app.qqEndpoint) {
+        if (showQq && model.qqPlaylists.isEmpty() && !model.qqLoading) model.refreshQq()
+    }
     LaunchedEffect(showNetease, user?.userId) { if (showNetease) model.refreshListeningRankPreview() }
     PullToRefresh(
         isRefreshing = isRefreshing,
@@ -253,7 +258,12 @@ private fun androidx.compose.foundation.lazy.LazyListScope.qqSection(model: Aura
             }
             if (!hasUser) Preference(tr("qq_login_required", "请先登录 QQ音乐"), onClick = loginQq)
             else if (model.qqPlaylists.isEmpty() && !model.qqLoading) Text(
-                if (model.qqFailed) model.qqMessage else tr("no_qq_playlists", "暂无 QQ音乐 歌单"), Modifier.padding(20.dp))
+                when {
+                    // A failed fetch must not read as "this account has no playlists".
+                    model.qqFailed && model.qqMessage.isNotBlank() -> model.qqMessage
+                    model.qqFailed || model.qqPlaylistsFailed -> tr("qq_playlists_failed", "歌单加载失败，请下拉重试")
+                    else -> tr("no_qq_playlists", "暂无 QQ音乐 歌单")
+                }, Modifier.padding(20.dp))
         }
     }
     if (model.qqRecommended.isNotEmpty()) item("qq_recommended") {

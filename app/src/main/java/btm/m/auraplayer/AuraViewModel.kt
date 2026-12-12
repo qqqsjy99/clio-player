@@ -297,7 +297,10 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
     private var searchJob: Job? = null
     private var cloudJob: Job? = null
     private var scanJob: Job? = null
-    var searchCloud by mutableStateOf(false); private set
+    // The search page opens on cloud results by default. This is only an in-memory session
+    // default: once the user switches to local, later searches keep their choice. Local-only
+    // mode (cloud disabled) must still open on the local library.
+    var searchCloud by mutableStateOf(!app.settings.value.cloudDisabled); private set
     var searchCategory by mutableStateOf(SearchCategory.ALL); private set
     var searchHits by mutableStateOf<List<MusicSearchHit>>(emptyList()); private set
     private val queries = MutableStateFlow(MusicSearchRequest())
@@ -335,6 +338,8 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
     var qqLoading by mutableStateOf(false); private set
     var qqBusy by mutableStateOf(false); private set
     var qqFailed by mutableStateOf(false); private set
+    /** True when loading the user's own QQ playlists failed; an empty list is then not authoritative. */
+    var qqPlaylistsFailed by mutableStateOf(false); private set
     var qqMessage by mutableStateOf(""); private set
     private var qqJob: Job? = null
     private var qqAccountJob: Job? = null
@@ -343,7 +348,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         if (!cloudEnabled || qqLoading) return
         val generation = qqGeneration
         val api = qqApiSnapshot()
-        qqLoading = true; qqFailed = false
+        qqLoading = true; qqFailed = false; qqPlaylistsFailed = false
         qqJob = viewModelScope.launch {
             try {
                 launch {
@@ -352,7 +357,8 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
                     if (banners != null && generation == qqGeneration) qqPublicBanners = banners
                 }
                 val hasUser = qqAccount != null || app.qq.userUin().isNotBlank() || app.qqCookie.isNotBlank()
-                val mine = async { if (hasUser) runCatching { api.playlists().items }.getOrNull() else emptyList() }
+                // null means "not fetched / failed", never "this account has no playlists".
+                val mine = async { if (hasUser) runCatching { api.playlists().items }.getOrNull() else null }
                 val rec = async { runCatching { api.recommendedPlaylists() }.getOrNull() }
                 val hot = async { runCatching { api.hotPlaylists() }.getOrNull() }
                 val newSongs = async { runCatching { api.newSongs() }.getOrNull() }
@@ -368,7 +374,10 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
                     qqFailed = true
                     qqMessage = tr("qq_request_failed", "QQ音乐请求失败，请检查网络或服务地址")
                 } else {
-                    mineList?.let { qqPlaylists = it }
+                    // Keep the last good list when the account playlist fetch failed; only an
+                    // explicit successful (or genuinely empty) response may replace it.
+                    qqPlaylistsFailed = hasUser && mineList == null
+                    qqPlaylists = refreshQqPlaylistList(qqPlaylists, mineList, hasUser)
                     recList?.let { qqRecommended = it }
                     hotList?.let { qqHotPlaylists = it }
                     newSongList?.let { qqNewSongs = it }
@@ -396,7 +405,12 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
             } catch (e: CancellationException) { throw e }
-            catch (_: Exception) { if (generation == qqGeneration) qqFailed = true }
+            catch (_: Exception) {
+                if (generation == qqGeneration) {
+                    qqFailed = true
+                    qqPlaylistsFailed = qqAccount != null || app.qq.userUin().isNotBlank() || app.qqCookie.isNotBlank()
+                }
+            }
             finally { if (generation == qqGeneration) qqLoading = false }
         }
     }
@@ -521,12 +535,13 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
     private fun resetQqAccountWork() {
         qqGeneration++
         qqAccountJob?.cancel(); qqJob?.cancel()
-        qqBusy = false; qqLoading = false; qqFailed = false
+        qqBusy = false; qqLoading = false; qqFailed = false; qqPlaylistsFailed = false
         clearQqAccountContent()
     }
 
     private fun clearQqAccountContent() {
         qqPlaylists = emptyList(); qqRecommended = emptyList()
+        qqPlaylistsFailed = false
         qqNewSongs = emptyList(); qqHotPlaylists = emptyList(); qqNewAlbums = emptyList(); qqCharts = emptyList()
         val ids = collectionDestinations.filterValues { it.cloud?.playlist?.provider == PROVIDER_QQ }.keys.toSet()
         ids.forEach { collectionDestinations.remove(it)?.cloud?.job?.cancel() }
@@ -559,6 +574,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         }
         resetCloudPaging()
         cloudPlaylists = emptyList(); qqPlaylists = emptyList(); qqRecommended = emptyList()
+        qqPlaylistsFailed = false
         qqNewSongs = emptyList(); qqHotPlaylists = emptyList(); qqNewAlbums = emptyList(); qqCharts = emptyList()
         cloudBusy = false
     }

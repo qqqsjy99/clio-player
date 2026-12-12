@@ -1096,6 +1096,7 @@
     "qq_quality_spatial": "高精細サウンド",
     "qq_quality_vivid": "空間オーディオ",
     "qq_relogin": "再ログイン",
+    "qq_playlists_failed": "プレイリストを読み込めませんでした。下に引いて再試行してください",
     "qq_request_failed": "QQ Music のリクエストに失敗しました。ネットワークまたはサービスURLを確認してください",
     "qq_use_official": "QQ Music 公式接続を使用",
     "quality_dolby": "Dolby Atmos",
