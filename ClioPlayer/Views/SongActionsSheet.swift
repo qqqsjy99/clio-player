@@ -20,6 +20,7 @@ struct SongActionsSheet: View {
     @State private var isSwitchingSource = false
     @State private var collectionTarget: SongCollectionTarget?
     @State private var toastMessage: String?
+    @State private var showDeleteConfirm = false
 
     private var parsedArtists: [String] {
         song.artist
@@ -254,7 +255,22 @@ struct SongActionsSheet: View {
                         }
                     }
 
-                    // 5. 屏蔽操作
+                    // 5. 本地文件删除（二次确认）
+                    if song.isLocal {
+                        ClioSheetCardGroup {
+                            ClioSheetActionRow(
+                                icon: "trash",
+                                title: "删除本地文件",
+                                subtitle: "从本地音乐库与设备存储中永久删除",
+                                destructive: true
+                            ) {
+                                ClioHaptics.medium()
+                                showDeleteConfirm = true
+                            }
+                        }
+                    }
+
+                    // 6. 屏蔽操作
                     ClioSheetCardGroup {
                         ClioSheetActionRow(
                             icon: "nosign",
@@ -300,6 +316,20 @@ struct SongActionsSheet: View {
             }
             .environmentObject(appState)
             .clioSheetPresentation(detents: [.large])
+        }
+        .confirmationDialog(
+            "删除本地文件？",
+            isPresented: $showDeleteConfirm,
+            titleVisibility: .visible
+        ) {
+            Button("删除", role: .destructive) {
+                ClioHaptics.medium()
+                appState.deleteLocalSong(song)
+                dismiss()
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("将从本地音乐库与设备存储中永久删除「\(song.title)」，此操作无法撤销。")
         }
     }
 

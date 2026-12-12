@@ -172,7 +172,8 @@ final class CloudMusicService {
                 artworkURL: pic,
                 provider: .netease,
                 localFileName: nil,
-                isVip: fee == 1
+                isVip: fee == 1,
+                trackNumber: numericInt(item["no"])
             )
         }
     }
@@ -204,7 +205,8 @@ final class CloudMusicService {
                 durationMs: dur,
                 artworkURL: pic,
                 provider: .netease,
-                localFileName: nil
+                localFileName: nil,
+                trackNumber: numericInt(song["no"])
             )
         }
     }
@@ -310,7 +312,8 @@ final class CloudMusicService {
                 artworkURL: pic,
                 provider: .qq,
                 localFileName: nil,
-                isVip: isVip
+                isVip: isVip,
+                trackNumber: numericInt(item["cdIdx"])
             )
         }
     }
@@ -356,7 +359,8 @@ final class CloudMusicService {
                 durationMs: dur,
                 artworkURL: initialArt,
                 provider: .kuwo,
-                localFileName: nil
+                localFileName: nil,
+                trackNumber: numericInt(item["TRACK"])
             )
             rawTracks.append((song, artistCover, mvCover))
         }
@@ -378,7 +382,8 @@ final class CloudMusicService {
                                 durationMs: song.durationMs,
                                 artworkURL: urlStr,
                                 provider: song.provider,
-                                localFileName: nil
+                                localFileName: nil,
+                                trackNumber: song.trackNumber
                             )
                             return (idx, updated)
                         }
@@ -419,7 +424,8 @@ final class CloudMusicService {
                 durationMs: dur,
                 artworkURL: rawArt,
                 provider: .kugou,
-                localFileName: nil
+                localFileName: nil,
+                trackNumber: numericInt(item["track"])
             )
         }
     }
@@ -1140,8 +1146,17 @@ final class CloudMusicService {
             artworkURL: pic,
             provider: .netease,
             localFileName: nil,
-            isVip: fee == 1
+            isVip: fee == 1,
+            trackNumber: numericInt(item["no"])
         )
+    }
+
+    private func numericInt(_ value: Any?) -> Int {
+        if let int = value as? Int { return int }
+        if let int64 = value as? Int64 { return Int(int64) }
+        if let string = value as? String { return Int(string) ?? 0 }
+        if let number = value as? NSNumber { return number.intValue }
+        return 0
     }
 
     private func normalizeKuwoArtwork(_ raw: String, prefix: String) -> String {

@@ -55,7 +55,8 @@ final class AppState: ObservableObject {
             artworkURL: song.artworkURL,
             provider: song.provider,
             localFileName: song.localFileName,
-            isVip: song.isVip
+            isVip: song.isVip,
+            trackNumber: song.trackNumber
         )
         localSongs[idx] = updated
         LocalLibraryManager.shared.saveSongs(localSongs)
@@ -704,6 +705,7 @@ final class AppState: ObservableObject {
         do {
             var req = URLRequest(url: resolved.url, timeoutInterval: 60)
             req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)", forHTTPHeaderField: "User-Agent")
+            async let artworkTask = fetchArtworkData(for: song)
             let (tempURL, response) = try await URLSession.shared.download(for: req)
             let mime = (response as? HTTPURLResponse)?.mimeType?.lowercased() ?? ""
             let urlExt = resolved.url.pathExtension.lowercased()
@@ -714,12 +716,14 @@ final class AppState: ObservableObject {
                 if mime.contains("wav") { return "wav" }
                 return (resolved.actualQuality == .lossless || resolved.actualQuality == .hires) ? "flac" : "mp3"
             }()
+            let artworkData = await artworkTask
 
-            let saved = try LocalLibraryManager.shared.saveDownloadedTrack(
+            let saved = try await LocalLibraryManager.shared.saveDownloadedTrack(
                 from: tempURL,
                 song: song,
                 quality: resolved.actualQuality,
-                fileExtension: ext
+                fileExtension: ext,
+                artworkData: artworkData
             )
             if let fileName = saved.localFileName {
                 let downloadedLyrics = await CloudMusicService.shared.fetchLyrics(for: song)
@@ -734,6 +738,22 @@ final class AppState: ObservableObject {
         } catch {
             return (false, "下载失败：\(error.localizedDescription)")
         }
+    }
+
+    private func fetchArtworkData(for song: Song) async -> Data? {
+        guard !song.artworkURL.isEmpty, let url = URL(string: song.artworkURL) else { return nil }
+        if url.isFileURL {
+            return try? Data(contentsOf: url)
+        }
+        var req = URLRequest(url: url, timeoutInterval: 20)
+        req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)", forHTTPHeaderField: "User-Agent")
+        guard let (data, response) = try? await URLSession.shared.data(for: req),
+              let http = response as? HTTPURLResponse,
+              (200..<400).contains(http.statusCode),
+              !data.isEmpty else {
+            return nil
+        }
+        return data
     }
 
     func saveNeteaseCookie(_ cookie: String) {
