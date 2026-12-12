@@ -1,5 +1,25 @@
 import Foundation
 
+/// 一次拉齐 QQ 音乐首页所需的全部真实数据，避免 AppState 里堆叠大量请求。
+struct QqHomePayload {
+    var banners: [CloudBanner] = []
+    var playlists: [CloudPlaylist] = []
+    var recommendedPlaylists: [CloudPlaylist] = []
+    var hotPlaylists: [CloudPlaylist] = []
+    var recommendedSongs: [Song] = []
+    var newSongs: [Song] = []
+    var newAlbums: [CloudAlbum] = []
+    var charts: [CloudPlaylist] = []
+}
+
+/// 云端「通用」分栏的服务端真实数据（喜欢 / 收藏专辑 / 关注艺人）。
+struct NeteaseCloudLibraryPayload {
+    var likedSongs: [Song] = []
+    var likedCount: Int = 0
+    var albums: [CloudAlbum] = []
+    var artists: [CloudArtist] = []
+}
+
 final class CloudMusicService {
     static let shared = CloudMusicService()
 
@@ -209,10 +229,29 @@ final class CloudMusicService {
         }
     }
 
-    func fetchPlaylistSongs(playlist: CloudPlaylist, cookie: String) async -> [Song] {
-        guard playlist.provider == .netease else { return [] }
-        let rawId = playlist.id.replacingOccurrences(of: "netease:", with: "")
-        guard let url = URL(string: "https://music.163.com/api/v6/playlist/detail?id=\(rawId)&n=100") else { return [] }
+    func fetchPlaylistSongs(playlist: CloudPlaylist, cookie: String, qqCookie: String = "", limit: Int = 100) async -> [Song] {
+        switch playlist.provider {
+        case .netease:
+            let rawId = playlist.id.replacingOccurrences(of: "netease:", with: "")
+            return await fetchNeteasePlaylistSongs(rawId: rawId, cookie: cookie, limit: limit)
+        case .qq:
+            if playlist.id.hasPrefix("qqchart:") {
+                let topId = Int(playlist.id.replacingOccurrences(of: "qqchart:", with: "")) ?? 0
+                return await fetchQqChartSongs(topId: topId, cookie: qqCookie)
+            }
+            if playlist.id.hasPrefix("qqalbum:") {
+                let key = playlist.id.replacingOccurrences(of: "qqalbum:", with: "")
+                return await fetchQqAlbumSongs(albumKey: key, cookie: qqCookie)
+            }
+            let rawId = playlist.id.replacingOccurrences(of: "qq:", with: "")
+            return await fetchQqPlaylistSongs(id: rawId, cookie: qqCookie)
+        default:
+            return []
+        }
+    }
+
+    private func fetchNeteasePlaylistSongs(rawId: String, cookie: String, limit: Int) async -> [Song] {
+        guard let url = URL(string: "https://music.163.com/api/v6/playlist/detail?id=\(rawId)&n=\(limit)") else { return [] }
         var req = URLRequest(url: url)
         req.setValue("https://music.163.com/", forHTTPHeaderField: "Referer")
         if !cookie.isEmpty { req.setValue(cookie, forHTTPHeaderField: "Cookie") }
@@ -1120,6 +1159,215 @@ final class CloudMusicService {
 
     // MARK: - Helpers
 
+    private struct QqCookieInfo {
+        var uin = ""
+        var gtk = 5381
+        var modernGtk = 5381
+        var guid = "1234567890"
+    }
+
+    /// 从网页登录 Cookie 提取 uin / g_tk（与 Android QqSession 一致）。
+    private func qqCookieInfo(from cookie: String) -> QqCookieInfo {
+        var map: [String: String] = [:]
+        for part in cookie.split(separator: ";") {
+            let kv = part.split(separator: "=", maxSplits: 1)
+            guard kv.count == 2 else { continue }
+            let key = kv[0].trimmingCharacters(in: .whitespaces)
+            let value = kv[1].trimmingCharacters(in: .whitespaces)
+            if !key.isEmpty, !value.isEmpty, map[key] == nil {
+                map[key] = value
+            }
+        }
+
+        func normalizeUin(_ raw: String) -> String {
+            var value = raw.trimmingCharacters(in: .whitespaces)
+            if value.hasPrefix("o") { value.removeFirst() }
+            guard !value.isEmpty, value.allSatisfy({ $0.isNumber }) else { return "" }
+            while value.count > 1 && value.hasPrefix("0") { value.removeFirst() }
+            return value
+        }
+
+        func gtk(_ keys: [String]) -> Int {
+            guard let key = keys.compactMap({ map[$0] }).first(where: { !$0.isEmpty }) else { return 5381 }
+            var hash = 5381
+            for scalar in key.unicodeScalars {
+                hash = (hash &<< 5) &+ hash &+ Int(scalar.value)
+            }
+            return hash & 0x7fffffff
+        }
+
+        var info = QqCookieInfo()
+        let wechat = map["login_type"] == "2" || !(map["wxopenid"] ?? "").isEmpty
+        let uinKeys = wechat
+            ? ["wxuin", "uin", "p_uin", "qqmusic_uin"]
+            : ["uin", "p_uin", "qqmusic_uin", "wxuin"]
+        info.uin = uinKeys.compactMap { normalizeUin(map[$0] ?? "") }.first(where: { !$0.isEmpty }) ?? ""
+        info.gtk = gtk(["skey", "qqmusic_key", "qm_keyst"])
+        info.modernGtk = gtk(["qqmusic_key", "qm_keyst", "p_skey", "skey", "p_lskey", "lskey"])
+        info.guid = map["pgv_pvid"] ?? "1234567890"
+        return info
+    }
+
+    /// musicu.fcg 统一 POST（对齐 Android OfficialQqClient.musicu）。
+    private func postQqMusicu(blocks: [String: [String: Any]], cookie: String, authenticated: Bool) async -> [String: Any]? {
+        let info = qqCookieInfo(from: authenticated ? cookie : "")
+        var body: [String: Any] = blocks
+        body["comm"] = [
+            "ct": 24,
+            "cv": 0,
+            "format": "json",
+            "uin": (authenticated && !info.uin.isEmpty) ? info.uin : "0",
+            "g_tk": info.gtk,
+            "g_tk_new_20200303": info.modernGtk
+        ]
+        guard let payload = try? JSONSerialization.data(withJSONObject: body),
+              let url = URL(string: "https://u.y.qq.com/cgi-bin/musicu.fcg") else { return nil }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.httpBody = payload
+        req.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
+        req.setValue("https://y.qq.com/", forHTTPHeaderField: "Referer")
+        req.setValue("https://y.qq.com", forHTTPHeaderField: "Origin")
+        req.setValue("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36", forHTTPHeaderField: "User-Agent")
+        if authenticated && !cookie.isEmpty { req.setValue(cookie, forHTTPHeaderField: "Cookie") }
+        guard let (data, _) = try? await session.data(for: req),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        if jsonInt(json["code"]) != 0 { return nil }
+        return json
+    }
+
+    /// c.y.qq.com GET，自动补 uin / g_tk 参数并剥离 callback(...) 包装。
+    private func qqGetJson(_ urlString: String, cookie: String) async -> [String: Any]? {
+        guard var components = URLComponents(string: urlString) else { return nil }
+        let info = qqCookieInfo(from: cookie)
+        var items = components.queryItems ?? []
+        items.append(URLQueryItem(name: "uin", value: info.uin.isEmpty ? "0" : info.uin))
+        items.append(URLQueryItem(name: "g_tk", value: "\(info.gtk)"))
+        items.append(URLQueryItem(name: "g_tk_new_20200303", value: "\(info.modernGtk)"))
+        components.queryItems = items
+        guard let url = components.url else { return nil }
+        var req = URLRequest(url: url)
+        req.setValue("https://y.qq.com/", forHTTPHeaderField: "Referer")
+        req.setValue("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36", forHTTPHeaderField: "User-Agent")
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        if !cookie.isEmpty { req.setValue(cookie, forHTTPHeaderField: "Cookie") }
+        guard let (data, _) = try? await session.data(for: req) else { return nil }
+        var raw = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if raw.hasPrefix("callback("), raw.hasSuffix(")") {
+            raw = String(raw.dropFirst("callback(".count).dropLast())
+        }
+        guard !raw.isEmpty, let cleaned = raw.data(using: .utf8) else { return nil }
+        return (try? JSONSerialization.jsonObject(with: cleaned)) as? [String: Any]
+    }
+
+    private func parseQqPlaylist(_ item: [String: Any], specialType: Int = 0) -> CloudPlaylist? {
+        let id = jsonInt64(item["dissid"] ?? item["tid"] ?? item["content_id"])
+        guard id > 0 else { return nil }
+        let name = (item["dissname"] as? String)
+            ?? (item["diss_name"] as? String)
+            ?? (item["title"] as? String)
+            ?? ""
+        guard !name.isEmpty else { return nil }
+        let count = jsonInt(item["songnum"] ?? item["song_cnt"] ?? item["song_count"] ?? item["num0"])
+        let art = ((item["imgurl"] as? String)
+            ?? (item["diss_cover"] as? String)
+            ?? (item["cover"] as? String)
+            ?? (item["logo"] as? String)
+            ?? (item["picurl"] as? String)
+            ?? "").httpsURL
+        return CloudPlaylist(
+            id: "qq:\(id)",
+            title: name,
+            subtitle: count > 0 ? "\(count) 首歌曲" : "QQ音乐歌单",
+            artworkURL: art,
+            provider: .qq,
+            trackCount: count,
+            specialType: specialType
+        )
+    }
+
+    private func parseQqAlbum(_ item: [String: Any]) -> CloudAlbum? {
+        let mid = (item["albumMid"] as? String)
+            ?? (item["albummid"] as? String)
+            ?? (item["album_mid"] as? String)
+            ?? (item["mid"] as? String)
+            ?? ""
+        let rawId = jsonInt64(item["albumID"] ?? item["albumid"] ?? item["albumId"] ?? item["id"])
+        let title = (item["albumName"] as? String)
+            ?? (item["albumname"] as? String)
+            ?? (item["album_name"] as? String)
+            ?? (item["name"] as? String)
+            ?? ""
+        guard !title.isEmpty else { return nil }
+        let singer = (item["singer"] as? [[String: Any]])?.first
+            ?? (item["singers"] as? [[String: Any]])?.first
+            ?? (item["singer"] as? [String: Any])
+        let artist = (item["singerName"] as? String)
+            ?? (item["singername"] as? String)
+            ?? (singer?["name"] as? String)
+            ?? ""
+        var art = ((item["albumPic"] as? String) ?? (item["picUrl"] as? String) ?? (item["pic"] as? String) ?? "").httpsURL
+        if art.isEmpty {
+            let photoMid = (item["photo"] as? [String: Any])?["pic_mid"] as? String ?? ""
+            let m = photoMid.isEmpty ? mid : photoMid
+            if !m.isEmpty { art = "https://y.qq.com/music/photo_new/T002R500x500M000\(m).jpg" }
+        }
+        let key = !mid.isEmpty ? mid : (rawId > 0 ? "\(rawId)" : "")
+        guard !key.isEmpty else { return nil }
+        return CloudAlbum(
+            id: "qq:album:\(key)",
+            title: title,
+            artist: artist,
+            artworkURL: art,
+            provider: .qq,
+            trackCount: jsonInt(item["totalNum"] ?? item["song_count"] ?? item["songCount"] ?? item["cur_song_num"] ?? item["size"])
+        )
+    }
+
+    private func parseQqTrack(_ item: [String: Any]) -> Song? {
+        let object = (item["songInfo"] as? [String: Any]) ?? item
+        let mid = (object["songmid"] as? String) ?? (object["mid"] as? String) ?? ""
+        guard !mid.isEmpty else { return nil }
+        let title = (object["songname"] as? String)
+            ?? (object["name"] as? String)
+            ?? (object["title"] as? String)
+            ?? ""
+        guard !title.isEmpty else { return nil }
+        let artists = (object["singer"] as? [[String: Any]] ?? [])
+            .compactMap { $0["name"] as? String }
+            .joined(separator: " / ")
+        let albumObj = object["album"] as? [String: Any]
+        let albumMid = (object["albummid"] as? String) ?? (albumObj?["mid"] as? String) ?? ""
+        let album = (object["albumname"] as? String) ?? (albumObj?["name"] as? String) ?? ""
+        let pic = albumMid.isEmpty ? "" : "https://y.qq.com/music/photo_new/T002R500x500M000\(albumMid).jpg"
+        let interval = Int64(jsonInt(object["interval"])) * 1000
+        let pay = object["pay"] as? [String: Any]
+        let isVip = jsonInt(pay?["payplay"] ?? pay?["pay_play"]) == 1 || jsonInt(object["isvip"]) == 1
+        return Song(
+            id: "qq:\(mid)",
+            trackId: mid,
+            title: title,
+            artist: artists,
+            album: album,
+            durationMs: interval,
+            artworkURL: pic,
+            provider: .qq,
+            localFileName: nil,
+            isVip: isVip
+        )
+    }
+
+    private func jsonInt64(_ value: Any?) -> Int64 {
+        if let v = value as? Int64 { return v }
+        if let v = value as? Int { return Int64(v) }
+        if let v = value as? Double { return Int64(v) }
+        if let v = value as? NSNumber { return v.int64Value }
+        if let v = value as? String { return Int64(v) ?? 0 }
+        return 0
+    }
+
+    private func jsonInt(_ value: Any?) -> Int { Int(jsonInt64(value)) }
+
     private func parseNeteaseTrack(_ item: [String: Any]) -> Song? {
         guard let id = item["id"] as? Int64 ?? (item["id"] as? Int).map(Int64.init),
               let name = item["name"] as? String else { return nil }
@@ -1204,14 +1452,20 @@ final class CloudMusicService {
                   let name = item["name"] as? String else { return nil }
             let pic = (item["coverImgUrl"] as? String ?? "").httpsURL
             let count = item["trackCount"] as? Int ?? 0
-            let creator = (item["creator"] as? [String: Any])?["nickname"] as? String ?? "网易云歌单"
+            let creatorObj = item["creator"] as? [String: Any]
+            let creator = creatorObj?["nickname"] as? String ?? "网易云歌单"
+            let creatorId = (creatorObj?["userId"] as? Int64).map(String.init)
+                ?? (creatorObj?["userId"] as? Int).map(String.init)
+                ?? ""
             return CloudPlaylist(
                 id: "netease:\(id)",
                 title: name,
                 subtitle: "\(count) 首 · \(creator)",
                 artworkURL: pic,
                 provider: .netease,
-                trackCount: count
+                trackCount: count,
+                specialType: item["specialType"] as? Int ?? 0,
+                creatorId: creatorId
             )
         }
     }
@@ -1247,10 +1501,495 @@ final class CloudMusicService {
         }
     }
 
-    func fetchQqHome(cookie: String) async -> (songs: [Song], newSongs: [Song]) {
-        async let hot = searchQq(query: "热歌榜", cookie: cookie, limit: 15)
-        async let fresh = searchQq(query: "新歌", cookie: cookie, limit: 12)
-        return await (hot, fresh)
+    // MARK: - QQ 音乐官方接口（1:1 对齐 Android OfficialQqClient / QqMusicApi）
+
+    func fetchQqHome(cookie: String) async -> QqHomePayload {
+        guard !cookie.isEmpty else { return QqHomePayload() }
+        async let bannersTask = fetchQqBanners(cookie: cookie)
+        async let playlistsTask = fetchQqUserPlaylists(cookie: cookie)
+        async let recommendedTask = fetchQqRecommendedPlaylists(cookie: cookie)
+        async let hotTask = fetchQqHotPlaylists(cookie: cookie)
+        async let newSongsTask = fetchQqNewSongs(cookie: cookie)
+        async let newAlbumsTask = fetchQqNewAlbums(cookie: cookie)
+        async let chartsTask = fetchQqCharts(cookie: cookie)
+
+        let recommended = await recommendedTask
+        async let recommendedSongsTask = fetchQqRecommendedSongs(playlists: recommended, cookie: cookie)
+
+        var payload = QqHomePayload()
+        payload.banners = await bannersTask
+        payload.playlists = await playlistsTask
+        payload.recommendedPlaylists = recommended
+        payload.hotPlaylists = await hotTask
+        payload.newSongs = await newSongsTask
+        payload.newAlbums = await newAlbumsTask
+        payload.charts = await chartsTask
+        payload.recommendedSongs = await recommendedSongsTask
+        return payload
+    }
+
+    /// QQ 音乐首页海报（musicu GetFocus，与 Android OfficialQqClient.publicBanners 一致）。
+    func fetchQqBanners(cookie: String) async -> [CloudBanner] {
+        let resp = await postQqMusicu(
+            blocks: ["focus": [
+                "module": "music.musicHall.MusicHallPlatform",
+                "method": "GetFocus",
+                "param": [String: Any]()
+            ]],
+            cookie: cookie,
+            authenticated: false
+        )
+        guard let focus = resp?["focus"] as? [String: Any],
+              let data = focus["data"] as? [String: Any],
+              let shelf = data["shelf"] as? [String: Any],
+              let niches = shelf["v_niche"] as? [[String: Any]] else { return [] }
+
+        var seen = Set<String>()
+        var out: [CloudBanner] = []
+        for niche in niches {
+            let cards = niche["v_card"] as? [[String: Any]] ?? []
+            for card in cards {
+                let cover = ((card["cover"] as? String) ?? "").httpsURL
+                guard cover.hasPrefix("https://") else { continue }
+                let title = (card["title"] as? String) ?? "QQ 音乐"
+                let rawTarget = card["id"] as? String ?? "\(jsonInt64(card["id"]))"
+                let jumpType = jsonInt(card["jumptype"])
+                let albumId = Int64(rawTarget) ?? 0
+                let meta = card["miscellany"] as? [String: Any]
+                let tag = (meta?["tag"] as? String) ?? ""
+                let focusId = jsonInt64(meta?["focusid"])
+
+                var targetId = ""
+                var targetType = 0
+                var urlString = ""
+                if jumpType == 10002, albumId > 0 {
+                    targetType = 10002
+                    targetId = "\(albumId)"
+                } else if jumpType == 3001,
+                          let url = URL(string: rawTarget),
+                          url.scheme == "https",
+                          url.host == "qq.com" || (url.host?.hasSuffix(".qq.com") ?? false) {
+                    targetType = 3001
+                    urlString = rawTarget
+                } else {
+                    continue
+                }
+                guard seen.insert(cover).inserted else { continue }
+                out.append(CloudBanner(
+                    id: "qqbanner:\(focusId > 0 ? "\(focusId)" : "\(out.count)")",
+                    imageURL: cover,
+                    typeTitle: tag.isEmpty ? title : tag,
+                    targetId: targetId,
+                    targetType: targetType,
+                    urlString: urlString
+                ))
+                if out.count >= 12 { return out }
+            }
+        }
+        return out
+    }
+
+    /// QQ 音乐个人歌单：我喜欢 + 创建的歌单 + 收藏的歌单（与 Android OfficialQqClient.playlists 一致）。
+    func fetchQqUserPlaylists(cookie: String) async -> [CloudPlaylist] {
+        let info = qqCookieInfo(from: cookie)
+        guard !info.uin.isEmpty else { return [] }
+        var result: [CloudPlaylist] = []
+
+        let profileURL = "https://c.y.qq.com/rsc/fcgi-bin/fcg_get_profile_homepage.fcg?cid=205360838&ct=24&cv=4747474&format=json&inCharset=utf8&outCharset=utf-8&notice=0&platform=yqq.json&needNewCode=0&userid=0&reqfrom=1&reqtype=0&hostUin=0&loginUin=\(info.uin)"
+        if let json = await qqGetJson(profileURL, cookie: cookie),
+           let data = json["data"] as? [String: Any],
+           let myMusic = data["mymusic"] as? [[String: Any]] {
+            for item in myMusic {
+                let id = jsonInt64(item["id"])
+                guard id > 0 else { continue }
+                let title = (item["title"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "我喜欢的音乐"
+                let count = jsonInt(item["num0"])
+                result.append(CloudPlaylist(
+                    id: "qq:\(id)",
+                    title: title,
+                    subtitle: "\(count) 首歌曲",
+                    artworkURL: ((item["picurl"] as? String) ?? "").httpsURL,
+                    provider: .qq,
+                    trackCount: count,
+                    specialType: 5
+                ))
+            }
+        }
+
+        let createdURL = "https://c.y.qq.com/rsc/fcgi-bin/fcg_user_created_diss?hostuin=\(info.uin)&sin=0&size=200&r=\(Int(Date().timeIntervalSince1970 * 1000))&format=json&inCharset=utf8&outCharset=utf-8&notice=0&platform=yqq.json&needNewCode=0"
+        if let json = await qqGetJson(createdURL, cookie: cookie),
+           jsonInt(json["code"]) == 0,
+           let data = json["data"] as? [String: Any],
+           let list = data["disslist"] as? [[String: Any]] {
+            for item in list {
+                let special = jsonInt(item["dirid"]) == 201 ? 5 : 0
+                if let playlist = parseQqPlaylist(item, specialType: special) {
+                    result.append(playlist)
+                }
+            }
+        }
+
+        let collectedURL = "https://c.y.qq.com/fav/fcgi-bin/fcg_get_profile_order_asset.fcg?ct=24&cv=4747474&cid=205360956&userid=\(info.uin)&reqtype=3&sin=0&ein=50&format=json"
+        if let json = await qqGetJson(collectedURL, cookie: cookie),
+           jsonInt(json["code"]) == 0,
+           let data = json["data"] as? [String: Any],
+           let list = data["cdlist"] as? [[String: Any]] {
+            for item in list {
+                if let playlist = parseQqPlaylist(item) {
+                    result.append(playlist)
+                }
+            }
+        }
+
+        var seen = Set<String>()
+        return result.filter { seen.insert($0.id).inserted }
+    }
+
+    /// QQ 音乐推荐歌单（fcg_get_diss_by_tag，与 Android OfficialQqClient.recommendedPlaylists 一致）。
+    func fetchQqRecommendedPlaylists(cookie: String) async -> [CloudPlaylist] {
+        let url = "https://c.y.qq.com/splcloud/fcgi-bin/fcg_get_diss_by_tag.fcg?picmid=1&rnd=\(Int(Date().timeIntervalSince1970 * 1000))&g_tk=5381&loginUin=0&hostUin=0&format=json&inCharset=utf8&outCharset=utf-8&notice=0&platform=yqq.json&needNewCode=0&categoryId=10000000&sortId=5&sin=0&ein=29"
+        guard let json = await qqGetJson(url, cookie: cookie),
+              jsonInt(json["code"]) == 0,
+              let data = json["data"] as? [String: Any],
+              let list = data["list"] as? [[String: Any]] else { return [] }
+        return list.compactMap { parseQqPlaylist($0) }
+    }
+
+    /// QQ 音乐精选热门歌单（musicu get_hot_recommend）。
+    func fetchQqHotPlaylists(cookie: String) async -> [CloudPlaylist] {
+        let resp = await postQqMusicu(
+            blocks: ["req_0": [
+                "module": "playlist.HotRecommendServer",
+                "method": "get_hot_recommend",
+                "param": ["cmd": 2, "sin": 0, "num": 12]
+            ]],
+            cookie: cookie,
+            authenticated: true
+        )
+        let data = ((resp?["req_0"] as? [String: Any])?["data"] as? [String: Any])
+            ?? ((resp?["recomPlaylist"] as? [String: Any])?["data"] as? [String: Any])
+        guard let list = data?["v_hot"] as? [[String: Any]] else { return [] }
+        var seen = Set<String>()
+        return list.compactMap { item in
+            guard let playlist = parseQqPlaylist(item) else { return nil }
+            return seen.insert(playlist.id).inserted ? playlist : nil
+        }
+    }
+
+    /// QQ 音乐新歌速递（musicu newsong.NewSongServer）。
+    func fetchQqNewSongs(cookie: String) async -> [Song] {
+        let resp = await postQqMusicu(
+            blocks: ["req_0": [
+                "module": "newsong.NewSongServer",
+                "method": "get_new_song_info",
+                "param": ["type": 5, "num": 30]
+            ]],
+            cookie: cookie,
+            authenticated: true
+        )
+        guard let data = (resp?["req_0"] as? [String: Any])?["data"] as? [String: Any] else { return [] }
+        let list = (data["songlist"] as? [[String: Any]]) ?? (data["songList"] as? [[String: Any]]) ?? []
+        var seen = Set<String>()
+        return list.compactMap { item in
+            guard let song = parseQqTrack(item) else { return nil }
+            return seen.insert(song.id).inserted ? song : nil
+        }
+    }
+
+    /// QQ 音乐新碟上架（musicu newalbum.NewAlbumServer）。
+    func fetchQqNewAlbums(cookie: String) async -> [CloudAlbum] {
+        let resp = await postQqMusicu(
+            blocks: ["req_0": [
+                "module": "newalbum.NewAlbumServer",
+                "method": "get_new_album_info",
+                "param": ["area": 1, "sin": 0, "num": 12]
+            ]],
+            cookie: cookie,
+            authenticated: true
+        )
+        guard let data = (resp?["req_0"] as? [String: Any])?["data"] as? [String: Any] else { return [] }
+        let list = (data["albums"] as? [[String: Any]]) ?? (data["albumlist"] as? [[String: Any]]) ?? []
+        var seen = Set<String>()
+        return list.compactMap { item in
+            guard let album = parseQqAlbum(item) else { return nil }
+            return seen.insert(album.id).inserted ? album : nil
+        }
+    }
+
+    /// QQ 音乐排行榜目录（musicu ToplistInfoServer.GetAll）。
+    func fetchQqCharts(cookie: String) async -> [CloudPlaylist] {
+        let resp = await postQqMusicu(
+            blocks: ["req_0": [
+                "module": "musicToplist.ToplistInfoServer",
+                "method": "GetAll",
+                "param": [String: Any]()
+            ]],
+            cookie: cookie,
+            authenticated: true
+        )
+        let data = ((resp?["req_0"] as? [String: Any])?["data"] as? [String: Any])
+            ?? ((resp?["topList"] as? [String: Any])?["data"] as? [String: Any])
+        guard let groups = data?["group"] as? [[String: Any]] else { return [] }
+
+        var seen = Set<String>()
+        var out: [CloudPlaylist] = []
+        for group in groups {
+            let toplist = group["toplist"] as? [[String: Any]] ?? []
+            for item in toplist {
+                let topId = jsonInt(item["topId"] ?? item["topIdNew"])
+                let title = (item["title"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+                    ?? (item["musichallTitle"] as? String)
+                    ?? ""
+                guard topId > 0, !title.isEmpty else { continue }
+                let art = ((item["frontPicUrl"] as? String)
+                    ?? (item["mbFrontPicUrl"] as? String)
+                    ?? (item["mbHeadPicUrl"] as? String)
+                    ?? (item["headPicUrl"] as? String)
+                    ?? "").httpsURL
+                let subtitle = (item["updateTips"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+                    ?? (item["titleDetail"] as? String)
+                    ?? "QQ音乐排行榜"
+                let id = "qqchart:\(topId)"
+                guard seen.insert(id).inserted else { continue }
+                out.append(CloudPlaylist(id: id, title: title, subtitle: subtitle, artworkURL: art, provider: .qq, trackCount: 100))
+                if out.count >= 10 { return out }
+            }
+        }
+        return out
+    }
+
+    /// QQ 音乐榜单曲目（musicu ToplistInfoServer.GetDetail）。
+    func fetchQqChartSongs(topId: Int, cookie: String) async -> [Song] {
+        guard topId > 0 else { return [] }
+        let resp = await postQqMusicu(
+            blocks: ["req_0": [
+                "module": "musicToplist.ToplistInfoServer",
+                "method": "GetDetail",
+                "param": ["topId": topId, "offset": 0, "num": 100, "period": ""]
+            ]],
+            cookie: cookie,
+            authenticated: true
+        )
+        guard let data = (resp?["req_0"] as? [String: Any])?["data"] as? [String: Any] else { return [] }
+        let list = (data["songInfoList"] as? [[String: Any]])
+            ?? ((data["data"] as? [String: Any])?["song"] as? [[String: Any]])
+            ?? (data["songlist"] as? [[String: Any]])
+            ?? []
+        var seen = Set<String>()
+        return list.compactMap { item in
+            guard let song = parseQqTrack(item) else { return nil }
+            return seen.insert(song.id).inserted ? song : nil
+        }
+    }
+
+    /// QQ 音乐歌单曲目：优先 musicu uniform_get_Dissinfo，失败回退 fcg_ucc_getcdinfo_byids_cp。
+    func fetchQqPlaylistSongs(id: String, cookie: String) async -> [Song] {
+        guard let numeric = Int64(id), numeric > 0 else { return [] }
+        let info = qqCookieInfo(from: cookie)
+        let effUin = Int64(info.uin) ?? 0
+        let resp = await postQqMusicu(
+            blocks: ["req_0": [
+                "module": "music.srfDissInfo.aiDissInfo",
+                "method": "uniform_get_Dissinfo",
+                "param": [
+                    "disstid": numeric,
+                    "login_uin": effUin,
+                    "tag": 1,
+                    "userinfo": 1,
+                    "song_begin": 0,
+                    "song_num": 100
+                ]
+            ]],
+            cookie: cookie,
+            authenticated: true
+        )
+        if let data = (resp?["req_0"] as? [String: Any])?["data"] as? [String: Any],
+           let list = data["songlist"] as? [[String: Any]], !list.isEmpty {
+            var seen = Set<String>()
+            let songs = list.compactMap { item -> Song? in
+                guard let song = parseQqTrack(item) else { return nil }
+                return seen.insert(song.id).inserted ? song : nil
+            }
+            if !songs.isEmpty { return songs }
+        }
+
+        let url = "https://c.y.qq.com/qzone/fcg-bin/fcg_ucc_getcdinfo_byids_cp.fcg?type=1&json=1&utf8=1&onlysong=0&new_format=1&disstid=\(numeric)&format=json&inCharset=utf8&outCharset=utf-8&platform=yqq.json&needNewCode=0"
+        guard let json = await qqGetJson(url, cookie: cookie),
+              let cd = (json["cdlist"] as? [[String: Any]])?.first,
+              let list = cd["songlist"] as? [[String: Any]] else { return [] }
+        var seen = Set<String>()
+        return list.compactMap { item in
+            guard let song = parseQqTrack(item) else { return nil }
+            return seen.insert(song.id).inserted ? song : nil
+        }
+    }
+
+    /// QQ 音乐专辑曲目（musicu AlbumSongList.GetAlbumSongList）。
+    func fetchQqAlbumSongs(albumKey: String, cookie: String) async -> [Song] {
+        guard !albumKey.isEmpty else { return [] }
+        var param: [String: Any] = ["begin": 0, "num": 100, "order": 2]
+        if let id = Int64(albumKey), id > 0 {
+            param["albumId"] = id
+        } else {
+            param["albumMid"] = albumKey
+        }
+        let resp = await postQqMusicu(
+            blocks: ["req_0": [
+                "module": "music.musichallAlbum.AlbumSongList",
+                "method": "GetAlbumSongList",
+                "param": param
+            ]],
+            cookie: cookie,
+            authenticated: true
+        )
+        guard let data = (resp?["req_0"] as? [String: Any])?["data"] as? [String: Any] else { return [] }
+        let list = (data["songList"] as? [[String: Any]])
+            ?? (data["songlist"] as? [[String: Any]])
+            ?? (data["list"] as? [[String: Any]])
+            ?? []
+        var seen = Set<String>()
+        return list.compactMap { item in
+            guard let song = parseQqTrack(item) else { return nil }
+            return seen.insert(song.id).inserted ? song : nil
+        }
+    }
+
+    /// 与 Android QqHomePage 一致：取推荐歌单前 3 个的曲目拼成推荐单曲。
+    private func fetchQqRecommendedSongs(playlists: [CloudPlaylist], cookie: String) async -> [Song] {
+        guard !playlists.isEmpty else { return [] }
+        let chosen = Array(playlists.shuffled().prefix(3))
+        return await withTaskGroup(of: [Song].self) { group in
+            for playlist in chosen {
+                let rawId = playlist.id.replacingOccurrences(of: "qq:", with: "")
+                group.addTask { await self.fetchQqPlaylistSongs(id: rawId, cookie: cookie) }
+            }
+            var seen = Set<String>()
+            var out: [Song] = []
+            for await songs in group {
+                for song in songs where seen.insert(song.id).inserted {
+                    out.append(song)
+                    if out.count >= 18 { break }
+                }
+                if out.count >= 18 { break }
+            }
+            return out
+        }
+    }
+
+    // MARK: - 云端「通用」服务端真实数据（对齐 Android NeteaseApi）
+
+    func fetchNeteaseCloudLibrary(uid: String, likedPlaylist: CloudPlaylist?, cookie: String) async -> NeteaseCloudLibraryPayload {
+        guard !cookie.isEmpty else { return NeteaseCloudLibraryPayload() }
+        async let albumsTask = fetchNeteaseSubscribedAlbums(cookie: cookie)
+        async let artistsTask = fetchNeteaseFollowedArtists(cookie: cookie)
+
+        var payload = NeteaseCloudLibraryPayload()
+        if let likedPlaylist {
+            payload.likedSongs = await fetchNeteaseLikedSongs(playlist: likedPlaylist, cookie: cookie)
+            payload.likedCount = likedPlaylist.trackCount > 0 ? likedPlaylist.trackCount : payload.likedSongs.count
+        }
+        payload.albums = await albumsTask
+        payload.artists = await artistsTask
+        return payload
+    }
+
+    /// 网易云「我喜欢的音乐」全部曲目（playlist/detail，n=1000）。
+    func fetchNeteaseLikedSongs(playlist: CloudPlaylist, cookie: String) async -> [Song] {
+        let rawId = playlist.id.replacingOccurrences(of: "netease:", with: "")
+        return await fetchNeteasePlaylistSongs(rawId: rawId, cookie: cookie, limit: 1000)
+    }
+
+    /// 网易云收藏专辑（album/sublist，limit=50）。
+    func fetchNeteaseSubscribedAlbums(cookie: String) async -> [CloudAlbum] {
+        guard !cookie.isEmpty,
+              let url = URL(string: "https://music.163.com/api/album/sublist?limit=50&offset=0&total=true") else { return [] }
+        var req = URLRequest(url: url)
+        req.setValue("https://music.163.com/", forHTTPHeaderField: "Referer")
+        req.setValue(cookie, forHTTPHeaderField: "Cookie")
+        guard let (data, _) = try? await session.data(for: req),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let list = json["data"] as? [[String: Any]] else { return [] }
+        return list.compactMap { item in
+            let albumId = jsonInt64(item["id"])
+            let title = (item["name"] as? String) ?? ""
+            guard albumId > 0, !title.isEmpty else { return nil }
+            let artist = (item["artist"] as? [String: Any])?["name"] as? String
+                ?? ((item["artists"] as? [[String: Any]])?.first?["name"] as? String)
+                ?? ""
+            let art = ((item["picUrl"] as? String) ?? "").httpsURL
+            return CloudAlbum(
+                id: "netease:\(albumId)",
+                title: title,
+                artist: artist,
+                artworkURL: art,
+                provider: .netease,
+                trackCount: jsonInt(item["size"])
+            )
+        }
+    }
+
+    /// 网易云关注艺人（artist/sublist，limit=100）。
+    func fetchNeteaseFollowedArtists(cookie: String) async -> [CloudArtist] {
+        guard !cookie.isEmpty,
+              let url = URL(string: "https://music.163.com/api/artist/sublist?limit=100&offset=0") else { return [] }
+        var req = URLRequest(url: url)
+        req.setValue("https://music.163.com/", forHTTPHeaderField: "Referer")
+        req.setValue(cookie, forHTTPHeaderField: "Cookie")
+        guard let (data, _) = try? await session.data(for: req),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let list = json["data"] as? [[String: Any]] else { return [] }
+        return list.compactMap { item in
+            let artistId = jsonInt64(item["id"])
+            let name = (item["name"] as? String) ?? ""
+            guard artistId > 0, !name.isEmpty else { return nil }
+            return CloudArtist(
+                id: "netease:\(artistId)",
+                name: name,
+                artworkURL: ((item["picUrl"] as? String) ?? "").httpsURL,
+                provider: .netease
+            )
+        }
+    }
+
+    func fetchNeteaseAlbumSongs(albumId: String, cookie: String) async -> [Song] {
+        guard !albumId.isEmpty,
+              let url = URL(string: "https://music.163.com/api/v1/album/\(albumId)") else { return [] }
+        var req = URLRequest(url: url)
+        req.setValue("https://music.163.com/", forHTTPHeaderField: "Referer")
+        if !cookie.isEmpty { req.setValue(cookie, forHTTPHeaderField: "Cookie") }
+        guard let (data, _) = try? await session.data(for: req),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let songs = json["songs"] as? [[String: Any]] else { return [] }
+        return songs.compactMap(parseNeteaseTrack)
+    }
+
+    func fetchNeteaseArtistSongs(artistId: String, cookie: String) async -> [Song] {
+        guard !artistId.isEmpty,
+              let url = URL(string: "https://music.163.com/api/v1/artist/songs?id=\(artistId)&limit=100&offset=0&order=hot") else { return [] }
+        var req = URLRequest(url: url)
+        req.setValue("https://music.163.com/", forHTTPHeaderField: "Referer")
+        if !cookie.isEmpty { req.setValue(cookie, forHTTPHeaderField: "Cookie") }
+        guard let (data, _) = try? await session.data(for: req),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let songs = json["songs"] as? [[String: Any]] else { return [] }
+        return songs.compactMap(parseNeteaseTrack)
+    }
+
+    /// 统一专辑曲目入口：按 provider 走对应平台接口。
+    func fetchAlbumSongs(album: CloudAlbum, cookieNetease: String, cookieQq: String) async -> [Song] {
+        switch album.provider {
+        case .netease:
+            return await fetchNeteaseAlbumSongs(albumId: album.id.replacingOccurrences(of: "netease:", with: ""), cookie: cookieNetease)
+        case .qq:
+            return await fetchQqAlbumSongs(albumKey: album.id.replacingOccurrences(of: "qq:album:", with: ""), cookie: cookieQq)
+        default:
+            return []
+        }
+    }
+
+    func fetchArtistSongs(artist: CloudArtist, cookieNetease: String) async -> [Song] {
+        guard artist.provider == .netease else { return [] }
+        return await fetchNeteaseArtistSongs(artistId: artist.id.replacingOccurrences(of: "netease:", with: ""), cookie: cookieNetease)
     }
 
     func smartMatchAlternateSource(song: Song, cookieNetease: String, cookieQq: String) async -> Song? {

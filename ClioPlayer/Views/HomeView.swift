@@ -9,8 +9,7 @@ struct HomeView: View {
     @State private var showAllCharts = false
     @State private var splitPlatform = 0
     @State private var albumPageOffset = 0
-    @State private var singlesOffset = 0
-    @Namespace private var splitNamespace
+    @State private var selectedAlbum: CloudAlbum?
 
     var body: some View {
         let mode: HomeContentMode = appState.settings.cloudDisabled ? .local : appState.settings.homeContent
@@ -70,6 +69,13 @@ struct HomeView: View {
                     selectedPlaylist = chart
                 }
                 .environmentObject(appState)
+            }
+            .sheet(item: $selectedAlbum) { album in
+                NavigationStack {
+                    CloudAlbumDetailLoader(album: album)
+                }
+                .environmentObject(appState)
+                .clioSheetPresentation(detents: [.large])
             }
         }
     }
@@ -220,31 +226,14 @@ struct HomeView: View {
         }
     }
 
-    // MARK: - 分栏模式顶部切换器
+    // MARK: - 分栏模式顶部切换器（按住拖动预览、松手切换）
     private var splitSwitcher: some View {
-        HStack(spacing: 4) {
-            ForEach([(0, "网易云音乐"), (1, "QQ音乐")], id: \.0) { idx, title in
-                let selected = splitPlatform == idx
-                Button {
-                    ClioHaptics.selection()
-                    withAnimation(ClioSpring.liquid) { splitPlatform = idx }
-                } label: {
-                    Text(title)
-                        .font(.subheadline.weight(selected ? .semibold : .medium))
-                        .foregroundStyle(selected ? .primary : .secondary)
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 34)
-                        .background {
-                            if selected {
-                                Capsule()
-                                    .fill(Color.primary.opacity(0.11))
-                                    .matchedGeometryEffect(id: "home-split-tab", in: splitNamespace)
-                            }
-                        }
-                }
-                .buttonStyle(.plain)
-            }
-        }
+        ClioDragSegmentedControl(
+            items: [0, 1],
+            title: { $0 == 0 ? "网易云音乐" : "QQ音乐" },
+            selection: $splitPlatform,
+            height: 34
+        )
         .padding(4)
         .clioGlass(Capsule(), shadowRadius: 6, tintOpacity: 0.12)
         .padding(.horizontal, 18)
@@ -271,13 +260,20 @@ struct HomeView: View {
             case "daily_radar":
                 spotlightSection
             case "singles":
-                recommendedSinglesSection(title: "为你推荐的单曲", songs: rotatedSingles(appState.recommendedSongs))
+                recommendedSinglesSection(
+                    title: "为你推荐的单曲",
+                    songs: appState.recommendedSongs,
+                    refresh: { Task { await appState.refreshRecommendedSingles() } }
+                )
             case "recent":
                 if !appState.recentSongs.isEmpty {
                     recentSongsSection
                 }
             case "recommend":
-                recommendedPlaylistsSection
+                recommendedPlaylistsSection(
+                    playlists: appState.recommendedPlaylists,
+                    refresh: { Task { await appState.refreshRecommendedPlaylists() } }
+                )
             case "charts":
                 chartsSection
             case "discover_albums":
@@ -288,11 +284,22 @@ struct HomeView: View {
         }
     }
 
-    // MARK: - QQ 音乐真实首页板块
+    // MARK: - QQ 音乐真实首页板块（对齐 Android CloudHomePage QQ 布局）
     @ViewBuilder
     private var qqHomeSections: some View {
         let hidden = Set(appState.settings.qqHomeHidden)
-        let visibleIds = appState.settings.qqHomeOrder.filter { !hidden.contains($0) }
+        let defaultOrder = ["singles", "banners", "new_songs", "hot_playlists", "new_albums", "charts", "playlists"]
+        // 兼容旧版本保存的顺序：旧默认值补齐为 Android 1.0.28 的完整顺序，
+        // 其余自定义顺序仅把新增板块按默认位置追加，保留用户已有排序。
+        let saved = appState.settings.qqHomeOrder
+        let rawOrder: [String] = {
+            if saved == ["singles", "new_songs", "hot_playlists", "charts"] {
+                return defaultOrder
+            }
+            let known = saved.filter { defaultOrder.contains($0) }
+            return known + defaultOrder.filter { !known.contains($0) }
+        }()
+        let visibleIds = rawOrder.filter { !hidden.contains($0) }
 
         if appState.qqCookie.isEmpty {
             HStack(spacing: 12) {
@@ -316,25 +323,113 @@ struct HomeView: View {
         ForEach(visibleIds, id: \.self) { sectionId in
             switch sectionId {
             case "singles":
-                recommendedSinglesSection(
-                    title: "QQ 音乐为你推荐",
-                    songs: appState.qqRecommendedSongs.isEmpty ? appState.recommendedSongs : appState.qqRecommendedSongs
-                )
+                if !appState.qqRecommendedSongs.isEmpty {
+                    recommendedSinglesSection(
+                        title: "推荐单曲",
+                        songs: appState.qqRecommendedSongs,
+                        refresh: { Task { await appState.refreshQqHome() } }
+                    )
+                }
+            case "banners":
+                qqBannerCarouselSection
             case "new_songs":
                 if !appState.qqNewSongs.isEmpty {
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text("新歌首发")
-                            .font(.title3.bold())
-                            .padding(.horizontal, 18)
-                        threeRowSongStrip(songs: appState.qqNewSongs)
-                    }
+                    songStripSection(
+                        title: "新歌速递",
+                        songs: Array(appState.qqNewSongs.prefix(15)),
+                        refresh: { Task { await appState.refreshQqHome() } }
+                    )
                 }
             case "hot_playlists":
-                recommendedPlaylistsSection
+                if !appState.qqHotPlaylists.isEmpty {
+                    recommendedPlaylistsSection(
+                        title: "精选热门歌单",
+                        playlists: Array(appState.qqHotPlaylists.prefix(12)),
+                        refresh: { Task { await appState.refreshQqHome() } }
+                    )
+                }
+            case "new_albums":
+                albumCardsSection(
+                    title: "新碟上架",
+                    albums: Array(appState.qqNewAlbums.prefix(12)),
+                    refresh: { Task { await appState.refreshQqHome() } }
+                )
             case "charts":
-                chartsSection
+                if !appState.qqCharts.isEmpty {
+                    qqChartsSection
+                }
+            case "playlists":
+                if !appState.qqRecommendedPlaylists.isEmpty {
+                    recommendedPlaylistsSection(
+                        title: "推荐歌单",
+                        playlists: Array(appState.qqRecommendedPlaylists.prefix(12)),
+                        refresh: { Task { await appState.refreshQqHome() } }
+                    )
+                }
             default:
                 EmptyView()
+            }
+        }
+    }
+
+    // MARK: - QQ 官方焦点图海报（2.5:1，对齐 Android CloudHomeBannerStack）
+    @ViewBuilder
+    private var qqBannerCarouselSection: some View {
+        if !appState.qqBanners.isEmpty {
+            HomeBannerCarouselView(banners: appState.qqBanners, aspectRatio: 2.5) { banner in
+                if banner.targetType == 10002 && !banner.targetId.isEmpty {
+                    selectedAlbum = CloudAlbum(
+                        id: "qq:album:\(banner.targetId)",
+                        title: banner.typeTitle.isEmpty ? "QQ 音乐新碟" : banner.typeTitle,
+                        artist: "",
+                        artworkURL: banner.imageURL,
+                        provider: .qq
+                    )
+                } else if !banner.urlString.isEmpty, let url = URL(string: banner.urlString) {
+                    UIApplication.shared.open(url)
+                } else if let first = appState.qqRecommendedPlaylists.first {
+                    selectedPlaylist = first
+                }
+            }
+            .padding(.horizontal, 18)
+        }
+    }
+
+    // MARK: - QQ 排行榜（紧凑海报卡，点开复用歌单详情）
+    private var qqChartsSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("QQ音乐排行榜")
+                    .font(.title3.bold())
+                Spacer()
+                sectionRefreshButton { Task { await appState.refreshQqHome() } }
+            }
+            .padding(.horizontal, 18)
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 12) {
+                    ForEach(appState.qqCharts) { chart in
+                        Button {
+                            selectedPlaylist = chart
+                        } label: {
+                            VStack(alignment: .leading, spacing: 7) {
+                                CoverArtworkView(urlString: chart.artworkURL, size: 160, cornerRadius: 16)
+                                Text(chart.title)
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(.primary)
+                                    .lineLimit(1)
+                                Text(chart.subtitle)
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+                            .frame(width: 160, alignment: .leading)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(ClioPressScaleButtonStyle())
+                    }
+                }
+                .padding(.horizontal, 18)
             }
         }
     }
@@ -536,27 +631,19 @@ struct HomeView: View {
     }
 
     // MARK: - 推荐单曲 & 最近常听（带刷新按钮与听歌报告入口）
-    private func rotatedSingles(_ source: [Song]) -> [Song] {
-        guard !source.isEmpty else { return [] }
-        let shift = (singlesOffset * 3) % source.count
-        return Array(source[shift...] + source[..<shift])
-    }
-
-    private func recommendedSinglesSection(title: String, songs: [Song]) -> some View {
+    private func recommendedSinglesSection(
+        title: String,
+        songs: [Song],
+        refresh: (() -> Void)? = nil
+    ) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Text(title)
                     .font(.title3.bold())
                 Spacer()
-                Button {
-                    ClioHaptics.light()
-                    withAnimation(ClioSpring.snappy) { singlesOffset += 1 }
-                } label: {
-                    Label("换一批", systemImage: "arrow.clockwise")
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(Color.accentColor)
+                if let refresh {
+                    sectionRefreshButton(action: refresh)
                 }
-                .buttonStyle(.plain)
             }
             .padding(.horizontal, 18)
 
@@ -571,6 +658,74 @@ struct HomeView: View {
                 .padding(.horizontal, 18)
             } else {
                 threeRowSongStrip(songs: songs)
+            }
+        }
+    }
+
+    /// 通用「3 行歌曲条 + 刷新」板块，用于 QQ 新歌速递等。
+    private func songStripSection(
+        title: String,
+        songs: [Song],
+        refresh: (() -> Void)? = nil
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text(title)
+                    .font(.title3.bold())
+                Spacer()
+                if let refresh {
+                    sectionRefreshButton(action: refresh)
+                }
+            }
+            .padding(.horizontal, 18)
+            threeRowSongStrip(songs: songs)
+        }
+    }
+
+    // MARK: - 新碟上架（QQ 新专辑）
+    @ViewBuilder
+    private func albumCardsSection(
+        title: String,
+        albums: [CloudAlbum],
+        refresh: (() -> Void)? = nil
+    ) -> some View {
+        if !albums.isEmpty {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Text(title)
+                        .font(.title3.bold())
+                    Spacer()
+                    if let refresh {
+                        sectionRefreshButton(action: refresh)
+                    }
+                }
+                .padding(.horizontal, 18)
+
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(alignment: .top, spacing: 14) {
+                        ForEach(albums) { album in
+                            Button {
+                                selectedAlbum = album
+                            } label: {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    CoverArtworkView(urlString: album.artworkURL, size: 122, cornerRadius: 14)
+                                    Text(album.title)
+                                        .font(.caption.weight(.medium))
+                                        .foregroundStyle(.primary)
+                                        .lineLimit(1)
+                                    Text(album.artist.isEmpty ? " " : album.artist)
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                }
+                                .frame(width: 122, alignment: .leading)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(ClioPressScaleButtonStyle())
+                        }
+                    }
+                    .padding(.horizontal, 18)
+                }
             }
         }
     }
@@ -653,13 +808,23 @@ struct HomeView: View {
     }
 
     // MARK: - 推荐歌单
-    private var recommendedPlaylistsSection: some View {
+    private func recommendedPlaylistsSection(
+        title: String = "推荐歌单",
+        playlists: [CloudPlaylist],
+        refresh: (() -> Void)? = nil
+    ) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("推荐歌单")
-                .font(.title3.bold())
-                .padding(.horizontal, 18)
+            HStack {
+                Text(title)
+                    .font(.title3.bold())
+                Spacer()
+                if let refresh {
+                    sectionRefreshButton(action: refresh)
+                }
+            }
+            .padding(.horizontal, 18)
 
-            if appState.recommendedPlaylists.isEmpty && appState.isLoadingHome {
+            if playlists.isEmpty && appState.isLoadingHome {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 14) {
                         ForEach(0..<4, id: \.self) { _ in
@@ -671,29 +836,47 @@ struct HomeView: View {
                     .padding(.horizontal, 18)
                 }
             } else {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 15) {
-                        ForEach(appState.recommendedPlaylists) { playlist in
-                            Button {
-                                selectedPlaylist = playlist
-                            } label: {
-                                VStack(alignment: .leading, spacing: 8) {
-                                    CoverArtworkView(urlString: playlist.artworkURL, size: 124, cornerRadius: 14)
-                                    Text(playlist.title)
-                                        .font(.caption.weight(.medium))
-                                        .foregroundStyle(.primary)
-                                        .lineLimit(2)
-                                        .frame(width: 124, alignment: .leading)
-                                }
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(ClioPressScaleButtonStyle())
-                        }
-                    }
-                    .padding(.horizontal, 18)
-                }
+                playlistCardsRow(playlists)
             }
         }
+    }
+
+    /// 横向歌单卡片行，供网易云推荐歌单 / QQ 推荐歌单 / QQ 热门歌单复用。
+    private func playlistCardsRow(_ playlists: [CloudPlaylist]) -> some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 15) {
+                ForEach(playlists) { playlist in
+                    Button {
+                        selectedPlaylist = playlist
+                    } label: {
+                        VStack(alignment: .leading, spacing: 8) {
+                            CoverArtworkView(urlString: playlist.artworkURL, size: 124, cornerRadius: 14)
+                            Text(playlist.title)
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(.primary)
+                                .lineLimit(2)
+                                .frame(width: 124, alignment: .leading)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(ClioPressScaleButtonStyle())
+                }
+            }
+            .padding(.horizontal, 18)
+        }
+    }
+
+    /// 板块标题右侧的刷新按钮，仅用于支持真实刷新的板块。
+    private func sectionRefreshButton(action: @escaping () -> Void) -> some View {
+        Button {
+            ClioHaptics.light()
+            action()
+        } label: {
+            Label("刷新", systemImage: "arrow.clockwise")
+                .font(.caption.weight(.medium))
+                .foregroundStyle(Color.accentColor)
+        }
+        .buttonStyle(.plain)
     }
 
     // MARK: - 排行榜（1:1 还原 Android 3 轨预览卡 + 全部榜单入口）
@@ -1131,7 +1314,8 @@ struct PlaylistDetailSheet: View {
             .task {
                 tracks = await CloudMusicService.shared.fetchPlaylistSongs(
                     playlist: playlist,
-                    cookie: appState.neteaseCookie
+                    cookie: appState.neteaseCookie,
+                    qqCookie: appState.qqCookie
                 )
                 loading = false
             }
@@ -1144,6 +1328,8 @@ struct PlaylistDetailSheet: View {
 /// 严格 2.7:1 比例自适应 + 4 层景深扇形堆叠 + 渐进高斯模糊 + 拖飞晋升动画 + 5 秒自动收起指示器
 private struct HomeBannerCarouselView: View {
     let banners: [CloudBanner]
+    /// 海报宽高比：网易云官方海报 2.7:1，QQ 音乐官方焦点图 2.5:1（对齐 Android CloudHomePage）。
+    var aspectRatio: CGFloat = 2.7
     let onTap: (CloudBanner) -> Void
 
     @State private var index: Int = 0
@@ -1155,7 +1341,6 @@ private struct HomeBannerCarouselView: View {
     @State private var hidePeekTask: Task<Void, Never>?
     @State private var autoSwitchTask: Task<Void, Never>?
 
-    private let aspectRatio: CGFloat = 2.7
     private let swipeThreshold: CGFloat = 56
 
     private func lerp(_ a: CGFloat, _ b: CGFloat, _ t: CGFloat) -> CGFloat {
