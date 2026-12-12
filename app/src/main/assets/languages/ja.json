@@ -1487,6 +1487,8 @@
     "donate_saved_toast": "QR コードをアルバムに保存しました",
     "donate_save_failed_toast": "QR コードの保存に失敗しました",
     "donate_app_not_installed_toast": "QR コードを保存しました。アプリを開いてスキャンしてください。",
+    "donate_wechat_opened_app_toast": "QR コードを保存しました。WeChat を開きました。「スキャン」をタップしてください。",
+    "donate_alipay_opened_app_toast": "QR コードを保存しました。Alipay を開きました。「スキャン」をタップしてください。",
     "email_feedback": "メールでフィードバック",
     "email_feedback_copied_toast": "メールアプリが見つかりません。アドレスをコピーしました: shaojunyuan52@gmail.com"
   }

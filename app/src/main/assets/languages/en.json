@@ -1487,6 +1487,8 @@
     "donate_saved_toast": "QR code saved to Gallery",
     "donate_save_failed_toast": "Failed to save QR code",
     "donate_app_not_installed_toast": "QR code saved to Gallery. Please open the app to scan.",
+    "donate_wechat_opened_app_toast": "QR code saved to Gallery. WeChat opened; tap Scan.",
+    "donate_alipay_opened_app_toast": "QR code saved to Gallery. Alipay opened; tap Scan.",
     "email_feedback": "Email Feedback",
     "email_feedback_copied_toast": "No email app found. Address copied: shaojunyuan52@gmail.com"
   }
