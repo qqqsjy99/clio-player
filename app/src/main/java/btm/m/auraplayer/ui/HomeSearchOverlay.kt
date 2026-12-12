@@ -250,7 +250,12 @@ internal fun HomeSearchOverlay(
                                 SearchGlassCard(base, navigationStyle, material, dark, colorStyle) {
                                     Text(
                                         when {
-                                            snapshot.query.isBlank() -> tr("category_search_start", "搜索本地与网易云歌曲、歌手或专辑")
+                                            // Follow the active scope: cloud search should not advertise local-only sources.
+                                            snapshot.query.isBlank() -> if (filters.cloud) {
+                                                tr("category_search_start_cloud", "搜索云端歌曲、歌手或专辑")
+                                            } else {
+                                                tr("category_search_start", "搜索本地歌曲、歌手或专辑")
+                                            }
                                             else -> tr("category_search_no_results", "没有找到匹配的音乐")
                                         }, modifier = Modifier.padding(20.dp),
                                         style = MiuixTheme.textStyles.body2,
