@@ -52,10 +52,14 @@ cd clio-player
 ./gradlew :app:testDebugUnitTest
 ```
 
-リリースビルドでは、アプリ内の「情報」ページ・不具合報告・更新確認をこのリポジトリに向けるため、リポジトリを指定します。未指定の場合これらの入口は非表示になり、他のプロジェクトのリリースを参照しません。
+リリースビルドでは、アプリ内の「情報」ページ・不具合報告・更新確認をこのリポジトリに向けるため、リポジトリ指定が必須です。未指定の場合はビルドが失敗し、入口が欠けたパッケージを誤って生成しません。
 
 ```bash
-./gradlew :app:assembleCraft -PclioGithubRepository=qqqsjy99/clio-player
+./gradlew :app:assembleCraft \
+  -PclioOptimizeCraft=true \
+  -PclioCraftDebuggable=false \
+  -PclioGithubRepository=qqqsjy99/clio-player \
+  --max-workers=2
 ```
 
 APK は `app/build/outputs/apk/craft/app-craft.apk` に出力されます。公開手順と `update.json` の仕様は [RELEASING.md](RELEASING.md) を参照してください。

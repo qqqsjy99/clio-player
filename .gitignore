@@ -9,6 +9,7 @@ local.properties
 /AGENTS.md
 /docs/
 .verification/
+/dist/
 app/src/main/assets/preset/
 server/node_modules/
 server/.runtime/

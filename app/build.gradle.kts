@@ -1,3 +1,4 @@
+import java.net.URI
 import java.time.LocalDate
 import java.util.Properties
 
@@ -27,10 +28,63 @@ val hasReleaseSigning = !releaseStoreFile.isNullOrBlank() &&
     !releaseKeyAlias.isNullOrBlank() &&
     !releaseKeyPassword.isNullOrEmpty()
 val buildDate = LocalDate.now().toString().replace('-', '.')
+
+val versionProps = Properties().apply {
+    val file = rootProject.file("version.properties")
+    require(file.isFile) { "Missing ${file.path}; restore version.properties before building." }
+    file.inputStream().use(::load)
+}
+val appVersionName = versionProps.getProperty("versionName")?.trim().orEmpty()
+require(appVersionName.matches(Regex("""^\d+\.\d+\.\d+$"""))) {
+    "version.properties versionName must be MAJOR.MINOR.PATCH"
+}
+val appVersionCode = versionProps.getProperty("versionCode")?.trim()?.toLongOrNull()
+    ?: error("version.properties versionCode must be a positive integer")
+require(appVersionCode > 0) {
+    "version.properties versionCode must be a positive integer"
+}
+
 val clioGithubRepository = providers.gradleProperty("clioGithubRepository").orElse("").get().trim()
 require(clioGithubRepository.isEmpty() || clioGithubRepository.matches(Regex("[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_-][A-Za-z0-9_.-]*"))) {
     "clioGithubRepository must be in owner/repository format"
 }
+val buildingCraft = gradle.startParameter.taskNames.any { it.contains("craft", ignoreCase = true) }
+val craftRepositoryRequired =
+    "Craft builds require -PclioGithubRepository=owner/repository; empty values silently remove feedback and update entries"
+require(!buildingCraft || clioGithubRepository.isNotEmpty()) { craftRepositoryRequired }
+gradle.taskGraph.whenReady {
+    val hasCraftTask = allTasks.any {
+        it.project == project && it.name.contains("craft", ignoreCase = true)
+    }
+    require(!hasCraftTask || clioGithubRepository.isNotEmpty()) { craftRepositoryRequired }
+}
+
+val clioUpdateFeedUrl = providers.gradleProperty("clioUpdateFeedUrl")
+    .orNull
+    ?.trim()
+    .orEmpty()
+    .ifEmpty {
+        if (clioGithubRepository.isNotEmpty()) {
+            "https://github.com/$clioGithubRepository/releases/latest/download/update.json"
+        } else {
+            ""
+        }
+    }
+if (clioUpdateFeedUrl.isNotEmpty()) {
+    val feedUri = runCatching { URI(clioUpdateFeedUrl) }.getOrElse {
+        error("clioUpdateFeedUrl must be a valid HTTPS URL")
+    }
+    require(
+        feedUri.scheme.equals("https", ignoreCase = true) &&
+            !feedUri.host.isNullOrBlank() &&
+            feedUri.userInfo == null,
+    ) {
+        "clioUpdateFeedUrl must be an absolute HTTPS URL without embedded credentials"
+    }
+}
+
+fun buildConfigString(value: String): String =
+    "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
 
 android {
     namespace = "btm.m.auraplayer"
@@ -49,10 +103,11 @@ android {
         resValue("string", "default_cloud_search_source", "netease")
         minSdk = 33
         targetSdk = 37
-        versionCode = 1010070
-        versionName = "1.0.28 Clio"
-        buildConfigField("String", "CLIO_GITHUB_REPOSITORY", "\"$clioGithubRepository\"")
-        buildConfigField("String", "BUILD_DATE", "\"$buildDate\"")
+        versionCode = appVersionCode.toInt()
+        versionName = "$appVersionName Clio"
+        buildConfigField("String", "CLIO_GITHUB_REPOSITORY", buildConfigString(clioGithubRepository))
+        buildConfigField("String", "CLIO_UPDATE_FEED_URL", buildConfigString(clioUpdateFeedUrl))
+        buildConfigField("String", "BUILD_DATE", buildConfigString(buildDate))
         ndk {
             abiFilters += listOf("arm64-v8a")
         }
@@ -94,6 +149,9 @@ android {
             initWith(getByName("debug"))
             isDebuggable = providers.gradleProperty("clioCraftDebuggable").orNull != "false"
             isMinifyEnabled = providers.gradleProperty("clioOptimizeCraft").orNull == "true"
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
             if (isMinifyEnabled) {
                 proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             }

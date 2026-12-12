@@ -1,31 +1,94 @@
 # Releasing Clio Player
 
-The Craft build takes the repository used by the About page, the issue link and the in-app updater:
+Version values live only in `version.properties`. `versionName` is the semantic
+version without the `Clio` / `-craft` branding suffix. Every release increments
+both the semantic patch version and the monotonic `versionCode`:
 
 ```bash
-./gradlew :app:assembleCraft -PclioGithubRepository=qqqsjy99/clio-player
+./gradlew bumpVersion
+# Optional: -PbumpPart=major or -PbumpPart=minor
 ```
 
-Without the property those entries are hidden, and the updater never queries another project's releases.
+Craft builds require the production repository. Omitting it is a hard build
+error because feedback and update entries would otherwise disappear silently:
 
-## Steps
+```bash
+./gradlew :app:assembleCraft \
+  -PclioOptimizeCraft=true \
+  -PclioCraftDebuggable=false \
+  -PclioGithubRepository=qqqsjy99/clio-player \
+  --max-workers=2
+```
 
-1. Update `versionCode` and `versionName` in `app/build.gradle.kts`, then build and run `:app:testDebugUnitTest`.
-2. Verify the APK: package name, version, ABI and signature (`aapt dump badging`, `apksigner verify --print-certs`).
-3. Create the GitHub Release with tag `vX.Y.Z`, upload the APK and `RELEASE_NOTES.md`, then publish.
-4. Upload `update.json` to the same published release, using the real APK byte size and direct asset URLs from this repository.
+`-PclioUpdateFeedUrl=https://.../update.json` is a build-time-only override for
+staging update tests. Production builds use
+`https://github.com/qqqsjy99/clio-player/releases/latest/download/update.json`.
+
+## Update manifest
+
+The app reads exactly these keys:
 
 ```json
 {
-  "VersionCode": 1010054,
-  "VersionName": "1.0.12",
-  "ReleaseNoteURL": "https://github.com/qqqsjy99/clio-player/releases/download/v1.0.12/RELEASE_NOTES.md",
-  "APKURL": "https://github.com/qqqsjy99/clio-player/releases/download/v1.0.12/ClioPlayer-1.0.12-craft.apk",
+  "VersionCode": 1010071,
+  "VersionName": "1.0.29",
+  "ReleaseNoteURL": "https://github.com/qqqsjy99/clio-player/releases/download/v1.0.29/RELEASE_NOTES.md",
+  "APKURL": "https://github.com/qqqsjy99/clio-player/releases/download/v1.0.29/ClioPlayer-1.0.29-craft.apk",
   "APKSize": 0
 }
 ```
 
-`APKSize` must be the exact size in bytes. The updater only accepts `update.json` from the latest published release of the configured repository, and the APK / notes links must be direct assets of that same repository; otherwise the update is rejected.
+`VersionCode` must be greater than the installed app's version code. `APKSize`
+must be the APK's exact byte count. `ReleaseNoteURL` and `APKURL` must be direct
+HTTPS assets under
+`https://github.com/qqqsjy99/clio-player/releases/download/<tag>/`.
+
+Generate the manifest from the real APK:
+
+```bash
+./scripts/release/generate-update-json.sh \
+  --version-code 1010071 \
+  --version-name 1.0.29 \
+  --tag v1.0.29 \
+  --previous-version-code 1010070 \
+  --repository qqqsjy99/clio-player \
+  --apk dist/ClioPlayer-1.0.29-craft.apk \
+  --output dist/update.json
+```
+
+The script rejects a non-increasing version code, wrong tag/repository, unsafe
+asset names, mismatched byte size, or a URL outside the production whitelist.
+
+## Automated release
+
+`.github/workflows/release.yml` runs for `v*` tags. It verifies that the tag
+matches `version.properties` and that the version code is greater than the
+previous release, runs unit tests, builds the release APK, signs it with the
+configured release keystore, generates `update.json`, creates a draft release,
+uploads the APK / `RELEASE_NOTES.md` / `update.json`, then publishes it.
+
+Configure these GitHub Actions secrets before pushing a release tag:
+
+- `SIGNING_KEY_BASE64`
+- `KEYSTORE_PASSWORD`
+- `KEY_ALIAS`
+- `KEY_PASSWORD`
+
+The workflow requires `RELEASE_NOTES_X.Y.Z.md` in the tagged commit and publishes
+it as the `RELEASE_NOTES.md` asset.
+
+## Manual fallback
+
+1. Run `./gradlew bumpVersion`, add `RELEASE_NOTES_X.Y.Z.md`, run
+   `:app:testDebugUnitTest`, and build with the command above.
+2. Copy the APK to `dist/ClioPlayer-X.Y.Z-craft.apk` and the notes to
+   `dist/RELEASE_NOTES.md`.
+3. Run `scripts/release/generate-update-json.sh` as shown above.
+4. Create the local annotated tag, verify it with
+   `scripts/release/check-version.sh vX.Y.Z`, then push the tag.
+5. Create a draft GitHub Release, upload all three files, verify the APK package,
+   version and signature, then publish. Never attach a test manifest to a public
+   release; use `-PclioUpdateFeedUrl` for staging tests instead.
 
 ## Signing
 

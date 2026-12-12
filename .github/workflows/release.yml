@@ -1,0 +1,141 @@
+name: Clio Player - Android Release
+
+'on':
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: clio-player-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      GH_TOKEN: ${{ github.token }}
+
+    steps:
+      - name: Checkout release tag
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: temurin
+          cache: gradle
+
+      - name: Set up Android SDK 37
+        uses: android-actions/setup-android@v3
+        with:
+          cmdline-tools-version: '16111833'
+          packages: 'platform-tools platforms;android-37.0'
+
+      - name: Verify tag, version and monotonic versionCode
+        id: version
+        run: ./scripts/release/check-version.sh "${GITHUB_REF_NAME}"
+
+      - name: Verify release notes
+        run: test -s "RELEASE_NOTES_${{ steps.version.outputs.version_name }}.md"
+
+      - name: Decode release signing keystore
+        env:
+          SIGNING_KEY_BASE64: ${{ secrets.SIGNING_KEY_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          for name in SIGNING_KEY_BASE64 KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
+            if [ -z "${!name:-}" ]; then
+              echo "Missing release signing secret: $name" >&2
+              exit 1
+            fi
+          done
+          printf '%s' "$SIGNING_KEY_BASE64" | tr -d '\r\n' | base64 --decode > "$RUNNER_TEMP/release.jks"
+          test -s "$RUNNER_TEMP/release.jks"
+          echo "KEYSTORE_FILE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+
+      - name: Run unit tests
+        run: ./gradlew --no-daemon --max-workers=2 :app:testDebugUnitTest
+
+      - name: Build release APK
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          ./gradlew --no-daemon --max-workers=2 :app:assembleCraft \
+            -PclioOptimizeCraft=true \
+            -PclioCraftDebuggable=false \
+            -PclioGithubRepository=qqqsjy99/clio-player
+
+      - name: Prepare release assets
+        env:
+          VERSION_NAME: ${{ steps.version.outputs.version_name }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          install -m 0644 \
+            app/build/outputs/apk/craft/app-craft.apk \
+            "dist/ClioPlayer-${VERSION_NAME}-craft.apk"
+          install -m 0644 \
+            "RELEASE_NOTES_${VERSION_NAME}.md" \
+            dist/RELEASE_NOTES.md
+          AAPT="$(find "$ANDROID_HOME/build-tools" -type f -name aapt | sort -V | tail -1)"
+          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -1)"
+          "$AAPT" dump badging "dist/ClioPlayer-${VERSION_NAME}-craft.apk"
+          "$APKSIGNER" verify --print-certs "dist/ClioPlayer-${VERSION_NAME}-craft.apk"
+
+      - name: Generate and validate update.json
+        env:
+          VERSION_NAME: ${{ steps.version.outputs.version_name }}
+          VERSION_CODE: ${{ steps.version.outputs.version_code }}
+          PREVIOUS_VERSION_CODE: ${{ steps.version.outputs.previous_version_code }}
+        run: |
+          set -euo pipefail
+          args=(
+            --version-code "$VERSION_CODE"
+            --version-name "$VERSION_NAME"
+            --tag "v$VERSION_NAME"
+            --apk "dist/ClioPlayer-${VERSION_NAME}-craft.apk"
+            --repository qqqsjy99/clio-player
+            --output dist/update.json
+          )
+          if [ -n "$PREVIOUS_VERSION_CODE" ]; then
+            args+=(--previous-version-code "$PREVIOUS_VERSION_CODE")
+          fi
+          ./scripts/release/generate-update-json.sh "${args[@]}"
+
+      - name: Upload release candidate artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ClioPlayer-${{ steps.version.outputs.version_name }}-release
+          path: dist/
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Create draft release
+        env:
+          VERSION_NAME: ${{ steps.version.outputs.version_name }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" \
+            "dist/ClioPlayer-${VERSION_NAME}-craft.apk" \
+            dist/RELEASE_NOTES.md \
+            dist/update.json \
+            --repo "$GITHUB_REPOSITORY" \
+            --verify-tag \
+            --draft \
+            --title "Clio Player ${VERSION_NAME}" \
+            --notes-file "RELEASE_NOTES_${VERSION_NAME}.md"
+
+      - name: Publish release
+        run: gh release edit "${GITHUB_REF_NAME}" --repo "$GITHUB_REPOSITORY" --draft=false

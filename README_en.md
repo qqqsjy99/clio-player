@@ -52,10 +52,14 @@ cd clio-player
 ./gradlew :app:testDebugUnitTest
 ```
 
-Release builds must point the About page, issue link and in-app updater at this repository; without it those entries stay hidden and no other project's releases are queried:
+Release builds must point the About page, issue link and in-app updater at this repository; omitting it fails the build so a package with silently missing entries cannot be produced:
 
 ```bash
-./gradlew :app:assembleCraft -PclioGithubRepository=qqqsjy99/clio-player
+./gradlew :app:assembleCraft \
+  -PclioOptimizeCraft=true \
+  -PclioCraftDebuggable=false \
+  -PclioGithubRepository=qqqsjy99/clio-player \
+  --max-workers=2
 ```
 
 The APK is written to `app/build/outputs/apk/craft/app-craft.apk`. See [RELEASING.md](RELEASING.md) for the release and `update.json` procedure.

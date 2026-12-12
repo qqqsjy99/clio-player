@@ -85,10 +85,14 @@ cd clio-player
 ./gradlew :app:testDebugUnitTest
 ```
 
-发布包（Craft 渠道）需同时指定仓库地址，关于页、问题反馈与更新检查都读取该配置；未指定时这些入口保持隐藏，不会访问其它项目：
+发布包（Craft 渠道）必须指定仓库地址，关于页、问题反馈与更新检查都读取该配置；缺少该参数时构建会直接失败，避免产出缺少入口的包：
 
 ```bash
-./gradlew :app:assembleCraft -PclioGithubRepository=qqqsjy99/clio-player
+./gradlew :app:assembleCraft \
+  -PclioOptimizeCraft=true \
+  -PclioCraftDebuggable=false \
+  -PclioGithubRepository=qqqsjy99/clio-player \
+  --max-workers=2
 ```
 
 产物位于 `app/build/outputs/apk/craft/app-craft.apk`。发布流程、`update.json` 字段与校验规则见 [RELEASING.md](RELEASING.md)。
