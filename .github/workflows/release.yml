@@ -46,7 +46,30 @@ jobs:
       - name: Verify release notes
         run: test -s "RELEASE_NOTES_${{ steps.version.outputs.version_name }}.md"
 
+      - name: Check release signing secrets
+        id: signing
+        env:
+          SIGNING_KEY_BASE64: ${{ secrets.SIGNING_KEY_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          missing=()
+          for name in SIGNING_KEY_BASE64 KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
+            if [ -z "${!name:-}" ]; then
+              missing+=("$name")
+            fi
+          done
+          if [ "${#missing[@]}" -eq 0 ]; then
+            echo "available=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::Missing release signing secrets: ${missing[*]}. Building a debug-signed APK and skipping release upload/publish."
+            echo "available=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Decode release signing keystore
+        if: steps.signing.outputs.available == 'true'
         env:
           SIGNING_KEY_BASE64: ${{ secrets.SIGNING_KEY_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
@@ -73,10 +96,15 @@ jobs:
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
+          signing_flag=""
+          if [ "${{ steps.signing.outputs.available }}" != "true" ]; then
+            signing_flag="-PclioAllowDebugSigning=true"
+          fi
           ./gradlew --no-daemon --max-workers=2 :app:assembleCraft \
             -PclioOptimizeCraft=true \
             -PclioCraftDebuggable=false \
-            -PclioGithubRepository=qqqsjy99/clio-player
+            -PclioGithubRepository=qqqsjy99/clio-player \
+            $signing_flag
 
       - name: Prepare release assets
         env:
@@ -124,6 +152,7 @@ jobs:
           retention-days: 14
 
       - name: Create draft release
+        if: steps.signing.outputs.available == 'true'
         env:
           VERSION_NAME: ${{ steps.version.outputs.version_name }}
         run: |
@@ -138,4 +167,5 @@ jobs:
             --notes-file "RELEASE_NOTES_${VERSION_NAME}.md"
 
       - name: Publish release
+        if: steps.signing.outputs.available == 'true'
         run: gh release edit "${GITHUB_REF_NAME}" --repo "$GITHUB_REPOSITORY" --draft=false

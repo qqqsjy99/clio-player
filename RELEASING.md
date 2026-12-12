@@ -72,6 +72,10 @@ previous release, runs unit tests, builds the release APK, signs it with the
 configured release keystore, generates `update.json`, creates a draft release,
 uploads the APK / `RELEASE_NOTES.md` / `update.json`, then publishes it.
 
+When the signing secrets are absent the workflow emits a warning, builds a
+debug-signed APK for inspection with `-PclioAllowDebugSigning=true`, and skips
+the upload and publish steps instead of failing the run.
+
 Configure these GitHub Actions secrets before pushing a release tag:
 
 - `SIGNING_KEY_BASE64`
@@ -97,7 +101,13 @@ it as the `RELEASE_NOTES.md` asset.
 
 ## Signing
 
-Release builds use the debug keystore when no `releaseStoreFile` / `releaseStorePassword` / `releaseKeyAlias` / `releaseKeyPassword` (Gradle properties, environment or `local.properties`) are configured. This keeps upgrade compatibility with locally installed Craft builds. For a public production channel, configure a private release keystore through CI secrets or local properties — never commit it.
+`assembleCraft` with `-PclioCraftDebuggable=false` fails when no
+`releaseStoreFile` / `releaseStorePassword` / `releaseKeyAlias` /
+`releaseKeyPassword` (Gradle properties, environment or `local.properties`) are
+configured. Pass `-PclioAllowDebugSigning=true` only for an intentional
+debug-signed build; CI never passes it when the signing secrets exist. For a
+public production channel, configure a private release keystore through CI
+secrets or local properties — never commit it.
 
 ## Publishing checklist
 
