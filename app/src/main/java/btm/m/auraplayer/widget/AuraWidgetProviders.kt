@@ -46,14 +46,14 @@ open class BaseAuraWidgetProvider : AppWidgetProvider() {
     }
 }
 
-class ClioPlayerWidget2x2Provider : BaseAuraWidgetProvider()
+class AuraPlayerWidget2x2Provider : BaseAuraWidgetProvider()
 
-class ClioPlayerWidget4x1Provider : BaseAuraWidgetProvider()
+class AuraPlayerWidget4x1Provider : BaseAuraWidgetProvider()
 
-class ClioPlayerWidgetProvider : BaseAuraWidgetProvider()
+class AuraPlayerWidgetProvider : BaseAuraWidgetProvider()
 
-class ClioPlayerWidget4x3Provider : BaseAuraWidgetProvider()
+class AuraPlayerWidget4x3Provider : BaseAuraWidgetProvider()
 
-class ClioPlayerWidget4x4Provider : BaseAuraWidgetProvider()
+class AuraPlayerWidget4x4Provider : BaseAuraWidgetProvider()
 
 class AuraCoverWidgetProvider : BaseAuraWidgetProvider()
