@@ -2,13 +2,7 @@
 // About layout; upstream About / Donate promotion has been removed.
 package btm.m.auraplayer.ui
 
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
-import android.content.Intent
-import android.net.Uri
 import android.os.Build
-import android.widget.Toast
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -122,7 +116,6 @@ fun AboutPage(
     val context = LocalContext.current
     val unavailable = tr("not_detected", "未检测到")
     val marketName = remember { systemProperty("ro.product.marketname").ifBlank { Build.MODEL.ifBlank { unavailable } } }
-    val systemVersion = remember { systemProperty("ro.mi.os.version.incremental").removePrefix("OS").ifBlank { unavailable } }
     var taps by remember { mutableIntStateOf(0) }
     var confetti by remember { mutableIntStateOf(0) }
     Box(Modifier.fillMaxSize()) {
@@ -133,21 +126,16 @@ fun AboutPage(
                     Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
                         DeviceInfoItem(marketName, tr("device_model", "设备型号"))
                         DeviceInfoItem("${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})", tr("android_version", "Android 版本"))
-                        DeviceInfoItem(systemVersion, tr("hyperos_version", "HyperOS 版本"))
                         DeviceInfoItem("Android 13+", tr("supported_version", "Clio Player 适配版本"))
                     }
                 }
             }
             item {
                 SeamlessCard(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp, colors = aboutCardColors()) {
-                    ClioGitHub.repositoryUrl?.let { url ->
-                        GitHubRepositoryRow(url)
-                    }
                     ClioGitHub.issuesUrl?.let { url ->
                         Preference(tr("clio_project_feedback", "反馈问题"), "GitHub Issues") { openUrl(context, url) }
-                        Preference(tr("software_update", "软件更新")) { open("software_update") }
                     }
-                    Preference(tr("email_feedback", "邮箱反馈"), FEEDBACK_EMAIL) { sendFeedbackEmail(context) }
+                    Preference(tr("software_update", "软件更新")) { open("software_update") }
                     Preference(tr("license", "LICENSE"), "AGPL-3.0-or-later") { open("license") }
                     Preference(tr("user_agreement", "用户协议")) { open("agreement") }
                     Preference(tr("disclaimer", "免责声明")) { open("disclaimer") }
@@ -221,28 +209,5 @@ fun LegalPage(page: String, padding: PaddingValues) {
     }
     LazyColumn(pageContentModifier(), contentPadding = padding) {
         item { LegalReadingCard { Text(text, style = MiuixTheme.textStyles.body2) } }
-    }
-}
-
-private const val FEEDBACK_EMAIL = "shaojunyuan52@gmail.com"
-
-private fun sendFeedbackEmail(context: Context) {
-    val subject = "Clio Player Feedback (v${BuildConfig.VERSION_NAME})"
-    val body = "\n\n---\nApp: ${BuildConfig.VERSION_NAME}\nDevice: ${Build.MODEL}\nAndroid: ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})"
-    val uri = Uri.parse(
-        "mailto:$FEEDBACK_EMAIL?subject=${Uri.encode(subject)}&body=${Uri.encode(body)}",
-    )
-    val intent = Intent(Intent.ACTION_SENDTO, uri).apply {
-        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    }
-    val launched = runCatching { context.startActivity(intent) }.isSuccess
-    if (!launched) {
-        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-        clipboard?.setPrimaryClip(ClipData.newPlainText("feedback_email", FEEDBACK_EMAIL))
-        Toast.makeText(
-            context,
-            tr("email_feedback_copied_toast", "未检测到邮件应用，已复制邮箱：$FEEDBACK_EMAIL"),
-            Toast.LENGTH_SHORT,
-        ).show()
     }
 }
