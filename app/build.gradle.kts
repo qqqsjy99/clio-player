@@ -92,6 +92,11 @@ android {
         }
         create("craft") {
             initWith(getByName("debug"))
+            isDebuggable = providers.gradleProperty("clioCraftDebuggable").orNull != "false"
+            isMinifyEnabled = providers.gradleProperty("clioOptimizeCraft").orNull == "true"
+            if (isMinifyEnabled) {
+                proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            }
             applicationIdSuffix = ".craft"
             versionNameSuffix = "-craft"
             manifestPlaceholders["appLabel"] = "Clio Player"
