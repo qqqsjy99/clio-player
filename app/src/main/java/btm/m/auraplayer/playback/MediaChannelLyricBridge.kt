@@ -27,6 +27,8 @@ internal class MediaChannelLyricBridge(
     private val player: Player,
     private val scope: CoroutineScope,
     private val publisher: SystemLyricPublisher,
+    private val notificationProvider: LyricMediaNotificationProvider,
+    private val requestNotificationUpdate: () -> Unit,
 ) : Player.Listener {
     private companion object {
         const val TAG = "ClioMediaLyric"
@@ -104,6 +106,7 @@ internal class MediaChannelLyricBridge(
             val song = currentSong
             if (song != null) {
                 publisher.publishLiveLine(song.key, song.title, song.artist, null)
+                updateNotificationLine(null, song)
                 projecting = false
                 loadLyrics(song)
             }
@@ -145,8 +148,14 @@ internal class MediaChannelLyricBridge(
         val song = currentSong ?: return
         val currentLines = lines
         if (!player.isPlaying || currentLines.isEmpty()) {
-            // 暂停或无歌词时立刻恢复原始歌名与歌手
             publisher.publishLiveLine(song.key, song.title, song.artist, null)
+            if (!player.isPlaying && notificationProvider.hasLiveLine()) {
+                // 暂停时保留最后一句歌词，只在通知正文体现暂停状态
+                updateNotificationPaused(true, song)
+            } else {
+                // 无歌词或已停止投影时回退歌名
+                updateNotificationLine(null, song)
+            }
             projecting = false
             return
         }
@@ -167,6 +176,7 @@ internal class MediaChannelLyricBridge(
                 }
                 publisher.publishLiveLine(song.key, song.title, song.artist, activeText, translation)
                 projecting = activeText != null
+                updateNotificationLine(activeText, song)
 
                 val nextStartMs = currentLines.getOrNull(activeIdx + 1)?.start?.toLong()
                 if (nextStartMs == null) {
@@ -182,10 +192,24 @@ internal class MediaChannelLyricBridge(
 
     /** Restores the normal media-card title/subtitle without dropping the published lyricInfo. */
     private fun restoreTrackMetadata() {
+        val song = currentSong
+        updateNotificationLine(null, song)
         if (!projecting) return
         projecting = false
-        val song = currentSong ?: return
+        if (song == null) return
         publisher.publishLiveLine(song.key, song.title, song.artist, null)
+    }
+
+    private fun updateNotificationLine(line: String?, song: Song?) {
+        if (notificationProvider.setLiveLine(line, song?.title.orEmpty(), song?.artist.orEmpty())) {
+            requestNotificationUpdate()
+        }
+    }
+
+    private fun updateNotificationPaused(paused: Boolean, song: Song?) {
+        if (notificationProvider.setPaused(paused, song?.title.orEmpty(), song?.artist.orEmpty())) {
+            requestNotificationUpdate()
+        }
     }
 
     private fun findActiveIndex(lines: List<LyricLine>, posMs: Long): Int {
