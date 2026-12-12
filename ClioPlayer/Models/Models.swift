@@ -99,9 +99,11 @@ struct Song: Identifiable, Codable, Hashable {
     let localFileName: String?
     var isVip: Bool = false
     var addedAt: Date? = nil
+    /// 曲目在专辑中的序号（用于下载时写入音频标签），未知为 0。
+    var trackNumber: Int = 0
 
     enum CodingKeys: String, CodingKey {
-        case id, trackId, title, artist, album, durationMs, artworkURL, provider, localFileName, isVip, addedAt
+        case id, trackId, title, artist, album, durationMs, artworkURL, provider, localFileName, isVip, addedAt, trackNumber
     }
 
     init(
@@ -115,7 +117,8 @@ struct Song: Identifiable, Codable, Hashable {
         provider: MusicProviderKind,
         localFileName: String?,
         isVip: Bool = false,
-        addedAt: Date? = nil
+        addedAt: Date? = nil,
+        trackNumber: Int = 0
     ) {
         self.id = id
         self.trackId = trackId
@@ -128,6 +131,7 @@ struct Song: Identifiable, Codable, Hashable {
         self.localFileName = localFileName
         self.isVip = isVip
         self.addedAt = addedAt
+        self.trackNumber = trackNumber
     }
 
     init(from decoder: Decoder) throws {
@@ -143,6 +147,7 @@ struct Song: Identifiable, Codable, Hashable {
         localFileName = try c.decodeIfPresent(String.self, forKey: .localFileName)
         isVip = (try? c.decode(Bool.self, forKey: .isVip)) ?? false
         addedAt = try? c.decodeIfPresent(Date.self, forKey: .addedAt)
+        trackNumber = (try? c.decodeIfPresent(Int.self, forKey: .trackNumber)) ?? 0
     }
 
     var isLocal: Bool { provider == .local }

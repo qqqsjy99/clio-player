@@ -1,6 +1,12 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
+private struct SongTitleSection: Identifiable {
+    let letter: String
+    let songs: [Song]
+    var id: String { letter }
+}
+
 enum LocalSortOrder: String, CaseIterable, Identifiable {
     case title = "按歌名"
     case artist = "按艺术家"
@@ -23,13 +29,62 @@ struct LibraryView: View {
     @State private var selectedSongIds = Set<String>()
     @State private var renameTargetPlaylist: UserPlaylist?
     @State private var renameText = ""
+    @State private var pendingDeleteSongs: [Song] = []
+    @State private var showDeleteConfirm = false
+    @State private var tabDragOffset: CGFloat = 0
+    @State private var swipeAxisLocked: Bool?
+    @State private var swipePreviewTab: Int?
     @Namespace private var libNamespace
 
     private let tabs = ["歌曲", "专辑", "艺术家", "歌单"]
 
+    private struct TitleSortEntry {
+        let song: Song
+        let letter: String
+        let rank: Int
+        let key: String
+    }
+
+    /// 按名称排序时先转写为拼音/拉丁字母，保证中文标题也能按 A-Z 正确分组。
+    /// 每首歌只转写一次，避免在排序比较中重复调用 CFStringTransform。
+    private var titleEntries: [TitleSortEntry] {
+        appState.localSongs
+            .map { song in
+                let key = SongTitleIndex.sortKey(for: song.title)
+                let letter = SongTitleIndex.letter(forSortKey: key)
+                return TitleSortEntry(
+                    song: song,
+                    letter: letter,
+                    rank: SongTitleIndex.letterRank(letter),
+                    key: key
+                )
+            }
+            .sorted { lhs, rhs in
+                if lhs.rank != rhs.rank {
+                    return lhs.rank < rhs.rank
+                }
+                if lhs.key != rhs.key {
+                    return lhs.key.localizedStandardCompare(rhs.key) == .orderedAscending
+                }
+                return lhs.song.title.localizedCompare(rhs.song.title) == .orderedAscending
+            }
+    }
+
+    private var titleSortedSongs: [Song] {
+        titleEntries.map(\.song)
+    }
+
+    private var titleSections: [SongTitleSection] {
+        let grouped = Dictionary(grouping: titleEntries) { $0.letter }
+        return SongTitleIndex.letters.compactMap { letter in
+            guard let entries = grouped[letter], !entries.isEmpty else { return nil }
+            return SongTitleSection(letter: letter, songs: entries.map(\.song))
+        }
+    }
+
     private var sortedSongs: [Song] {
         switch sortOrder {
-        case .title: return appState.localSongs.sorted { $0.title.localizedCompare($1.title) == .orderedAscending }
+        case .title: return titleSortedSongs
         case .artist: return appState.localSongs.sorted { $0.artist.localizedCompare($1.artist) == .orderedAscending }
         case .album: return appState.localSongs.sorted { $0.album.localizedCompare($1.album) == .orderedAscending }
         case .duration: return appState.localSongs.sorted { $0.durationMs > $1.durationMs }
@@ -38,6 +93,18 @@ struct LibraryView: View {
                 ($0.addedAt ?? .distantPast) > ($1.addedAt ?? .distantPast)
             }
         }
+    }
+
+    private var deleteConfirmTitle: String {
+        pendingDeleteSongs.count > 1 ? "删除 \(pendingDeleteSongs.count) 首本地歌曲？" : "删除本地文件？"
+    }
+
+    private var deleteConfirmMessage: String {
+        if pendingDeleteSongs.count > 1 {
+            return "将从本地音乐库与设备存储中永久删除这 \(pendingDeleteSongs.count) 首音频，此操作无法撤销。"
+        }
+        let name = pendingDeleteSongs.first?.title ?? "该歌曲"
+        return "将从本地音乐库与设备存储中永久删除「\(name)」，此操作无法撤销。"
     }
 
     private var albums: [(name: String, artwork: String, songs: [Song])] {
@@ -61,6 +128,8 @@ struct LibraryView: View {
                         let selected = selectedTab == idx
                         Button {
                             ClioHaptics.selection()
+                            swipePreviewTab = nil
+                            tabDragOffset = 0
                             withAnimation(ClioSpring.liquid) {
                                 selectedTab = idx
                             }
@@ -85,6 +154,7 @@ struct LibraryView: View {
                 .clioGlass(Capsule(), shadowRadius: 8, tintOpacity: 0.12)
                 .padding(.horizontal, 18)
                 .padding(.top, 6)
+                .simultaneousGesture(tabSwipeGesture)
 
                 Group {
                     switch selectedTab {
@@ -94,7 +164,25 @@ struct LibraryView: View {
                     default: playlistsTab
                     }
                 }
+                .offset(x: tabDragOffset)
+                .simultaneousGesture(tabSwipeGesture)
                 .animation(ClioSpring.snappy, value: selectedTab)
+            }
+            .overlay(alignment: .bottom) {
+                if let target = swipePreviewTab, tabs.indices.contains(target) {
+                    Text("松开切换到「\(tabs[target])」")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 7)
+                        .background(.ultraThinMaterial, in: Capsule())
+                        .overlay(
+                            Capsule().strokeBorder(Color.primary.opacity(0.06), lineWidth: 0.5)
+                        )
+                        .padding(.bottom, 12)
+                        .transition(.opacity.combined(with: .scale(scale: 0.94)))
+                        .allowsHitTesting(false)
+                }
             }
             .background(Color(.systemGroupedBackground))
             .navigationTitle("本地")
@@ -166,6 +254,77 @@ struct LibraryView: View {
                 SongActionsSheet(song: song)
                     .environmentObject(appState)
             }
+            .confirmationDialog(
+                deleteConfirmTitle,
+                isPresented: $showDeleteConfirm,
+                titleVisibility: .visible
+            ) {
+                Button("删除", role: .destructive) {
+                    confirmDeleteSongs()
+                }
+                Button("取消", role: .cancel) {
+                    pendingDeleteSongs = []
+                }
+            } message: {
+                Text(deleteConfirmMessage)
+            }
+        }
+    }
+
+    private var tabSwipeGesture: some Gesture {
+        DragGesture(minimumDistance: 14)
+            .onChanged { value in
+                if swipeAxisLocked == nil {
+                    let dx = abs(value.translation.width)
+                    let dy = abs(value.translation.height)
+                    guard dx > 6 || dy > 6 else { return }
+                    swipeAxisLocked = dx > dy * 1.2
+                    if swipeAxisLocked == false { return }
+                }
+                guard swipeAxisLocked == true else { return }
+
+                let direction = value.translation.width < 0 ? 1 : -1
+                let target = selectedTab + direction
+                let inRange = tabs.indices.contains(target)
+                swipePreviewTab = inRange ? target : nil
+                let resisted = inRange ? value.translation.width : value.translation.width * 0.22
+                tabDragOffset = max(-96, min(96, resisted * 0.30))
+            }
+            .onEnded { value in
+                let wasHorizontal = swipeAxisLocked == true
+                let projectedX = value.predictedEndTranslation.width
+                let projectedHorizontal = abs(projectedX) > abs(value.predictedEndTranslation.height)
+
+                if wasHorizontal, projectedHorizontal {
+                    let direction = projectedX < 0 ? 1 : -1
+                    let target = selectedTab + direction
+                    if tabs.indices.contains(target), abs(projectedX) > 68 {
+                        ClioHaptics.selection()
+                        withAnimation(ClioSpring.liquid) {
+                            selectedTab = target
+                            tabDragOffset = 0
+                        }
+                    } else {
+                        withAnimation(ClioSpring.liquid) {
+                            tabDragOffset = 0
+                        }
+                    }
+                } else {
+                    tabDragOffset = 0
+                }
+                swipePreviewTab = nil
+                swipeAxisLocked = nil
+            }
+    }
+
+    private func confirmDeleteSongs() {
+        for song in pendingDeleteSongs {
+            appState.deleteLocalSong(song)
+        }
+        pendingDeleteSongs = []
+        if isMultiSelect {
+            isMultiSelect = false
+            selectedSongIds.removeAll()
         }
     }
 
@@ -194,11 +353,8 @@ struct LibraryView: View {
                                     .buttonStyle(.borderedProminent)
                                     .disabled(selectedSongIds.isEmpty)
                                     Button("删除", role: .destructive) {
-                                        for s in sortedSongs where selectedSongIds.contains(s.id) {
-                                            appState.deleteLocalSong(s)
-                                        }
-                                        isMultiSelect = false
-                                        selectedSongIds.removeAll()
+                                        pendingDeleteSongs = sortedSongs.filter { selectedSongIds.contains($0.id) }
+                                        showDeleteConfirm = true
                                     }
                                     .buttonStyle(.bordered)
                                     .disabled(selectedSongIds.isEmpty)
@@ -226,65 +382,25 @@ struct LibraryView: View {
                             }
 
                             VStack(spacing: 0) {
-                                ForEach(Array(sortedSongs.enumerated()), id: \.element.id) { idx, song in
-                                    let isSelected = selectedSongIds.contains(song.id)
-                                    HStack(spacing: 12) {
-                                        if isMultiSelect {
-                                            Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                                                .foregroundStyle(isSelected ? appState.effectiveAccentColor : .secondary)
-                                        }
+                                if sortOrder == .title {
+                                    ForEach(titleSections, id: \.letter) { section in
+                                        Text(section.letter)
+                                            .font(.caption2.weight(.bold))
+                                            .foregroundStyle(.secondary)
+                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                            .padding(.horizontal, 16)
+                                            .padding(.top, 12)
+                                            .padding(.bottom, 2)
+                                            .id("letter-\(section.letter)")
+                                            .accessibilityHidden(true)
 
-                                        Button {
-                                            if isMultiSelect {
-                                                if isSelected { selectedSongIds.remove(song.id) }
-                                                else { selectedSongIds.insert(song.id) }
-                                            } else {
-                                                appState.play(songs: sortedSongs, startIndex: idx)
-                                            }
-                                        } label: {
-                                            HStack(spacing: 12) {
-                                                CoverArtworkView(urlString: song.artworkURL, size: 46, cornerRadius: 11)
-                                                VStack(alignment: .leading, spacing: 2) {
-                                                    Text(song.title)
-                                                        .font(.body.weight(.medium))
-                                                        .foregroundStyle(.primary)
-                                                        .lineLimit(1)
-                                                    Text("\(song.artist) · \(song.durationText)")
-                                                        .font(.caption)
-                                                        .foregroundStyle(.secondary)
-                                                        .lineLimit(1)
-                                                }
-                                                Spacer()
-                                            }
-                                            .contentShape(Rectangle())
-                                        }
-                                        .buttonStyle(.plain)
-
-                                        if !isMultiSelect {
-                                            Button {
-                                                actionSong = song
-                                            } label: {
-                                                Image(systemName: "ellipsis")
-                                                    .foregroundStyle(.secondary)
-                                                    .frame(width: 30, height: 30)
-                                            }
-                                            .buttonStyle(.plain)
+                                        ForEach(section.songs) { song in
+                                            songRow(song)
                                         }
                                     }
-                                    .padding(.horizontal, 14)
-                                    .padding(.vertical, 10)
-                                    .id(song.id)
-                                    .contextMenu {
-                                        Button {
-                                            actionSong = song
-                                        } label: {
-                                            Label("歌曲操作", systemImage: "ellipsis.circle")
-                                        }
-                                        Button(role: .destructive) {
-                                            appState.deleteLocalSong(song)
-                                        } label: {
-                                            Label("删除本地文件", systemImage: "trash")
-                                        }
+                                } else {
+                                    ForEach(sortedSongs) { song in
+                                        songRow(song)
                                     }
                                 }
                             }
@@ -296,33 +412,101 @@ struct LibraryView: View {
                     .padding(.bottom, appState.currentSong != nil ? 156 : 96)
                 }
 
-                // A-Z 快速索引条（按歌名排序且歌曲数 >= 6 时出现）
+                // 完整 A-Z 快速索引条（按歌名排序且歌曲数 >= 6 时出现）
                 if sortOrder == .title && sortedSongs.count >= 6 {
-                    let letters = ["A", "D", "G", "J", "M", "P", "S", "W", "Z"]
-                    VStack(spacing: 2) {
-                        ForEach(letters, id: \.self) { ch in
-                            Button {
-                                ClioHaptics.selection()
-                                if let target = sortedSongs.first(where: { $0.title.uppercased().hasPrefix(ch) }) ?? sortedSongs.first {
-                                    withAnimation(.easeOut(duration: 0.2)) {
-                                        proxy.scrollTo(target.id, anchor: .top)
-                                    }
-                                }
-                            } label: {
-                                Text(ch)
-                                    .font(.system(size: 10, weight: .bold))
-                                    .foregroundStyle(.secondary)
-                                    .frame(width: 18, height: 16)
+                    GeometryReader { geo in
+                        let barHeight = min(
+                            CGFloat(SongTitleIndex.letters.count) * 12 + 12,
+                            max(120, geo.size.height - 32)
+                        )
+                        AlphabetIndexBar(
+                            letters: SongTitleIndex.letters,
+                            availableLetters: Set(titleSections.map(\.letter)),
+                            onCommit: { letter in
+                                jumpToLetter(letter, proxy: proxy)
                             }
-                            .buttonStyle(.plain)
-                        }
+                        )
+                        .frame(width: 22, height: barHeight)
+                        .position(x: geo.size.width - 16, y: geo.size.height / 2)
                     }
-                    .padding(.vertical, 6)
-                    .padding(.horizontal, 2)
-                    .background(.ultraThinMaterial, in: Capsule())
-                    .padding(.trailing, 4)
                 }
             }
+        }
+    }
+
+    private func songRow(_ song: Song) -> some View {
+        let isSelected = selectedSongIds.contains(song.id)
+
+        return HStack(spacing: 12) {
+            if isMultiSelect {
+                Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                    .foregroundStyle(isSelected ? appState.effectiveAccentColor : .secondary)
+            }
+
+            Button {
+                if isMultiSelect {
+                    if isSelected { selectedSongIds.remove(song.id) }
+                    else { selectedSongIds.insert(song.id) }
+                } else {
+                    let startIndex = sortedSongs.firstIndex(where: { $0.id == song.id }) ?? 0
+                    appState.play(songs: sortedSongs, startIndex: startIndex)
+                }
+            } label: {
+                HStack(spacing: 12) {
+                    CoverArtworkView(urlString: song.artworkURL, size: 46, cornerRadius: 11)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(song.title)
+                            .font(.body.weight(.medium))
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                        Text("\(song.artist) · \(song.durationText)")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    Spacer()
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if !isMultiSelect {
+                Button {
+                    actionSong = song
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .foregroundStyle(.secondary)
+                        .frame(width: 30, height: 30)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .id(song.id)
+        .contextMenu {
+            Button {
+                actionSong = song
+            } label: {
+                Label("歌曲操作", systemImage: "ellipsis.circle")
+            }
+            Button(role: .destructive) {
+                pendingDeleteSongs = [song]
+                showDeleteConfirm = true
+            } label: {
+                Label("删除本地文件", systemImage: "trash")
+            }
+        }
+    }
+
+    private func jumpToLetter(_ letter: String, proxy: ScrollViewProxy) {
+        let rank = SongTitleIndex.letterRank(letter)
+        let target = titleSections.first(where: { $0.letter == letter })
+            ?? titleSections.first(where: { SongTitleIndex.letterRank($0.letter) > rank })
+            ?? titleSections.last
+        guard let target else { return }
+        withAnimation(.easeOut(duration: 0.2)) {
+            proxy.scrollTo("letter-\(target.letter)", anchor: .top)
         }
     }
 
@@ -500,5 +684,84 @@ struct LibraryView: View {
         .frame(maxWidth: .infinity)
         .padding(.vertical, 64)
         .padding(.horizontal, 24)
+    }
+}
+
+// MARK: - 完整 A-Z 索引条（按住拖动实时高亮，松手跳转）
+
+private struct AlphabetIndexBar: View {
+    let letters: [String]
+    let availableLetters: Set<String>
+    let onCommit: (String) -> Void
+
+    @State private var activeLetter: String?
+    @State private var isDragging = false
+
+    var body: some View {
+        GeometryReader { geo in
+            let rowHeight = geo.size.height / CGFloat(max(letters.count, 1))
+            let fontSize = max(7.0, min(10.0, rowHeight * 0.74))
+
+            VStack(spacing: 0) {
+                ForEach(letters, id: \.self) { letter in
+                    Text(letter)
+                        .font(.system(size: fontSize, weight: activeLetter == letter ? .heavy : .bold))
+                        .foregroundStyle(letterColor(letter))
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            }
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 0, coordinateSpace: .local)
+                    .onChanged { value in
+                        guard rowHeight > 0 else { return }
+                        isDragging = true
+                        let letter = letters[clampedIndex(value.location.y, rowHeight: rowHeight)]
+                        guard activeLetter != letter else { return }
+                        activeLetter = letter
+                        ClioHaptics.selection()
+                    }
+                    .onEnded { value in
+                        guard rowHeight > 0 else { return }
+                        let letter = letters[clampedIndex(value.location.y, rowHeight: rowHeight)]
+                        onCommit(letter)
+                        isDragging = false
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
+                            guard !isDragging else { return }
+                            withAnimation(.easeOut(duration: 0.2)) {
+                                activeLetter = nil
+                            }
+                        }
+                    }
+            )
+            .overlay(alignment: .leading) {
+                if isDragging, let activeLetter {
+                    Text(activeLetter)
+                        .font(.system(size: 24, weight: .bold))
+                        .foregroundStyle(.primary)
+                        .frame(width: 48, height: 48)
+                        .background(.ultraThinMaterial, in: Circle())
+                        .overlay(
+                            Circle().strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
+                        )
+                        .offset(x: -56)
+                        .transition(.opacity.combined(with: .scale(scale: 0.86)))
+                        .allowsHitTesting(false)
+                }
+            }
+        }
+        .padding(.vertical, 4)
+        .padding(.horizontal, 2)
+        .background(.ultraThinMaterial, in: Capsule())
+    }
+
+    private func letterColor(_ letter: String) -> Color {
+        if activeLetter == letter { return .accentColor }
+        if availableLetters.contains(letter) { return .secondary }
+        return Color.secondary.opacity(0.25)
+    }
+
+    private func clampedIndex(_ y: CGFloat, rowHeight: CGFloat) -> Int {
+        max(0, min(letters.count - 1, Int(y / rowHeight)))
     }
 }
