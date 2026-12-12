@@ -60,10 +60,12 @@ import com.kyant.backdrop.drawBackdrop
 import com.kyant.backdrop.effects.blur
 import com.kyant.backdrop.effects.vibrancy
 import com.kyant.backdrop.shadow.Shadow
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.HorizontalDivider
@@ -74,7 +76,11 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 private sealed interface UpdateState {
     data object Checking : UpdateState
     data class Error(val message: String) : UpdateState
-    data class Ready(val info: UpdateInfo, val note: String) : UpdateState
+    data class Ready(
+        val info: UpdateInfo,
+        val note: String?,
+        val noteFailed: Boolean = false,
+    ) : UpdateState
 }
 
 @Composable
@@ -155,13 +161,13 @@ fun SoftwareUpdatePage(
             }
             fetched.onSuccess { info ->
                 Log.i("ClioUpdate", "update.json via ${info.feedSource}")
-                state = UpdateState.Ready(info, "")
+                state = UpdateState.Ready(info, null)
                 val note = withContext(Dispatchers.IO) {
                     AppUpdateManager.fetchReleaseNote(info.releaseNoteUrl)
                 }
                 val current = state
                 if (current is UpdateState.Ready && current.info.apkUrl == info.apkUrl) {
-                    state = current.copy(note = note)
+                    state = current.copy(note = note, noteFailed = note == null)
                 }
             }.onFailure { error ->
                 Log.w(
@@ -360,22 +366,51 @@ fun SoftwareUpdatePage(
                     }
                 }
                 when (val current = state) {
-                    UpdateState.Checking -> Text(
-                        tr("update_checking_dots", "检查更新中......"),
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = .6f),
-                        modifier = Modifier.padding(top = 18.dp),
-                    )
-                    is UpdateState.Error -> Text(
-                        current.message,
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                        modifier = Modifier
-                            .padding(top = 18.dp)
-                            .clickable { checkUpdate() },
-                    )
+                    UpdateState.Checking -> Column {
+                        Text(
+                            tr("update_checking_dots", "检查更新中......"),
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = .6f),
+                            modifier = Modifier.padding(top = 18.dp),
+                        )
+                        Text(
+                            tr(
+                                "update_checking_hint",
+                                "直连失败会自动切换镜像，通常几秒内完成",
+                            ),
+                            style = MiuixTheme.textStyles.body2,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = .6f),
+                            modifier = Modifier.padding(top = 6.dp),
+                        )
+                    }
+                    is UpdateState.Error -> Column {
+                        Text(
+                            current.message,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            modifier = Modifier.padding(top = 18.dp),
+                        )
+                        Text(
+                            tr("update_retry", "重试"),
+                            color = if (useThemePrimary) MiuixTheme.colorScheme.primary else Color(0xFF1976D2),
+                            style = MiuixTheme.textStyles.body1,
+                            modifier = Modifier
+                                .padding(top = 8.dp)
+                                .clickable { checkUpdate() },
+                        )
+                    }
                     is UpdateState.Ready -> {
                         Text(
-                            AppUpdateManager.stripMarkdown(current.note).lines().take(6).joinToString("\n"),
+                            when {
+                                current.note != null ->
+                                    AppUpdateManager.stripMarkdown(current.note).lines().take(6).joinToString("\n")
+                                current.noteFailed -> tr("update_note_failed", "更新说明获取失败")
+                                else -> tr("update_note_loading", "更新说明加载中…")
+                            },
                             style = MiuixTheme.textStyles.body2,
+                            color = if (current.note == null) {
+                                MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = .6f)
+                            } else {
+                                Color.Unspecified
+                            },
                             modifier = Modifier.padding(top = 18.dp, bottom = 0.dp),
                         )
                         Text(
@@ -422,16 +457,31 @@ fun SoftwareUpdatePage(
 
 }
 
+private sealed interface UpdateNoteState {
+    data object Loading : UpdateNoteState
+    data object Error : UpdateNoteState
+    data class Ready(val note: String) : UpdateNoteState
+}
+
 @Composable
 fun UpdateLogPage(padding: PaddingValues) {
-    var note by remember { mutableStateOf<String?>(null) }
-    var failed by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) {
-        val loaded = withContext(Dispatchers.IO) {
-            runCatching { AppUpdateManager.fetchReleaseNote(AppUpdateManager.fetchUpdateInfo().releaseNoteUrl) }.getOrNull()
-        }
-        note = loaded
-        failed = loaded == null
+    var state by remember { mutableStateOf<UpdateNoteState>(UpdateNoteState.Loading) }
+    var attempt by remember { mutableIntStateOf(0) }
+    LaunchedEffect(attempt) {
+        state = UpdateNoteState.Loading
+        // 阻塞式 HTTP 不吃协程取消，必须把请求放到独立线程，只让 await 受 20s 上限约束；
+        // 否则网络/DNS 卡住时 withTimeoutOrNull 也无法按时返回，页面会一直转圈。
+        val result = CompletableDeferred<String?>()
+        Thread({
+            result.complete(
+                runCatching {
+                    val info = AppUpdateManager.lastUpdateInfo ?: AppUpdateManager.fetchUpdateInfo()
+                    AppUpdateManager.fetchReleaseNote(info.releaseNoteUrl)
+                }.getOrNull(),
+            )
+        }, "clio-update-note").apply { isDaemon = true }.start()
+        val loaded = withTimeoutOrNull(20_000) { result.await() }
+        state = if (loaded.isNullOrBlank()) UpdateNoteState.Error else UpdateNoteState.Ready(loaded)
     }
     LazyColumn(
         pageContentModifier(),
@@ -440,14 +490,44 @@ fun UpdateLogPage(padding: PaddingValues) {
     ) {
         item {
             SeamlessCard(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp, insideMargin = PaddingValues(16.dp)) {
-                Text(
-                    when {
-                        note != null -> markdownAnnotatedString(note!!)
-                        failed -> AnnotatedString(tr("update_unavailable", "暂时无法获取更新信息"))
-                        else -> AnnotatedString(tr("loading", "加载中…"))
-                    },
-                    style = MiuixTheme.textStyles.body2,
-                )
+                when (val current = state) {
+                    UpdateNoteState.Loading -> Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(
+                            tr("update_note_loading", "更新说明加载中…"),
+                            style = MiuixTheme.textStyles.body2,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = .6f),
+                        )
+                        listOf(1f, .92f, .96f, .6f).forEach { fraction ->
+                            Box(
+                                Modifier
+                                    .fillMaxWidth(fraction)
+                                    .height(14.dp)
+                                    .clip(RoundedCornerShape(7.dp))
+                                    .background(MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = .10f)),
+                            )
+                        }
+                    }
+                    UpdateNoteState.Error -> Column {
+                        Text(
+                            tr("update_note_failed", "更新说明获取失败") +
+                                "（" + tr("update_network_short", "直连与镜像均不可用") + "）",
+                            style = MiuixTheme.textStyles.body2,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        )
+                        Text(
+                            tr("update_retry", "重试"),
+                            style = MiuixTheme.textStyles.body1,
+                            color = MiuixTheme.colorScheme.primary,
+                            modifier = Modifier
+                                .padding(top = 12.dp)
+                                .clickable { attempt += 1 },
+                        )
+                    }
+                    is UpdateNoteState.Ready -> Text(
+                        markdownAnnotatedString(current.note),
+                        style = MiuixTheme.textStyles.body2,
+                    )
+                }
             }
         }
     }
