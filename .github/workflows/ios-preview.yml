@@ -1,0 +1,323 @@
+name: iOS Simulator Preview
+
+# 仅用于在 GitHub Actions 的 macOS runner 上构建 iOS 模拟器包并截图。
+# 不产出 IPA、不发布、不修改任何 App 业务代码。
+on:
+  push:
+    branches:
+      - ci/ios-sim-preview
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-sim-preview-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  screenshots:
+    # 使用 macos-26：App 的 FluidArtworkBackground.body 在 Xcode 16.4（macos-15）
+    # 上会触发 "unable to type-check this expression in reasonable time"，
+    # 而项目本身（见 ios-ipa.yml）就是按 Xcode 26 构建的。业务代码不能改。
+    runs-on: macos-26
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Show toolchain
+        run: |
+          xcodebuild -version
+          xcrun simctl list runtimes
+          xcrun simctl list devices available | head -40
+
+      - name: Install XcodeGen
+        run: |
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+          xcodegen --version
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Show schemes and targets
+        run: |
+          xcodebuild -list -project ClioPlayer.xcodeproj
+          find ClioPlayer.xcodeproj -name '*.xcscheme' -maxdepth 5 -print -exec cat {} \;
+
+      - name: Pick iPhone and iPad simulators
+        run: |
+          python3 - <<'PY' > "$RUNNER_TEMP/sims.env"
+          import json
+          import re
+          import subprocess
+          import sys
+
+
+          def load_devices():
+              try:
+                  raw = subprocess.check_output(
+                      ["xcrun", "simctl", "list", "-j", "devices", "available"]
+                  )
+                  data = json.loads(raw)
+                  result = []
+                  for runtime, runtime_devices in data.get("devices", {}).items():
+                      if not isinstance(runtime_devices, list):
+                          continue
+                      for device in runtime_devices:
+                          if not isinstance(device, dict) or not device.get("udid"):
+                              continue
+                          # 某些 simctl 版本在 `available` 过滤下不写 isAvailable，
+                          # 只有明确为 False 时才排除。
+                          if device.get("isAvailable") is False:
+                              continue
+                          device = dict(device)
+                          device["runtime"] = runtime
+                          result.append(device)
+                  if result:
+                      return result
+              except Exception as exc:  # noqa: BLE001
+                  print(f"JSON listing failed: {exc}", file=sys.stderr)
+
+              # 兜底：解析 `simctl list devices available` 的文本输出。
+              text = subprocess.check_output(
+                  ["xcrun", "simctl", "list", "devices", "available"]
+              ).decode("utf-8", "replace")
+              result = []
+              runtime = ""
+              for line in text.splitlines():
+                  header = re.match(r"^-- (.+) --$", line.strip())
+                  if header:
+                      runtime = header.group(1)
+                      continue
+                  match = re.match(
+                      r"\s*(.+?) \(([0-9A-Fa-f-]{36})\) "
+                      r"\((Shutdown|Booted|Booting|Creating|Unavailable)\)\s*$",
+                      line,
+                  )
+                  if match:
+                      result.append(
+                          {
+                              "name": match.group(1).strip(),
+                              "udid": match.group(2),
+                              "state": match.group(3),
+                              "runtime": runtime,
+                          }
+                      )
+              return result
+
+
+          devices = load_devices()
+          print(f"discovered {len(devices)} simulator(s)", file=sys.stderr)
+          for device in devices[:12]:
+              print(
+                  f"  {device['name']} [{device.get('runtime', '')}]",
+                  file=sys.stderr,
+              )
+
+
+          def pick(prefix, preferred):
+              candidates = [d for d in devices if d["name"].startswith(prefix)]
+
+              def sort_key(device):
+                  runtime = device.get("runtime", "")
+                  # 优先使用最新的 iOS runtime（macos-26 上是 iOS 26）。
+                  match = re.search(r"iOS-(\d+)-(\d+)", runtime)
+                  major, minor = (
+                      (int(match.group(1)), int(match.group(2)))
+                      if match
+                      else (0, 0)
+                  )
+                  return (-major, -minor, preferred(device["name"]), device["name"])
+
+              candidates.sort(key=sort_key)
+              return candidates[0] if candidates else None
+
+
+          iphone = pick("iPhone", lambda name: 0 if name == "iPhone 16" else 1)
+          ipad = pick("iPad", lambda name: 0 if "iPad Air" in name else 1)
+
+          # UDID 不含空格，直接写不带引号的 KEY=VALUE：
+          # - source 到当前 shell 不会把值拆成命令；
+          # - 追加到 GITHUB_ENV 时 GitHub 不会像 shell 那样去掉引号。
+          print(f"IPHONE_UDID={iphone['udid'] if iphone else ''}")
+          print(f"IPAD_UDID={ipad['udid'] if ipad else ''}")
+          PY
+          cat "$RUNNER_TEMP/sims.env" >> "$GITHUB_ENV"
+          # GITHUB_ENV 只对后续 step 生效，当前 step 需要手动加载。
+          set -a
+          . "$RUNNER_TEMP/sims.env"
+          set +a
+          if [ -z "$IPHONE_UDID" ] || [ -z "$IPAD_UDID" ]; then
+            echo "::error::找不到可用的 iPhone / iPad 模拟器"
+            exit 1
+          fi
+          echo "iPhone: $IPHONE_UDID"
+          echo "iPad: $IPAD_UDID"
+
+      - name: Boot simulators
+        run: |
+          xcrun simctl boot "$IPHONE_UDID" || true
+          xcrun simctl boot "$IPAD_UDID" || true
+          xcrun simctl bootstatus "$IPHONE_UDID" -b
+          xcrun simctl bootstatus "$IPAD_UDID" -b
+
+      - name: Build app and UI tests for simulator
+        run: |
+          xcodebuild build-for-testing \
+            -project ClioPlayer.xcodeproj \
+            -scheme ClioPlayer \
+            -configuration Debug \
+            -sdk iphonesimulator \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY=""
+
+      - name: Run iPhone portrait UI tests
+        id: iphone_tests
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          xcodebuild test-without-building \
+            -project ClioPlayer.xcodeproj \
+            -scheme ClioPlayer \
+            -destination "id=$IPHONE_UDID" \
+            -derivedDataPath build \
+            -resultBundlePath "$GITHUB_WORKSPACE/iPhone.xcresult" \
+            2>&1 | tee iphone-test.log
+
+      - name: Run iPad landscape UI tests
+        id: ipad_tests
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          xcodebuild test-without-building \
+            -project ClioPlayer.xcodeproj \
+            -scheme ClioPlayer \
+            -destination "id=$IPAD_UDID" \
+            -derivedDataPath build \
+            -resultBundlePath "$GITHUB_WORKSPACE/iPad.xcresult" \
+            2>&1 | tee ipad-test.log
+
+      - name: Export screenshots from xcresult
+        if: always()
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/ios-preview-shots"
+          for bundle in iPhone iPad; do
+            raw="$RUNNER_TEMP/raw-$bundle"
+            rm -rf "$raw"
+            if [ -d "$GITHUB_WORKSPACE/$bundle.xcresult" ]; then
+              xcrun xcresulttool export attachments \
+                --path "$GITHUB_WORKSPACE/$bundle.xcresult" \
+                --output-path "$raw" || true
+            fi
+          done
+
+          python3 - "$RUNNER_TEMP" "$GITHUB_WORKSPACE/ios-preview-shots" <<'PY'
+          import json
+          import os
+          import re
+          import shutil
+          import sys
+
+          runner_temp, dest = sys.argv[1], sys.argv[2]
+          image_exts = (".png", ".jpg", ".jpeg")
+
+          def copy_image(src_file, name):
+              base = os.path.basename(name)
+              if not os.path.splitext(base)[1]:
+                  base += os.path.splitext(src_file)[1] or ".png"
+              shutil.copyfile(src_file, os.path.join(dest, base))
+              print(f"exported {base}")
+
+          for bundle in ("iPhone", "iPad"):
+              raw = os.path.join(runner_temp, f"raw-{bundle}")
+              manifest = os.path.join(raw, "manifest.json")
+              if os.path.isfile(manifest):
+                  with open(manifest, encoding="utf-8") as fh:
+                      entries = json.load(fh)
+                  for entry in entries:
+                      for att in entry.get("attachments", []):
+                          exported = att.get("exportedFileName")
+                          if not exported:
+                              continue
+                          src_file = os.path.join(raw, exported)
+                          if not os.path.isfile(src_file):
+                              continue
+                          if not exported.lower().endswith(image_exts):
+                              continue
+                          name = (
+                              att.get("suggestedHumanReadableName")
+                              or att.get("name")
+                              or os.path.splitext(exported)[0]
+                          )
+                          # xcresulttool 会在名字后面追加 `_0_<UUID>`，去掉它。
+                          name = re.sub(
+                              r"_0_[0-9A-Fa-f-]{36}(?=\.\w+$)", "", name
+                          )
+                          copy_image(src_file, name)
+              elif os.path.isdir(raw):
+                  for root, _, files in os.walk(raw):
+                      for filename in files:
+                          if filename.lower().endswith(image_exts):
+                              copy_image(
+                                  os.path.join(root, filename),
+                                  f"{bundle}-{filename}",
+                              )
+          PY
+
+          # XCUIScreen 在横屏 iPad 上导出的 PNG 可能仍是竖屏像素方向，
+          # 内容旋转了 90°；这里把 iPad 横屏图转正。
+          shopt -s nullglob
+          for img in "$GITHUB_WORKSPACE/ios-preview-shots"/ipad-landscape-*.png; do
+            width=$(sips -g pixelWidth "$img" | awk '/pixelWidth/ {print $2}')
+            height=$(sips -g pixelHeight "$img" | awk '/pixelHeight/ {print $2}')
+            if [ -n "$width" ] && [ -n "$height" ] && [ "$height" -gt "$width" ]; then
+              sips -r -90 "$img" >/dev/null
+              echo "rotated to landscape: $img"
+            fi
+          done
+
+          ls -la "$GITHUB_WORKSPACE/ios-preview-shots"
+
+      - name: Verify screenshots
+        run: |
+          shopt -s nullglob
+          files=("$GITHUB_WORKSPACE"/ios-preview-shots/*.png)
+          echo "Produced ${#files[@]} screenshot(s):"
+          printf ' - %s\n' "${files[@]}"
+          for expected in \
+            iphone-home iphone-cloud iphone-local iphone-settings \
+            ipad-landscape-home ipad-landscape-local; do
+            if [ ! -f "$GITHUB_WORKSPACE/ios-preview-shots/$expected.png" ]; then
+              echo "::warning::缺少截图 $expected.png"
+            fi
+          done
+          if [ ${#files[@]} -eq 0 ]; then
+            echo "::error::没有导出任何截图，请查看 iphone-test.log / ipad-test.log"
+            exit 1
+          fi
+
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-preview-screenshots
+          path: ios-preview-shots
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Upload test logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-preview-test-logs
+          path: |
+            iphone-test.log
+            ipad-test.log
+          if-no-files-found: ignore
+          retention-days: 14
