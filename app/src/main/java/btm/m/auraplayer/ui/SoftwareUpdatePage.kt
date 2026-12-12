@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Environment
+import android.util.Log
 import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -72,7 +73,7 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 private sealed interface UpdateState {
     data object Checking : UpdateState
-    data object Error : UpdateState
+    data class Error(val message: String) : UpdateState
     data class Ready(val info: UpdateInfo, val note: String) : UpdateState
 }
 
@@ -131,6 +132,8 @@ fun SoftwareUpdatePage(
     var downloadId by remember { mutableStateOf<Long?>(null) }
     var downloadProgress by remember { mutableIntStateOf(0) }
     var downloaded by remember { mutableStateOf(false) }
+    var downloadSource by remember { mutableStateOf("") }
+    var resolvingSource by remember { mutableStateOf(false) }
     var rootAvailable by remember { mutableStateOf(false) }
     var installing by remember { mutableStateOf(false) }
     val installPreferences = remember { context.getSharedPreferences("software_update", Context.MODE_PRIVATE) }
@@ -147,14 +150,36 @@ fun SoftwareUpdatePage(
         state = UpdateState.Checking
         downloaded = false
         checkJob = scope.launch {
-            val nextState = withContext(Dispatchers.IO) {
-                runCatching {
-                    val info = AppUpdateManager.fetchUpdateInfo()
-                    val note = AppUpdateManager.fetchReleaseNote(info.releaseNoteUrl)
-                    UpdateState.Ready(info, note)
-                }.getOrElse { UpdateState.Error }
+            val fetched = withContext(Dispatchers.IO) {
+                runCatching { AppUpdateManager.fetchUpdateInfo() }
             }
-            state = nextState
+            fetched.onSuccess { info ->
+                Log.i("ClioUpdate", "update.json via ${info.feedSource}")
+                state = UpdateState.Ready(info, "")
+                val note = withContext(Dispatchers.IO) {
+                    AppUpdateManager.fetchReleaseNote(info.releaseNoteUrl)
+                }
+                val current = state
+                if (current is UpdateState.Ready && current.info.apkUrl == info.apkUrl) {
+                    state = current.copy(note = note)
+                }
+            }.onFailure { error ->
+                Log.w(
+                    "ClioUpdate",
+                    "Update check failed for ${BuildConfig.CLIO_UPDATE_FEED_URL}",
+                    error,
+                )
+                state = if (error is btm.m.auraplayer.update.UpdateSourceException) {
+                    UpdateState.Error(
+                        tr(
+                            "update_network_unreachable",
+                            "无法连接 GitHub（直连与镜像均失败），请检查网络后重试",
+                        ),
+                    )
+                } else {
+                    UpdateState.Error(tr("update_unavailable", "暂时无法获取更新信息"))
+                }
+            }
         }
     }
 
@@ -189,6 +214,12 @@ fun SoftwareUpdatePage(
                         false
                     }
                     DownloadManager.STATUS_FAILED -> {
+                        Toast.makeText(
+                            context,
+                            tr("update_download_failed", "下载失败") +
+                                downloadSource.takeIf(String::isNotEmpty)?.let { "（$it）" }.orEmpty(),
+                            Toast.LENGTH_LONG,
+                        ).show()
                         downloadId = null
                         false
                     }
@@ -202,6 +233,7 @@ fun SoftwareUpdatePage(
 
     fun startDownload() {
         val info = updateInfo ?: return
+        if (resolvingSource) return
         if (downloaded) {
             if (installMode == "silent" && rootAvailable) {
                 installing = true
@@ -239,18 +271,42 @@ fun SoftwareUpdatePage(
             downloaded = false
             return
         }
-        val request = DownloadManager.Request(Uri.parse(info.apkUrl)).apply {
-            setTitle("Clio Player v${info.versionName}")
-            setDescription(tr("update_downloading_description", "下载更新"))
-            setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-            setDestinationInExternalFilesDir(
-                context,
-                Environment.DIRECTORY_DOWNLOADS,
-                "ClioPlayer-v${info.versionName.replace(' ', '-')}.apk",
-            )
-            setMimeType("application/vnd.android.package-archive")
+        resolvingSource = true
+        downloadSource = ""
+        scope.launch {
+            val resolved = withContext(Dispatchers.IO) {
+                runCatching { AppUpdateManager.resolveDownloadUrl(info.apkUrl) }
+            }
+            resolvingSource = false
+            val (url, source) = resolved.getOrElse { error ->
+                Log.w("ClioUpdate", "No reachable download source for ${info.apkUrl}", error)
+                Toast.makeText(
+                    context,
+                    tr(
+                        "update_network_unreachable",
+                        "无法连接 GitHub（直连与镜像均失败），请检查网络后重试",
+                    ),
+                    Toast.LENGTH_LONG,
+                ).show()
+                return@launch
+            }
+            downloadSource = source
+            Log.i("ClioUpdate", "Downloading ${info.apkUrl} via $source")
+            val request = DownloadManager.Request(Uri.parse(url)).apply {
+                setTitle("Clio Player v${info.versionName}")
+                setDescription(
+                    tr("update_downloading_description", "下载更新") + " · $source",
+                )
+                setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                setDestinationInExternalFilesDir(
+                    context,
+                    Environment.DIRECTORY_DOWNLOADS,
+                    "ClioPlayer-v${info.versionName.replace(' ', '-')}.apk",
+                )
+                setMimeType("application/vnd.android.package-archive")
+            }
+            downloadId = context.getSystemService(DownloadManager::class.java)?.enqueue(request)
         }
-        downloadId = context.getSystemService(DownloadManager::class.java)?.enqueue(request)
     }
 
     LazyColumn(
@@ -291,7 +347,7 @@ fun SoftwareUpdatePage(
                         Text(
                             when (state) {
                                 UpdateState.Checking -> tr("update_checking", "检查更新中")
-                                UpdateState.Error -> tr("update_check_failed", "检查更新失败")
+                                is UpdateState.Error -> tr("update_check_failed", "检查更新失败")
                                 is UpdateState.Ready -> if (hasUpdate) {
                                     "${tr("update_available_title", "检测到新版本")} · ${AppUpdateManager.formatApkSize(updateInfo?.apkSize ?: 0L)}"
                                 } else {
@@ -309,8 +365,8 @@ fun SoftwareUpdatePage(
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = .6f),
                         modifier = Modifier.padding(top = 18.dp),
                     )
-                    UpdateState.Error -> Text(
-                        tr("update_unavailable", "暂时无法获取更新信息"),
+                    is UpdateState.Error -> Text(
+                        current.message,
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                         modifier = Modifier
                             .padding(top = 18.dp)
@@ -345,7 +401,10 @@ fun SoftwareUpdatePage(
                                     text = when {
                                         installing -> tr("update_installing", "安装中")
                                         downloaded -> tr("update_install_now", "立即安装")
-                                        downloadId != null -> "${tr("update_downloading", "下载中")} $downloadProgress%"
+                                        downloadId != null -> buildString {
+                                            append("${tr("update_downloading", "下载中")} $downloadProgress%")
+                                            downloadSource.takeIf(String::isNotEmpty)?.let { append(" · $it") }
+                                        }
                                         else -> tr("update_download_now", "立即下载")
                                     },
                                     primary = true,

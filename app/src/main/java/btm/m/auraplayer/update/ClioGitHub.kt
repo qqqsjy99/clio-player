@@ -4,21 +4,58 @@ import btm.m.auraplayer.BuildConfig
 import java.net.URI
 
 internal object ClioGitHub {
+    /**
+     * GitHub 的 release 资产（update.json / APK / 更新说明）在部分国内网络下 443 建连后
+     * 长时间无响应，直连会以 SocketTimeoutException 失败。这两个镜像实测可在数秒内返回
+     * 同一份内容，镜像 URL 形式为 "<mirror>/<原始 github URL>"。按顺序兜底；直连正常时
+     * 不会走到这里。
+     */
+    val mirrors = listOf(
+        "https://gh-proxy.com",
+        "https://ghfast.top",
+    )
+
     val repositoryUrl = BuildConfig.CLIO_GITHUB_REPOSITORY.takeIf(String::isNotEmpty)?.let { "https://github.com/$it" }
     val issuesUrl = repositoryUrl?.let { "$it/issues" }
     val releasesUrl = repositoryUrl?.let { "$it/releases" }
 
     fun isReleaseAsset(url: String, repository: String = BuildConfig.CLIO_GITHUB_REPOSITORY): Boolean {
         if (repository.isEmpty()) return false
-        return runCatching {
-            val uri = URI(url)
-            val parts = uri.path.split('/')
-            uri.scheme == "https" && uri.host == "github.com" && uri.port == -1 && uri.userInfo == null &&
-                uri.query == null && uri.fragment == null && parts.size == 7 &&
-                "${parts[1]}/${parts[2]}".equals(repository, ignoreCase = true) &&
-                parts[3] == "releases" && parts[4] == "download" &&
-                parts[5].matches(Regex("[A-Za-z0-9][A-Za-z0-9_.+-]*")) &&
-                parts[6].matches(Regex("[A-Za-z0-9][A-Za-z0-9_.+-]*"))
-        }.getOrDefault(false)
+        val parts = releasePath(url)?.split('/') ?: return false
+        return parts.size == 7 &&
+            "${parts[1]}/${parts[2]}".equals(repository, ignoreCase = true) &&
+            parts[3] == "releases" && parts[4] == "download" &&
+            parts[5].matches(Regex("[A-Za-z0-9][A-Za-z0-9_.+-]*")) &&
+            parts[6].matches(Regex("[A-Za-z0-9][A-Za-z0-9_.+-]*"))
     }
+
+    /** 直连源加上按顺序兜底的镜像源。 */
+    fun candidates(url: String): List<String> = buildList {
+        add(url)
+        mirrors.forEach { add("$it/$url") }
+    }
+
+    fun sourceLabel(url: String): String = runCatching { URI(url).host }.getOrNull().orEmpty()
+
+    /**
+     * 接受两种形式，返回 github 侧路径（/owner/repo/releases/...）：
+     * 1. https://github.com/<path>
+     * 2. https://<mirror>/https://github.com/<path>
+     * 其余 host、带 query/fragment、带端口或 userInfo 的一律拒绝。
+     */
+    private fun releasePath(url: String): String? = runCatching {
+        val uri = URI(url)
+        if (uri.scheme != "https" || uri.port != -1 || uri.userInfo != null ||
+            uri.query != null || uri.fragment != null
+        ) {
+            return@runCatching null
+        }
+        val host = uri.host ?: return@runCatching null
+        when {
+            host == "github.com" -> uri.path
+            mirrors.any { URI(it).host == host } && uri.path.startsWith("/https://github.com/") ->
+                uri.path.removePrefix("/https://github.com")
+            else -> null
+        }
+    }.getOrNull()
 }
