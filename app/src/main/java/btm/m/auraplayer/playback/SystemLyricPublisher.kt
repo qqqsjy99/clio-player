@@ -138,6 +138,7 @@ internal class SystemLyricPublisher(private val sessionProvider: () -> MediaSess
                 builder.putString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE, displaySubtitle)
             }
             platform.setMetadata(builder.build())
+            Log.d(TAG, "published lyricInfo ${payload?.length ?: 0} chars")
         }.onFailure {
             Log.w(TAG, "Unable to publish system lyric metadata", it)
         }
