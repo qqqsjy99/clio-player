@@ -706,11 +706,15 @@ internal object WidgetUpdateCoordinator {
         val prefs = context.getSharedPreferences("aura.settings", Context.MODE_PRIVATE)
         return Appearance(
             theme = prefs.getString("theme", "system") ?: "system",
-            colorExtractionMode = btm.m.auraplayer.data.ColorExtractionMode.fromPref(
-                raw = prefs.getString("colorExtractionMode", null),
-                legacyMonet = prefs.getBoolean("monet", false),
-            ),
-            palette = prefs.getInt("palette", 0),
+            colorExtractionMode = if (prefs.contains("colorExtractionMode") || prefs.contains("monet")) {
+                btm.m.auraplayer.data.ColorExtractionMode.fromPref(
+                    raw = prefs.getString("colorExtractionMode", null),
+                    legacyMonet = prefs.getBoolean("monet", false),
+                )
+            } else {
+                btm.m.auraplayer.data.ColorExtractionMode.MONET
+            },
+            palette = prefs.getInt("palette", 1),
             language = prefs.getString("language", "zh") ?: "zh",
             disableAdvancedMaterial = prefs.getBoolean("disableAdvancedMaterial", false),
         )

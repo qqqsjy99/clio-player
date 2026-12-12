@@ -277,7 +277,7 @@ fun NowPlayingSettingsPage(padding: PaddingValues, open: (String) -> Unit = {}) 
                     exit = fadeOut(tween(220)) + shrinkVertically(tween(220))) {
                     Box(Modifier.blur(immersionBlur.dp)) {
                         SliderPreference(tr("player_immersive_delay", "沉浸等待时间"), state.immersiveSeconds.toFloat(), 0f..30f,
-                            "${state.immersiveSeconds} s", steps = 29, defaultValue = 5f) { value -> store.update { it.copy(immersiveSeconds = value.roundToInt()) } }
+                            "${state.immersiveSeconds} s", steps = 29, defaultValue = 2f) { value -> store.update { it.copy(immersiveSeconds = value.roundToInt()) } }
                     }
                 }
                 SliderPreference(

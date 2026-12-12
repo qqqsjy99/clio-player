@@ -2,6 +2,7 @@ package btm.m.auraplayer.ui
 
 import btm.m.auraplayer.data.Appearance
 import btm.m.auraplayer.data.AuraSettings
+import btm.m.auraplayer.data.ColorExtractionMode
 import btm.m.auraplayer.ui.navigation.NavigationMaterialSettings
 import btm.m.auraplayer.ui.navigation.NavigationStyle
 import dev.pascal.oneuikit.MonetTones
@@ -15,6 +16,24 @@ class UiStyleAndNavigationTest {
     @Test
     fun appearanceDefaultsToHyperUiStyle() {
         assertEquals("hyper", Appearance().uiStyle)
+    }
+
+    @Test
+    fun factoryAppearanceDefaultsMatchTheShippedLook() {
+        val defaults = Appearance()
+        assertEquals("liquid_glass", defaults.navigation)
+        assertEquals(12, defaults.navigationOffsetDp)
+        assertEquals("icon_only", defaults.labels)
+        assertFalse(defaults.predictive)
+        assertEquals(.48f, defaults.maxBackProgress, 0.0001f)
+        assertEquals("system", defaults.theme)
+        assertEquals("hyper", defaults.uiStyle)
+        assertEquals(ColorExtractionMode.MONET, defaults.colorExtractionMode)
+        assertEquals("blue", defaults.color)
+        assertEquals(1, defaults.palette)
+        assertEquals(0, defaults.colorSpec)
+        assertFalse(defaults.disableAdvancedMaterial)
+        assertTrue(defaults.adaptIrregularCovers)
     }
 
     @Test

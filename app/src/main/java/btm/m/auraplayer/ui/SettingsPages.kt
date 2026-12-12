@@ -57,7 +57,7 @@ fun SettingsPage(model: AuraViewModel, padding: PaddingValues, open: (String) ->
                 SliderPreference(tr("nav_vertical_offset", "底部导航栏垂直偏移"), value.navigationOffsetDp.toFloat(),
                     NAVIGATION_OFFSET_DP_RANGE.first.toFloat()..NAVIGATION_OFFSET_DP_RANGE.last.toFloat(),
                     "${value.navigationOffsetDp} dp", steps = NAVIGATION_OFFSET_DP_RANGE.last - NAVIGATION_OFFSET_DP_RANGE.first - 1,
-                    defaultValue = 0f, centerValue = 0f) { offset ->
+                    defaultValue = 12f, centerValue = 0f) { offset ->
                     model.updateSettings { it.copy(navigationOffsetDp = offset.roundToInt()) }
                 }
                 GlassDropdownPreference(tr("navigation_labels", "底部导航栏标签显示方式"),
@@ -67,7 +67,7 @@ fun SettingsPage(model: AuraViewModel, padding: PaddingValues, open: (String) ->
                 }
                 SwitchPreference(tr("predictive_back", "预测性返回动画"), checked = value.predictive, onCheckedChange = { checked -> model.updateSettings { it.copy(predictive = checked) } })
                 SliderPreference(tr("back_maximum", "预测性返回动画最大进度"), value.maxBackProgress, .1f..1f,
-                    "${(value.maxBackProgress * 100).roundToInt()}%", value.predictive, steps = 89, defaultValue = .9f) { progress -> model.updateSettings { it.copy(maxBackProgress = progress) } }
+                    "${(value.maxBackProgress * 100).roundToInt()}%", value.predictive, steps = 89, defaultValue = .48f) { progress -> model.updateSettings { it.copy(maxBackProgress = progress) } }
                 SwitchPreference(
                     title = tr("adapt_irregular_covers", "适配不规则封面"),
                     summary = tr("adapt_irregular_covers_summary", "非 1:1 比例的封面将按原图比例自适应容器尺寸，不再强制裁剪为正方形"),

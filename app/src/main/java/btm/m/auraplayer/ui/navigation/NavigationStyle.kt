@@ -12,7 +12,7 @@ enum class NavigationStyle(val preferenceValue: String, val displayName: String)
 
     companion object {
         const val PREFERENCE_KEY = "nav_style"
-        const val DEFAULT_VALUE = "hyper_os_floating"
+        const val DEFAULT_VALUE = "liquid_glass"
 
         @JvmStatic
         fun fromPreference(value: String?): NavigationStyle =
@@ -40,7 +40,7 @@ enum class LabelMode(val preferenceValue: String, val displayName: String) {
     TEXT_ONLY("text_only", "仅文本");
 
     companion object {
-        const val DEFAULT_VALUE = "icon_and_text"
+        const val DEFAULT_VALUE = "icon_only"
 
         @JvmStatic
         fun fromPreference(value: String?): LabelMode =

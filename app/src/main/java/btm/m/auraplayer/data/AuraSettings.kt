@@ -181,17 +181,17 @@ internal fun defaultLocalBannerStyleConfig(style: LocalBannerStyle): LocalBanner
     LocalBannerStyleConfig(heightDp = defaultLocalBannerHeightDp(style)).normalized()
 
 data class Appearance(
-    val navigation: String = "hyper_os_floating",
-    val navigationOffsetDp: Int = 0,
-    val labels: String = "icon_and_text",
-    val predictive: Boolean = true,
-    val maxBackProgress: Float = .9f,
+    val navigation: String = "liquid_glass",
+    val navigationOffsetDp: Int = 12,
+    val labels: String = "icon_only",
+    val predictive: Boolean = false,
+    val maxBackProgress: Float = .48f,
     val theme: String = "system",
     val uiStyle: String = "hyper",
-    val colorExtractionMode: ColorExtractionMode = ColorExtractionMode.OFF,
-    val color: String = "system",
+    val colorExtractionMode: ColorExtractionMode = ColorExtractionMode.MONET,
+    val color: String = "blue",
     val customColor: Int = 0xFF7962D9.toInt(),
-    val palette: Int = 0,
+    val palette: Int = 1,
     val colorSpec: Int = 0,
     val language: String = "zh",
     val homeContent: String = "local",
@@ -203,7 +203,7 @@ data class Appearance(
     val blacklist: Set<String> = emptySet(),
     val filenameBlockRules: FilenameBlockRules = FilenameBlockRules(),
     val disableAdvancedMaterial: Boolean = false,
-    val adaptIrregularCovers: Boolean = false,
+    val adaptIrregularCovers: Boolean = true,
     /** Which cloud provider(s) the Cloud tab shows: "netease", "qq" or "all". */
     val cloudSource: String = "all",
     /** Cloud search provider, independent of the providers displayed in the Cloud tab. */
@@ -304,6 +304,23 @@ class AuraSettings(context: Context) {
     var previewColor by mutableStateOf<Int?>(null)
     private val prefs = context.getSharedPreferences("aura.settings", Context.MODE_PRIVATE)
     var value by mutableStateOf(read()); private set
+
+    /**
+     * New installs start on Monet. Installs that already stored a choice keep it, including the
+     * legacy "monet" boolean written before "colorExtractionMode" existed.
+     */
+    private fun storedColorExtractionMode(): ColorExtractionMode {
+        val hasStoredChoice = prefs.contains("colorExtractionMode") || prefs.contains("monet")
+        return if (hasStoredChoice) {
+            ColorExtractionMode.fromPref(
+                raw = prefs.getString("colorExtractionMode", null),
+                legacyMonet = prefs.getBoolean("monet", false),
+            )
+        } else {
+            ColorExtractionMode.MONET
+        }
+    }
+
     private fun read(): Appearance {
         val legacyRefraction = prefs.getInt("localBannerGlassRefraction", 100).coerceIn(0, 200)
         val legacyBlur = prefs.getInt("localBannerGlassBlur", 100).coerceIn(0, 300)
@@ -346,20 +363,17 @@ class AuraSettings(context: Context) {
             savedQqLayout
         }
         return Appearance(
-            navigation = prefs.getString("navigation", "hyper_os_floating")!!,
-            navigationOffsetDp = prefs.getInt("navigationOffsetDp", 0).coerceIn(NAVIGATION_OFFSET_DP_RANGE),
-            labels = prefs.getString("labels", "icon_and_text")!!,
-            predictive = prefs.getBoolean("predictive", true),
-            maxBackProgress = prefs.getFloat("backMaximum", .9f).coerceIn(.1f, 1f),
+            navigation = prefs.getString("navigation", "liquid_glass")!!,
+            navigationOffsetDp = prefs.getInt("navigationOffsetDp", 12).coerceIn(NAVIGATION_OFFSET_DP_RANGE),
+            labels = prefs.getString("labels", "icon_only")!!,
+            predictive = prefs.getBoolean("predictive", false),
+            maxBackProgress = prefs.getFloat("backMaximum", .48f).coerceIn(.1f, 1f),
             theme = prefs.getString("theme", "system")!!,
             uiStyle = normalizeUiStyle(prefs.getString("uiStyle", "hyper")),
-            colorExtractionMode = ColorExtractionMode.fromPref(
-                raw = prefs.getString("colorExtractionMode", null),
-                legacyMonet = prefs.getBoolean("monet", false),
-            ),
-            color = prefs.getString("color", "system")!!,
+            colorExtractionMode = storedColorExtractionMode(),
+            color = prefs.getString("color", "blue")!!,
             customColor = prefs.getInt("customColor", 0xFF7962D9.toInt()),
-            palette = prefs.getInt("palette", 0), colorSpec = prefs.getInt("colorSpec", 0),
+            palette = prefs.getInt("palette", 1), colorSpec = prefs.getInt("colorSpec", 0),
             language = prefs.getString("language", "zh")!!,
             homeContent = normalizeHomeContent(prefs.getString("homeContent", null)),
             homeSplitSource = prefs.getString("homeSplitSource", "netease")!!
@@ -374,7 +388,7 @@ class AuraSettings(context: Context) {
                 patterns = prefs.getString("filenameBlockPatterns", "").orEmpty(),
             ),
             disableAdvancedMaterial = prefs.getBoolean("disableAdvancedMaterial", false),
-            adaptIrregularCovers = prefs.getBoolean("adaptIrregularCovers", false),
+            adaptIrregularCovers = prefs.getBoolean("adaptIrregularCovers", true),
             cloudSource = prefs.getString("cloudSource", "all")!!
                 .takeIf { it in setOf("all", "netease", PROVIDER_QQ) } ?: "all",
             cloudSearchSource = normalizeCloudSearchSource(

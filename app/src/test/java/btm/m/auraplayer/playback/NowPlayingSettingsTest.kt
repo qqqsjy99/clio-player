@@ -10,9 +10,10 @@ class NowPlayingSettingsTest {
         val expected = NowPlayingConfig()
         assertEquals(expected, NowPlayingCodec.decode("{}"))
         assertEquals(expected, NowPlayingCodec.decode("not json"))
-        assertEquals(PlayerTheme.AURORA, expected.theme)
+        assertEquals(PlayerTheme.AURORA_BLUR, expected.theme)
         assertEquals(MaterialPlayerBackground.MATERIAL, expected.materialBackground)
-        assertEquals(GlowProgressStyle.OFF, expected.glowProgress)
+        assertEquals(GlowProgressStyle.HYPER, expected.glowProgress)
+        assertEquals(PlayerWeather.SNOW, expected.weather)
         assertEquals(50, expected.materialColorMix)
         assertTrue(expected.showVolume && expected.showAudioInfo && expected.swipeTracks && expected.artistWordmarkLogo)
         assertEquals(CoverTheme.SQUARE, expected.coverTheme)
@@ -25,7 +26,9 @@ class NowPlayingSettingsTest {
         assertEquals(TokyoSceneLandmark.CITY_WALK, expected.tokyoSceneLandmark)
         assertEquals(0f, expected.mainLyricScalePercent, 0f)
         assertEquals(0f, expected.bgLyricScalePercent, 0f)
-        assertFalse(expected.immersiveLyrics || expected.keepLyricsAwake || expected.immersiveCover || expected.landscapeAutoCoverflow || expected.coverflowParallax || expected.tiledParallax || expected.appleMusicAnimatedCover || expected.albumAnimatedCover || expected.appleMusicAlbumRecordLabel || expected.appleMusicArtistArtwork || expected.artistAnimatedCover)
+        assertTrue(expected.immersiveLyrics && expected.immersiveCover && expected.appleMusicAnimatedCover)
+        assertEquals(2, expected.immersiveSeconds)
+        assertFalse(expected.keepLyricsAwake || expected.landscapeAutoCoverflow || expected.coverflowParallax || expected.tiledParallax || expected.albumAnimatedCover || expected.appleMusicAlbumRecordLabel || expected.appleMusicArtistArtwork || expected.artistAnimatedCover)
         assertTrue(expected.fullscreenGlass)
     }
 
@@ -69,10 +72,10 @@ class NowPlayingSettingsTest {
 
     @Test fun unknownEnumsFallBackIndividuallyAndSlidersClampToRequestedRanges() {
         val config = NowPlayingCodec.decode("""{"theme":"future","materialBackground":"future","glowProgress":"future","weather":"future","coverAnimation":"future","coverTheme":"future","lyricTheme":"future","tokyoSceneTime":"future","tokyoSceneLandmark":"future","blur":999,"immersiveSeconds":99,"materialColorMix":150,"tiledSwitchDwellSeconds":12.4,"coverflowParallaxSensitivity":8.7,"tiledParallaxSensitivity":4.2,"spatialLyricsSensitivity":6.0,"spatialCoverSensitivity":9.5,"showVolume":false}""")
-        assertEquals(PlayerTheme.AURORA, config.theme)
+        assertEquals(PlayerTheme.AURORA_BLUR, config.theme)
         assertEquals(MaterialPlayerBackground.MATERIAL, config.materialBackground)
-        assertEquals(GlowProgressStyle.OFF, config.glowProgress)
-        assertEquals(PlayerWeather.NONE, config.weather)
+        assertEquals(GlowProgressStyle.HYPER, config.glowProgress)
+        assertEquals(PlayerWeather.SNOW, config.weather)
         assertEquals(CoverAnimation.DEFAULT, config.coverAnimation)
         assertEquals(CoverTheme.SQUARE, config.coverTheme)
         assertEquals(LyricTheme.BLUR, config.lyricTheme)
