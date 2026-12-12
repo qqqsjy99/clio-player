@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 package btm.m.auraplayer.ui
 
+import android.content.ComponentName
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
@@ -65,6 +66,12 @@ import kotlin.math.abs
 private enum class DonateChannel {
     WECHAT,
     ALIPAY,
+}
+
+private enum class ScannerLaunch {
+    SCANNER_OPENED,
+    APP_OPENED,
+    FAILED,
 }
 
 @Composable
@@ -196,13 +203,17 @@ private fun DonateActions(channel: DonateChannel) {
                     scope.launch {
                         val saved = saveDonateQrToGallery(context, channel)
                         if (saved) {
-                            val opened = openPaymentScanner(context, channel)
-                            if (!opened) {
-                                Toast.makeText(
-                                    context,
-                                    tr("donate_app_not_installed_toast", "收款码已保存至相册，请打开对应应用扫一扫"),
-                                    Toast.LENGTH_SHORT,
-                                ).show()
+                            val launch = openPaymentScanner(context, channel)
+                            if (launch != ScannerLaunch.SCANNER_OPENED) {
+                                val message = when {
+                                    launch == ScannerLaunch.APP_OPENED && channel == DonateChannel.WECHAT ->
+                                        tr("donate_wechat_opened_app_toast", "收款码已保存至相册，已打开微信，请点击「扫一扫」")
+                                    launch == ScannerLaunch.APP_OPENED ->
+                                        tr("donate_alipay_opened_app_toast", "收款码已保存至相册，已打开支付宝，请点击「扫一扫」")
+                                    else ->
+                                        tr("donate_app_not_installed_toast", "收款码已保存至相册，请打开对应应用扫一扫")
+                                }
+                                Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
                             }
                         } else {
                             Toast.makeText(
@@ -592,23 +603,34 @@ private suspend fun saveDonateQrToGallery(context: Context, channel: DonateChann
         }.getOrDefault(false)
     }
 
-private fun openPaymentScanner(context: Context, channel: DonateChannel): Boolean {
-    val candidates = if (channel == DonateChannel.WECHAT) {
+private fun openPaymentScanner(context: Context, channel: DonateChannel): ScannerLaunch {
+    val scanIntents = if (channel == DonateChannel.WECHAT) {
         listOf(
+            // WeChat 8.x ignores weixin://scanqrcode and only shows its main UI. This explicit
+            // LauncherUI launch with the scanner-shortcut extra is what WeChat's own "scan"
+            // launcher shortcut sends, and it lands directly on 扫一扫.
+            Intent(Intent.ACTION_VIEW).apply {
+                component = ComponentName("com.tencent.mm", "com.tencent.mm.ui.LauncherUI")
+                putExtra("LauncherUI.From.Scaner.Shortcut", true)
+                addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            },
+            Intent(Intent.ACTION_VIEW, Uri.parse("weixin://dl/scan")),
             Intent(Intent.ACTION_VIEW, Uri.parse("weixin://scanqrcode")),
-            context.packageManager.getLaunchIntentForPackage("com.tencent.mm"),
         )
     } else {
         listOf(
             Intent(Intent.ACTION_VIEW, Uri.parse("alipays://platformapi/startapp?saId=10000007")),
-            context.packageManager.getLaunchIntentForPackage("com.eg.android.AlipayGphone"),
         )
     }
-    for (intent in candidates) {
-        if (intent == null) continue
-        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        val launched = runCatching { context.startActivity(intent) }.isSuccess
-        if (launched) return true
-    }
-    return false
+    if (scanIntents.any { launchExternal(context, it) }) return ScannerLaunch.SCANNER_OPENED
+
+    val packageName = if (channel == DonateChannel.WECHAT) "com.tencent.mm" else "com.eg.android.AlipayGphone"
+    val appIntent = context.packageManager.getLaunchIntentForPackage(packageName)
+        ?: return ScannerLaunch.FAILED
+    return if (launchExternal(context, appIntent)) ScannerLaunch.APP_OPENED else ScannerLaunch.FAILED
+}
+
+private fun launchExternal(context: Context, intent: Intent): Boolean {
+    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    return runCatching { context.startActivity(intent) }.isSuccess
 }
