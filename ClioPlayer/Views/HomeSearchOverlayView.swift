@@ -2,6 +2,7 @@ import SwiftUI
 
 struct HomeSearchOverlayView: View {
     @EnvironmentObject var appState: AppState
+    @Environment(\.clioLandscapeWide) private var isLandscapeWide
     @Binding var isPresented: Bool
     @FocusState private var isFocused: Bool
     @State private var selectedCategory = "综合"
@@ -16,7 +17,7 @@ struct HomeSearchOverlayView: View {
             // 全屏毛玻璃遮罩背景
             Rectangle()
                 .fill(.ultraThinMaterial)
-                .ignoresSafeArea()
+                .ignoresSafeArea(edges: isLandscapeWide ? Edge.Set() : Edge.Set.all)
 
             VStack(spacing: 12) {
                 Text("搜索")
@@ -148,7 +149,10 @@ struct HomeSearchOverlayView: View {
                         }
                         .padding(.horizontal, 18)
                         .padding(.top, 12)
-                        .padding(.bottom, appState.currentSong != nil ? 156 : 96)
+                        .padding(.bottom, ClioAdaptive.contentBottomPadding(
+                            landscape: isLandscapeWide,
+                            hasMiniPlayer: appState.currentSong != nil
+                        ))
                     }
                     .mask(
                         LinearGradient(

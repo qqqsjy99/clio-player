@@ -8,51 +8,125 @@ struct ContentView: View {
     @State private var showFullPlayer = false
 
     var body: some View {
-        ZStack {
-            Group {
-                #if compiler(>=6.2)
-                if #available(iOS 26.0, macCatalyst 26.0, *),
-                   appState.settings.navigationStyle == .liquidGlass && !appState.settings.disableAdvancedMaterial {
-                    appleMusicNativeLiquidTabView
-                } else {
-                    legacyFloatingLayout
-                }
-                #else
-                legacyFloatingLayout
-                #endif
-            }
-            .tint(appState.effectiveAccentColor)
-            .preferredColorScheme(appState.settings.themeMode.colorScheme)
+        GeometryReader { geo in
+            let landscape = ClioAdaptive.isLandscapeWide(geo.size)
 
-            // 零 Transition 僵尸层独立位移宿主：
-            // 1) 绝对不使用 SwiftUI .transition(.move) 移除含 TimelineView(.animation) 的视图树（SwiftUI 6.2 会卡在移除态拦截全屏触控！）
-            // 2) 收起瞬间第 0 帧立刻 allowsHitTesting(false)，纯 GPU offset 滑出屏幕后以 disablesAnimations=true 原子卸载，100% 零卡死！
-            if showFullPlayer {
-                PlayerOverlayHost(isPresented: $showFullPlayer)
+            ZStack {
+                Group {
+                    if landscape {
+                        landscapeWideLayout(size: geo.size)
+                    } else {
+                        portraitLayout
+                    }
+                }
+                .tint(appState.effectiveAccentColor)
+                .preferredColorScheme(appState.settings.themeMode.colorScheme)
+
+                // 零 Transition 僵尸层独立位移宿主：
+                // 1) 绝对不使用 SwiftUI .transition(.move) 移除含 TimelineView(.animation) 的视图树（SwiftUI 6.2 会卡在移除态拦截全屏触控！）
+                // 2) 收起瞬间第 0 帧立刻 allowsHitTesting(false)，纯 GPU offset 滑出屏幕后以 disablesAnimations=true 原子卸载，100% 零卡死！
+                if showFullPlayer {
+                    PlayerOverlayHost(isPresented: $showFullPlayer)
+                        .environmentObject(appState)
+                        .tint(appState.effectiveAccentColor)
+                        .preferredColorScheme(appState.settings.themeMode.colorScheme)
+                        .zIndex(100)
+                }
+            }
+            .environment(\.clioLandscapeWide, landscape)
+            .onChange(of: appState.settings.cloudDisabled) { disabled in
+                if disabled && selectedTab == 1 {
+                    selectedTab = 0
+                }
+            }
+            .sheet(isPresented: $showSettings) {
+                SettingsView()
                     .environmentObject(appState)
                     .tint(appState.effectiveAccentColor)
                     .preferredColorScheme(appState.settings.themeMode.colorScheme)
-                    .zIndex(100)
+            }
+            .alert("播放提示", isPresented: Binding(
+                get: { appState.playbackError != nil },
+                set: { if !$0 { appState.playbackError = nil } }
+            )) {
+                Button("确定", role: .cancel) { appState.playbackError = nil }
+            } message: {
+                Text(appState.playbackError ?? "")
             }
         }
-        .onChange(of: appState.settings.cloudDisabled) { disabled in
-            if disabled && selectedTab == 1 {
-                selectedTab = 0
+    }
+
+    @ViewBuilder
+    private var portraitLayout: some View {
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, macCatalyst 26.0, *),
+           appState.settings.navigationStyle == .liquidGlass && !appState.settings.disableAdvancedMaterial {
+            appleMusicNativeLiquidTabView
+        } else {
+            legacyFloatingLayout
+        }
+        #else
+        legacyFloatingLayout
+        #endif
+    }
+
+    // MARK: - 横屏 / 宽屏：左侧分栏导航 + 右侧内容区
+    // 底部导航固定在左栏，迷你播放条悬浮在右栏底部，两者天然不重叠。
+    private func landscapeWideLayout(size: CGSize) -> some View {
+        let sidebarWidth = min(280, max(210, size.width * 0.22))
+        let isFloating = appState.settings.navigationStyle.isFloating
+        let bottomPad: CGFloat = isFloating ? max(0, 10 + CGFloat(appState.settings.navigationOffsetPt)) : 6
+
+        return HStack(spacing: 0) {
+            ClioLandscapeSidebar(
+                selectedTab: $selectedTab,
+                searchOpen: $searchOpen,
+                onOpenSettings: { showSettings = true }
+            )
+            .frame(width: sidebarWidth)
+
+            ZStack(alignment: .bottom) {
+                Group {
+                    switch selectedTab {
+                    case 0:
+                        HomeView(onOpenSettings: { showSettings = true })
+                    case 1:
+                        if appState.settings.cloudDisabled {
+                            LibraryView()
+                        } else {
+                            CloudHubView()
+                        }
+                    default:
+                        LibraryView()
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .blur(radius: searchOpen ? 10 : 0)
+                .scaleEffect(searchOpen ? 0.97 : 1.0)
+                .animation(ClioSpring.snappy, value: searchOpen)
+
+                if searchOpen {
+                    HomeSearchOverlayView(isPresented: $searchOpen)
+                        .transition(.opacity.combined(with: .scale(scale: 0.98)))
+                        .zIndex(2)
+                }
+
+                if let song = appState.currentSong {
+                    ClioMiniPlayerBar(audio: appState.audio, song: song) {
+                        var tx = Transaction()
+                        tx.disablesAnimations = true
+                        withTransaction(tx) {
+                            showFullPlayer = true
+                        }
+                    }
+                    .frame(maxWidth: 520)
+                    .padding(.horizontal, 18)
+                    .padding(.bottom, bottomPad)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                    .zIndex(3)
+                }
             }
-        }
-        .sheet(isPresented: $showSettings) {
-            SettingsView()
-                .environmentObject(appState)
-                .tint(appState.effectiveAccentColor)
-                .preferredColorScheme(appState.settings.themeMode.colorScheme)
-        }
-        .alert("播放提示", isPresented: Binding(
-            get: { appState.playbackError != nil },
-            set: { if !$0 { appState.playbackError = nil } }
-        )) {
-            Button("确定", role: .cancel) { appState.playbackError = nil }
-        } message: {
-            Text(appState.playbackError ?? "")
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 

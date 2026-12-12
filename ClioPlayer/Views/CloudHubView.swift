@@ -2,6 +2,7 @@ import SwiftUI
 
 struct CloudHubView: View {
     @EnvironmentObject var appState: AppState
+    @Environment(\.clioLandscapeWide) private var isLandscapeWide
     @State private var selectedTab = 0
     @State private var hasInitializedTab = false
     @State private var selectedPlaylist: CloudPlaylist?
@@ -229,7 +230,8 @@ struct CloudHubView: View {
                                     SongCollectionDetailView(
                                         title: pl.name,
                                         subtitle: "\(plSongs.count) 首歌曲",
-                                        songs: plSongs
+                                        songs: plSongs,
+                                        artworkURL: plSongs.first?.artworkURL ?? ""
                                     )
                                 } label: {
                                     HStack(spacing: 12) {
@@ -260,7 +262,10 @@ struct CloudHubView: View {
                 }
             }
             .padding(.top, 8)
-            .padding(.bottom, appState.currentSong != nil ? 156 : 96)
+            .padding(.bottom, ClioAdaptive.contentBottomPadding(
+                landscape: isLandscapeWide,
+                hasMiniPlayer: appState.currentSong != nil
+            ))
         }
         .refreshable {
             await appState.refreshCloudLibrary()
@@ -365,7 +370,10 @@ struct CloudHubView: View {
                 }
             }
             .padding(.top, 8)
-            .padding(.bottom, appState.currentSong != nil ? 156 : 96)
+            .padding(.bottom, ClioAdaptive.contentBottomPadding(
+                landscape: isLandscapeWide,
+                hasMiniPlayer: appState.currentSong != nil
+            ))
         }
         .refreshable {
             await appState.refreshHome()
@@ -443,7 +451,10 @@ struct CloudHubView: View {
                 }
             }
             .padding(.top, 8)
-            .padding(.bottom, appState.currentSong != nil ? 156 : 96)
+            .padding(.bottom, ClioAdaptive.contentBottomPadding(
+                landscape: isLandscapeWide,
+                hasMiniPlayer: appState.currentSong != nil
+            ))
         }
         .refreshable {
             await appState.refreshQqHome()
@@ -529,9 +540,11 @@ struct CloudHubView: View {
 // MARK: - 通用曲目合集详情页（歌单 / 专辑 / 艺人 / 收藏 / 最近播放复用）
 struct SongCollectionDetailView: View {
     @EnvironmentObject var appState: AppState
+    @Environment(\.clioLandscapeWide) private var isLandscapeWide
     let title: String
     let subtitle: String
     let songs: [Song]
+    var artworkURL: String? = nil
     var onClear: (() -> Void)? = nil
 
     @State private var searchText = ""
@@ -548,26 +561,75 @@ struct SongCollectionDetailView: View {
     var body: some View {
         List {
             if !songs.isEmpty {
-                Section {
-                    HStack(spacing: 12) {
-                        Button {
-                            appState.play(songs: filtered, startIndex: 0)
-                        } label: {
-                            Label("全部播放 (\(filtered.count))", systemImage: "play.fill")
-                                .frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(.borderedProminent)
+                if isLandscapeWide {
+                    // 横屏：头图压缩为 72pt，标题与操作区合并到同一行，纵向空间全部留给曲目列表。
+                    Section {
+                        HStack(spacing: 14) {
+                            CoverArtworkView(
+                                urlString: artworkURL ?? songs.first?.artworkURL ?? "",
+                                size: 72,
+                                cornerRadius: 14
+                            )
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(title)
+                                    .font(.title3.bold())
+                                    .lineLimit(1)
+                                Text(subtitle)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+                            Spacer(minLength: 8)
 
-                        Button {
-                            appState.play(songs: filtered.shuffled(), startIndex: 0)
-                        } label: {
-                            Label("随机播放", systemImage: "shuffle")
-                                .frame(maxWidth: .infinity)
+                            Button {
+                                appState.play(songs: filtered, startIndex: 0)
+                            } label: {
+                                Image(systemName: "play.fill")
+                                    .font(.system(size: 16, weight: .semibold))
+                                    .foregroundStyle(.white)
+                                    .frame(width: 42, height: 42)
+                                    .background(Circle().fill(appState.effectiveAccentColor))
+                            }
+                            .buttonStyle(ClioPressScaleButtonStyle(scale: 0.90))
+                            .accessibilityLabel("全部播放")
+
+                            Button {
+                                appState.play(songs: filtered.shuffled(), startIndex: 0)
+                            } label: {
+                                Image(systemName: "shuffle")
+                                    .font(.system(size: 16, weight: .semibold))
+                                    .foregroundStyle(.primary)
+                                    .frame(width: 42, height: 42)
+                                    .background(Circle().fill(Color.primary.opacity(0.08)))
+                            }
+                            .buttonStyle(ClioPressScaleButtonStyle(scale: 0.90))
+                            .accessibilityLabel("随机播放")
                         }
-                        .buttonStyle(.bordered)
+                        .listRowBackground(Color.clear)
+                        .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 6, trailing: 0))
                     }
-                    .listRowBackground(Color.clear)
-                    .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
+                } else {
+                    Section {
+                        HStack(spacing: 12) {
+                            Button {
+                                appState.play(songs: filtered, startIndex: 0)
+                            } label: {
+                                Label("全部播放 (\(filtered.count))", systemImage: "play.fill")
+                                    .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.borderedProminent)
+
+                            Button {
+                                appState.play(songs: filtered.shuffled(), startIndex: 0)
+                            } label: {
+                                Label("随机播放", systemImage: "shuffle")
+                                    .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.bordered)
+                        }
+                        .listRowBackground(Color.clear)
+                        .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
+                    }
                 }
             }
 
@@ -605,9 +667,19 @@ struct SongCollectionDetailView: View {
                     }
                 }
             }
+
+            // 横屏时底部导航已在左侧分栏，这里仅给悬浮迷你播放条预留滚动余量，避免最后一行被遮挡。
+            if isLandscapeWide && appState.currentSong != nil {
+                Section {
+                    Color.clear
+                        .frame(height: 76)
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                }
+            }
         }
         .searchable(text: $searchText, prompt: "在列表内搜索")
-        .navigationTitle(title)
+        .navigationTitle(isLandscapeWide ? "" : title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             if let onClear, !songs.isEmpty {
@@ -842,7 +914,8 @@ struct CloudAlbumDetailLoader: View {
                 SongCollectionDetailView(
                     title: album.title,
                     subtitle: "\(album.artist) · \(songs.count) 首曲目",
-                    songs: songs
+                    songs: songs,
+                    artworkURL: album.artworkURL
                 )
             }
         }
@@ -872,7 +945,8 @@ struct CloudArtistDetailLoader: View {
                 SongCollectionDetailView(
                     title: artist.name,
                     subtitle: "热门曲目 · \(songs.count) 首",
-                    songs: songs
+                    songs: songs,
+                    artworkURL: artist.artworkURL
                 )
             }
         }

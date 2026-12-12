@@ -2,6 +2,7 @@ import SwiftUI
 
 struct HomeView: View {
     @EnvironmentObject var appState: AppState
+    @Environment(\.clioLandscapeWide) private var isLandscapeWide
     let onOpenSettings: () -> Void
     @State private var selectedPlaylist: CloudPlaylist?
     @State private var actionSong: Song?
@@ -44,7 +45,10 @@ struct HomeView: View {
                     }
                 }
                 .padding(.top, 8)
-                .padding(.bottom, appState.currentSong != nil ? 156 : 96)
+                .padding(.bottom, ClioAdaptive.contentBottomPadding(
+                    landscape: isLandscapeWide,
+                    hasMiniPlayer: appState.currentSong != nil
+                ))
             }
             .background(Color(.systemGroupedBackground))
             .navigationBarHidden(true)
@@ -1219,6 +1223,7 @@ struct AllChartsSheet: View {
 struct PlaylistDetailSheet: View {
     @EnvironmentObject var appState: AppState
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.clioLandscapeWide) private var isLandscapeWide
     let playlist: CloudPlaylist
     @State private var tracks: [Song] = []
     @State private var loading = true
@@ -1237,28 +1242,75 @@ struct PlaylistDetailSheet: View {
         NavigationStack {
             List {
                 if !tracks.isEmpty {
-                    Section {
-                        HStack(spacing: 12) {
-                            Button {
-                                appState.play(songs: filteredTracks, startIndex: 0)
-                                dismiss()
-                            } label: {
-                                Label("播放全部 (\(filteredTracks.count))", systemImage: "play.fill")
-                                    .frame(maxWidth: .infinity)
-                            }
-                            .buttonStyle(.borderedProminent)
+                    if isLandscapeWide {
+                        // 横屏：压缩封面头图，操作按钮并入同一行。
+                        Section {
+                            HStack(spacing: 14) {
+                                CoverArtworkView(urlString: playlist.artworkURL, size: 72, cornerRadius: 14)
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(playlist.title)
+                                        .font(.title3.bold())
+                                        .lineLimit(1)
+                                    Text(playlist.subtitle)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                }
+                                Spacer(minLength: 8)
 
-                            Button {
-                                appState.play(songs: filteredTracks.shuffled(), startIndex: 0)
-                                dismiss()
-                            } label: {
-                                Label("随机播放", systemImage: "shuffle")
-                                    .frame(maxWidth: .infinity)
+                                Button {
+                                    appState.play(songs: filteredTracks, startIndex: 0)
+                                    dismiss()
+                                } label: {
+                                    Image(systemName: "play.fill")
+                                        .font(.system(size: 16, weight: .semibold))
+                                        .foregroundStyle(.white)
+                                        .frame(width: 42, height: 42)
+                                        .background(Circle().fill(appState.effectiveAccentColor))
+                                }
+                                .buttonStyle(ClioPressScaleButtonStyle(scale: 0.90))
+                                .accessibilityLabel("播放全部")
+
+                                Button {
+                                    appState.play(songs: filteredTracks.shuffled(), startIndex: 0)
+                                    dismiss()
+                                } label: {
+                                    Image(systemName: "shuffle")
+                                        .font(.system(size: 16, weight: .semibold))
+                                        .foregroundStyle(.primary)
+                                        .frame(width: 42, height: 42)
+                                        .background(Circle().fill(Color.primary.opacity(0.08)))
+                                }
+                                .buttonStyle(ClioPressScaleButtonStyle(scale: 0.90))
+                                .accessibilityLabel("随机播放")
                             }
-                            .buttonStyle(.bordered)
+                            .listRowBackground(Color.clear)
+                            .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 6, trailing: 0))
                         }
-                        .listRowBackground(Color.clear)
-                        .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
+                    } else {
+                        Section {
+                            HStack(spacing: 12) {
+                                Button {
+                                    appState.play(songs: filteredTracks, startIndex: 0)
+                                    dismiss()
+                                } label: {
+                                    Label("播放全部 (\(filteredTracks.count))", systemImage: "play.fill")
+                                        .frame(maxWidth: .infinity)
+                                }
+                                .buttonStyle(.borderedProminent)
+
+                                Button {
+                                    appState.play(songs: filteredTracks.shuffled(), startIndex: 0)
+                                    dismiss()
+                                } label: {
+                                    Label("随机播放", systemImage: "shuffle")
+                                        .frame(maxWidth: .infinity)
+                                }
+                                .buttonStyle(.bordered)
+                            }
+                            .listRowBackground(Color.clear)
+                            .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
+                        }
                     }
                 }
 
@@ -1300,7 +1352,7 @@ struct PlaylistDetailSheet: View {
                 }
             }
             .searchable(text: $filterText, prompt: "在歌单内搜索")
-            .navigationTitle(playlist.title)
+            .navigationTitle(isLandscapeWide ? "" : playlist.title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {

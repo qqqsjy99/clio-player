@@ -227,6 +227,175 @@ struct ClioFloatingBottomBar: View {
     }
 }
 
+// MARK: - 横屏 / 宽屏左侧分栏导航
+// 与底栏完全分离：导航固定在左栏，迷你播放条只悬浮在右栏内容底部，两者不会重叠。
+struct ClioLandscapeSidebar: View {
+    @EnvironmentObject var appState: AppState
+    @Binding var selectedTab: Int
+    @Binding var searchOpen: Bool
+    let onOpenSettings: () -> Void
+    @Namespace private var tabNamespace
+
+    private var visibleTabs: [(id: Int, icon: String, label: String)] {
+        if appState.settings.cloudDisabled {
+            return [
+                (0, "house.fill", "首页"),
+                (2, "music.note.list", "本地")
+            ]
+        }
+        return [
+            (0, "house.fill", "首页"),
+            (1, "square.grid.2x2.fill", "云端"),
+            (2, "music.note.list", "本地")
+        ]
+    }
+
+    var body: some View {
+        let mat = appState.settings.activeNavMaterial
+        let style = appState.settings.navigationStyle
+        let disableMat = appState.settings.disableAdvancedMaterial
+        let labelMode = appState.settings.navigationLabels
+
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 10) {
+                Image("clio_logo")
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: 34, height: 34)
+                    .clipShape(Circle())
+                    .overlay(Circle().strokeBorder(Color.primary.opacity(0.08), lineWidth: 1))
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Clio Player")
+                        .font(.headline)
+                        .lineLimit(1)
+                    Text("音乐播放器")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 6)
+            .padding(.top, 2)
+
+            VStack(spacing: 4) {
+                ForEach(visibleTabs, id: \.id) { tab in
+                    sidebarButton(
+                        icon: tab.icon,
+                        label: tab.label,
+                        selected: selectedTab == tab.id && !searchOpen,
+                        labelMode: labelMode
+                    ) {
+                        ClioHaptics.selection()
+                        withAnimation(ClioSpring.liquid) {
+                            searchOpen = false
+                            selectedTab = tab.id
+                        }
+                    }
+                }
+            }
+            .padding(6)
+            .clioLiquidGlass(
+                RoundedRectangle(cornerRadius: 22, style: .continuous),
+                config: mat,
+                style: style,
+                disableAdvancedMaterial: disableMat,
+                shadowRadius: 14
+            )
+
+            sidebarButton(
+                icon: searchOpen ? "xmark" : "magnifyingglass",
+                label: searchOpen ? "关闭搜索" : "搜索",
+                selected: searchOpen,
+                labelMode: labelMode,
+                action: {
+                    ClioHaptics.light()
+                    withAnimation(ClioSpring.liquid) {
+                        searchOpen.toggle()
+                    }
+                }
+            )
+            .padding(6)
+            .clioLiquidGlass(
+                RoundedRectangle(cornerRadius: 22, style: .continuous),
+                config: mat,
+                style: style,
+                disableAdvancedMaterial: disableMat,
+                shadowRadius: 14
+            )
+
+            Spacer(minLength: 12)
+
+            Button(action: onOpenSettings) {
+                HStack(spacing: 10) {
+                    Image(systemName: "gearshape.fill")
+                        .font(.system(size: 16, weight: .medium))
+                        .frame(width: 26)
+                    if labelMode != .iconOnly {
+                        Text("设置")
+                            .font(.subheadline.weight(.medium))
+                    }
+                    Spacer(minLength: 0)
+                }
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 12)
+                .frame(height: 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(ClioPressScaleButtonStyle(scale: 0.96))
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 12)
+        .frame(maxHeight: .infinity)
+        .background {
+            if disableMat {
+                Color(.secondarySystemGroupedBackground)
+                    .ignoresSafeArea()
+            } else {
+                Rectangle()
+                    .fill(.ultraThinMaterial)
+                    .ignoresSafeArea()
+            }
+        }
+        .overlay(alignment: .trailing) {
+            Divider().opacity(0.5)
+        }
+    }
+
+    private func sidebarButton(
+        icon: String,
+        label: String,
+        selected: Bool,
+        labelMode: NavigationLabelMode,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                Image(systemName: icon)
+                    .font(.system(size: 18, weight: selected ? .semibold : .regular))
+                    .frame(width: 26, alignment: .center)
+                if labelMode != .iconOnly {
+                    Text(label)
+                        .font(.system(size: labelMode == .textOnly ? 15 : 14, weight: selected ? .semibold : .medium))
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 0)
+            }
+            .foregroundStyle(selected ? Color.primary : Color.secondary)
+            .padding(.horizontal, 12)
+            .frame(height: 46)
+            .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .background {
+                if selected {
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .fill(Color.primary.opacity(0.11))
+                        .matchedGeometryEffect(id: "landscape-active-pill", in: tabNamespace)
+                }
+            }
+        }
+        .buttonStyle(ClioPressScaleButtonStyle(scale: 0.96))
+    }
+}
+
 struct ClioMiniPlayerBar: View {
     @EnvironmentObject var appState: AppState
     @ObservedObject var audio: AudioPlayerManager

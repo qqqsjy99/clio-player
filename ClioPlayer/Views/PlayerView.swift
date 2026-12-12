@@ -1494,6 +1494,7 @@ private struct CollectionSheetTarget: Identifiable {
 struct PlayerActionsSheet: View {
     @EnvironmentObject var appState: AppState
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.clioLandscapeWide) private var isLandscapeWide
     let song: Song
     var onOpenLyricShare: (() -> Void)? = nil
 
@@ -1519,363 +1520,37 @@ struct PlayerActionsSheet: View {
 
     var body: some View {
         let accent = appState.effectiveAccentColor
-        let isFav = appState.isFavorite(song)
-        let isBlocked = appState.blockedSongIds.contains(song.id)
 
         ClioSheetContainer(title: nil, showCloseButton: true) {
             ScrollView {
-                VStack(spacing: 14) {
-                    // 1. 歌曲大圆角头部卡片（含封面 + 红心收藏）
-                    ClioSheetSongHeader(song: song, badgeText: activeBadgeText)
-
-                    // 2. 4 格快捷操作
-                    HStack(spacing: 10) {
-                        ClioQuickActionTile(
-                            icon: isFav ? "heart.fill" : "heart",
-                            title: isFav ? "已喜欢" : "喜欢",
-                            isActive: isFav,
-                            activeColor: .red
-                        ) {
-                            ClioHaptics.light()
-                            appState.toggleFavorite(song)
-                        }
-
-                        ClioQuickActionTile(
-                            icon: "plus.rectangle.on.folder",
-                            title: "收藏歌单",
-                            activeColor: accent
-                        ) {
-                            showPlaylistPicker = true
-                        }
-
-                        ClioQuickActionTile(
-                            icon: "quote.bubble",
-                            title: "分享歌词",
-                            activeColor: accent
-                        ) {
-                            onOpenLyricShare?()
-                        }
-
-                        ClioQuickActionTile(
-                            icon: "doc.on.doc",
-                            title: "复制信息",
-                            activeColor: accent
-                        ) {
-                            UIPasteboard.general.string = "\(song.title) - \(song.artist)"
-                            ClioHaptics.light()
-                            showToast("已复制：\(song.title) - \(song.artist)")
-                        }
-                    }
-
-                    if let toastText {
-                        Text(toastText)
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(accent)
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 6)
-                            .background(accent.opacity(0.16), in: Capsule())
-                            .transition(.opacity.combined(with: .scale(scale: 0.94)))
-                    }
-
-                    // 3. 音源、下载与音质
-                    if !song.isLocal {
-                        let isDownloading = appState.downloadingSongIds.contains(song.id)
-                        let downloaded = appState.isSongDownloaded(song)
-                        ClioSheetCardGroup(title: "音源与下载") {
-                            Menu {
-                                ForEach([StreamQuality.standard, .higher, .exhigh, .lossless, .hires]) { q in
-                                    Button("\(q.displayName) · \(q.badgeText)") {
-                                        ClioHaptics.medium()
-                                        showToast("开始下载（\(q.displayName)）…")
-                                        Task {
-                                            let res = await appState.downloadSong(song, quality: q)
-                                            showToast(res.message)
-                                        }
-                                    }
-                                }
-                            } label: {
-                                ClioSheetActionRow(
-                                    icon: downloaded ? "checkmark.circle" : "arrow.down.circle",
-                                    title: isDownloading ? "正在下载…" : (downloaded ? "重新下载到本地" : "下载歌曲到本地"),
-                                    subtitle: downloaded ? "已保存到本地音乐库，可离线播放" : "选择音质下载至「本地」与系统「文件」",
-                                    tint: accent,
-                                    showChevron: !isDownloading,
-                                    trailing: {
-                                        if isDownloading {
-                                            ProgressView().controlSize(.small)
-                                        } else if downloaded {
-                                            ClioValuePill(text: "已下载", tint: .green)
-                                        }
-                                    }
-                                )
+                Group {
+                    if isLandscapeWide {
+                        // 横屏 / 宽屏：左右双列，压缩纵向滚动距离。
+                        HStack(alignment: .top, spacing: 14) {
+                            VStack(spacing: 14) {
+                                headerSection(accent: accent)
+                                quickActionsSection(accent: accent)
+                                toastSection(accent: accent)
+                                sourceSection(accent: accent)
                             }
-                            .buttonStyle(.plain)
-                            .disabled(isDownloading)
+                            .frame(maxWidth: .infinity, alignment: .top)
 
-                            ClioSheetDivider()
-
-                            Menu {
-                                ForEach(StreamQuality.allCases) { q in
-                                    Button {
-                                        ClioHaptics.light()
-                                        appState.switchQuality(q)
-                                        showToast("已切换音质：\(q.displayName)")
-                                    } label: {
-                                        if appState.preferredQuality == q {
-                                            Label("\(q.displayName) · \(q.badgeText)", systemImage: "checkmark")
-                                        } else {
-                                            Text("\(q.displayName) · \(q.badgeText)")
-                                        }
-                                    }
-                                }
-                            } label: {
-                                ClioSheetActionRow(
-                                    icon: "hifispeaker.2",
-                                    title: "选择音质",
-                                    subtitle: activeBadgeText,
-                                    tint: accent,
-                                    showChevron: true,
-                                    trailing: {
-                                        ClioValuePill(text: appState.preferredQuality.displayName, tint: accent)
-                                    }
-                                )
+                            VStack(spacing: 14) {
+                                playbackSection(accent: accent)
+                                detailsSection(accent: accent)
+                                destructiveSection(accent: accent)
                             }
-                            .buttonStyle(.plain)
-
-                            ClioSheetDivider()
-
-                            ClioSheetActionRow(
-                                icon: "arrow.triangle.swap",
-                                title: "智能换源",
-                                subtitle: "在已配置平台中匹配同名、同歌手版本",
-                                tint: accent
-                            ) {
-                                if switchingSource {
-                                    ProgressView().controlSize(.small)
-                                } else {
-                                    Image(systemName: "chevron.right")
-                                        .font(.system(size: 12, weight: .semibold))
-                                        .foregroundStyle(.tertiary)
-                                }
-                            } action: {
-                                guard !switchingSource else { return }
-                                switchingSource = true
-                                Task {
-                                    let ok = await appState.smartSwitchSource(for: song)
-                                    switchingSource = false
-                                    if ok {
-                                        showToast("已切换到可用音源")
-                                    } else {
-                                        showToast("未找到其他平台可用音源")
-                                    }
-                                }
-                            }
+                            .frame(maxWidth: .infinity, alignment: .top)
                         }
-                    }
-
-                    // 4. 播放控制
-                    ClioSheetCardGroup(title: "播放控制") {
-                        Menu {
-                            ForEach([0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 3.0], id: \.self) { spd in
-                                Button {
-                                    ClioHaptics.light()
-                                    appState.updateSettings { $0.playbackSpeed = spd }
-                                } label: {
-                                    let label = String(format: "%.2g×", spd)
-                                    if abs(appState.settings.playbackSpeed - spd) < 0.01 {
-                                        Label(label, systemImage: "checkmark")
-                                    } else {
-                                        Text(label)
-                                    }
-                                }
-                            }
-                        } label: {
-                            ClioSheetActionRow(
-                                icon: "gauge.with.needle",
-                                title: "倍速播放",
-                                tint: accent,
-                                showChevron: true,
-                                trailing: {
-                                    ClioValuePill(text: String(format: "%.2g×", appState.settings.playbackSpeed), tint: accent)
-                                }
-                            )
-                        }
-                        .buttonStyle(.plain)
-
-                        ClioSheetDivider()
-
-                        Menu {
-                            Button("取消定时关闭") { appState.setSleepTimer(minutes: 0) }
-                            ForEach([5, 10, 15, 30, 45, 60, 90, 120], id: \.self) { m in
-                                Button("\(m) 分钟") {
-                                    ClioHaptics.light()
-                                    appState.setSleepTimer(minutes: m)
-                                }
-                            }
-                        } label: {
-                            let sleepText: String = {
-                                if appState.sleepRemainingSeconds > 0 {
-                                    let m = appState.sleepRemainingSeconds / 60
-                                    let s = appState.sleepRemainingSeconds % 60
-                                    return String(format: "%d:%02d", m, s)
-                                }
-                                return "未开启"
-                            }()
-                            ClioSheetActionRow(
-                                icon: "timer",
-                                title: "定时关闭",
-                                tint: accent,
-                                showChevron: true,
-                                trailing: {
-                                    ClioValuePill(
-                                        text: sleepText,
-                                        tint: appState.sleepRemainingSeconds > 0 ? accent : .secondary
-                                    )
-                                }
-                            )
-                        }
-                        .buttonStyle(.plain)
-
-                        ClioSheetDivider()
-
-                        Menu {
-                            ForEach(EqPreset.allCases) { preset in
-                                Button {
-                                    ClioHaptics.light()
-                                    appState.updateSettings { $0.eqPreset = preset }
-                                } label: {
-                                    if appState.settings.eqPreset == preset {
-                                        Label(preset.rawValue, systemImage: "checkmark")
-                                    } else {
-                                        Text(preset.rawValue)
-                                    }
-                                }
-                            }
-                        } label: {
-                            ClioSheetActionRow(
-                                icon: "slider.vertical.3",
-                                title: "音效预设",
-                                tint: accent,
-                                showChevron: true,
-                                trailing: {
-                                    ClioValuePill(text: appState.settings.eqPreset.rawValue)
-                                }
-                            )
-                        }
-                        .buttonStyle(.plain)
-                    }
-
-                    // 5. 曲目、专辑、艺术家与详情
-                    ClioSheetCardGroup(title: "曲目与详情") {
-                        if !song.album.isEmpty {
-                            ClioSheetActionRow(
-                                icon: "square.stack",
-                                title: "专辑",
-                                subtitle: song.album,
-                                tint: accent,
-                                showChevron: true
-                            ) {
-                                let tracks = appState.songsInAlbum(song.album)
-                                collectionTarget = CollectionSheetTarget(
-                                    title: song.album,
-                                    subtitle: "专辑 · \(tracks.count) 首曲目",
-                                    songs: tracks.isEmpty ? [song] : tracks
-                                )
-                            }
-                            ClioSheetDivider()
-                        }
-
-                        if parsedArtists.count > 1 {
-                            Menu {
-                                ForEach(parsedArtists, id: \.self) { artist in
-                                    Button(artist) {
-                                        let tracks = appState.songsByArtist(artist)
-                                        collectionTarget = CollectionSheetTarget(
-                                            title: artist,
-                                            subtitle: "艺术家 · \(tracks.count) 首曲目",
-                                            songs: tracks.isEmpty ? [song] : tracks
-                                        )
-                                    }
-                                }
-                            } label: {
-                                ClioSheetActionRow(
-                                    icon: "person.2",
-                                    title: "艺术家",
-                                    subtitle: song.artist,
-                                    tint: accent,
-                                    showChevron: true
-                                )
-                            }
-                            .buttonStyle(.plain)
-                            ClioSheetDivider()
-                        } else if !song.artist.isEmpty {
-                            ClioSheetActionRow(
-                                icon: "person.wave.2",
-                                title: "艺术家",
-                                subtitle: song.artist,
-                                tint: accent,
-                                showChevron: true
-                            ) {
-                                let tracks = appState.songsByArtist(song.artist)
-                                collectionTarget = CollectionSheetTarget(
-                                    title: song.artist,
-                                    subtitle: "艺术家 · \(tracks.count) 首曲目",
-                                    songs: tracks.isEmpty ? [song] : tracks
-                                )
-                            }
-                            ClioSheetDivider()
-                        }
-
-                        if song.isLocal {
-                            ClioSheetActionRow(
-                                icon: "tag",
-                                title: "标签编辑器",
-                                subtitle: "修改歌曲标题、艺人、专辑信息",
-                                tint: accent,
-                                showChevron: true
-                            ) {
-                                showTagEditor = true
-                            }
-                            ClioSheetDivider()
-                        }
-
-                        ClioSheetActionRow(
-                            icon: "info.circle",
-                            title: "音频详细信息",
-                            subtitle: "查看码率、采样率、编码格式与音源",
-                            tint: accent,
-                            showChevron: true
-                        ) {
-                            showAudioInfo = true
-                        }
-                    }
-
-                    // 6. 本地文件删除（二次确认）
-                    if song.isLocal {
-                        ClioSheetCardGroup {
-                            ClioSheetActionRow(
-                                icon: "trash",
-                                title: "删除本地文件",
-                                subtitle: "从本地音乐库与设备存储中永久删除",
-                                destructive: true
-                            ) {
-                                ClioHaptics.medium()
-                                showDeleteConfirm = true
-                            }
-                        }
-                    }
-
-                    // 7. 屏蔽歌曲
-                    ClioSheetCardGroup {
-                        ClioSheetActionRow(
-                            icon: "nosign",
-                            title: isBlocked ? "取消屏蔽此歌曲" : "屏蔽此歌曲",
-                            subtitle: isBlocked ? "已从推荐与播放列表中隐藏" : "不再自动播放或推荐此歌曲",
-                            destructive: true
-                        ) {
-                            ClioHaptics.medium()
-                            appState.toggleBlockSong(song)
-                            dismiss()
+                    } else {
+                        VStack(spacing: 14) {
+                            headerSection(accent: accent)
+                            quickActionsSection(accent: accent)
+                            toastSection(accent: accent)
+                            sourceSection(accent: accent)
+                            playbackSection(accent: accent)
+                            detailsSection(accent: accent)
+                            destructiveSection(accent: accent)
                         }
                     }
                 }
@@ -1925,6 +1600,412 @@ struct PlayerActionsSheet: View {
             Button("取消", role: .cancel) {}
         } message: {
             Text("将从本地音乐库与设备存储中永久删除「\(song.title)」，此操作无法撤销。")
+        }
+    }
+
+    // MARK: - 弹窗分区（竖屏单列 / 横屏双列复用）
+
+    @ViewBuilder
+    private func headerSection(accent: Color) -> some View {
+        // 1. 歌曲大圆角头部卡片（含封面 + 红心收藏）
+        ClioSheetSongHeader(song: song, badgeText: activeBadgeText)
+    }
+
+    @ViewBuilder
+    private func quickActionsSection(accent: Color) -> some View {
+        // 2. 快捷操作：竖屏保持原 4 格单行；横屏双列时改为 2×2，避免每格过窄。
+        if isLandscapeWide {
+            Grid(horizontalSpacing: 10, verticalSpacing: 10) {
+                GridRow {
+                    favoriteTile
+                    playlistTile(accent: accent)
+                }
+                GridRow {
+                    shareTile(accent: accent)
+                    copyTile(accent: accent)
+                }
+            }
+        } else {
+            HStack(spacing: 10) {
+                favoriteTile
+                playlistTile(accent: accent)
+                shareTile(accent: accent)
+                copyTile(accent: accent)
+            }
+        }
+    }
+
+    private var favoriteTile: some View {
+        let isFav = appState.isFavorite(song)
+        return ClioQuickActionTile(
+            icon: isFav ? "heart.fill" : "heart",
+            title: isFav ? "已喜欢" : "喜欢",
+            isActive: isFav,
+            activeColor: .red
+        ) {
+            ClioHaptics.light()
+            appState.toggleFavorite(song)
+        }
+    }
+
+    private func playlistTile(accent: Color) -> some View {
+        ClioQuickActionTile(
+            icon: "plus.rectangle.on.folder",
+            title: "收藏歌单",
+            activeColor: accent
+        ) {
+            showPlaylistPicker = true
+        }
+    }
+
+    private func shareTile(accent: Color) -> some View {
+        ClioQuickActionTile(
+            icon: "quote.bubble",
+            title: "分享歌词",
+            activeColor: accent
+        ) {
+            onOpenLyricShare?()
+        }
+    }
+
+    private func copyTile(accent: Color) -> some View {
+        ClioQuickActionTile(
+            icon: "doc.on.doc",
+            title: "复制信息",
+            activeColor: accent
+        ) {
+            UIPasteboard.general.string = "\(song.title) - \(song.artist)"
+            ClioHaptics.light()
+            showToast("已复制：\(song.title) - \(song.artist)")
+        }
+    }
+
+    @ViewBuilder
+    private func toastSection(accent: Color) -> some View {
+        if let toastText {
+            Text(toastText)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(accent)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 6)
+                .background(accent.opacity(0.16), in: Capsule())
+                .transition(.opacity.combined(with: .scale(scale: 0.94)))
+        }
+    }
+
+    @ViewBuilder
+    private func sourceSection(accent: Color) -> some View {
+        // 3. 音源、下载与音质
+        if !song.isLocal {
+            let isDownloading = appState.downloadingSongIds.contains(song.id)
+            let downloaded = appState.isSongDownloaded(song)
+            ClioSheetCardGroup(title: "音源与下载") {
+                Menu {
+                    ForEach([StreamQuality.standard, .higher, .exhigh, .lossless, .hires]) { q in
+                        Button("\(q.displayName) · \(q.badgeText)") {
+                            ClioHaptics.medium()
+                            showToast("开始下载（\(q.displayName)）…")
+                            Task {
+                                let res = await appState.downloadSong(song, quality: q)
+                                showToast(res.message)
+                            }
+                        }
+                    }
+                } label: {
+                    ClioSheetActionRow(
+                        icon: downloaded ? "checkmark.circle" : "arrow.down.circle",
+                        title: isDownloading ? "正在下载…" : (downloaded ? "重新下载到本地" : "下载歌曲到本地"),
+                        subtitle: downloaded ? "已保存到本地音乐库，可离线播放" : "选择音质下载至「本地」与系统「文件」",
+                        tint: accent,
+                        showChevron: !isDownloading,
+                        trailing: {
+                            if isDownloading {
+                                ProgressView().controlSize(.small)
+                            } else if downloaded {
+                                ClioValuePill(text: "已下载", tint: .green)
+                            }
+                        }
+                    )
+                }
+                .buttonStyle(.plain)
+                .disabled(isDownloading)
+
+                ClioSheetDivider()
+
+                Menu {
+                    ForEach(StreamQuality.allCases) { q in
+                        Button {
+                            ClioHaptics.light()
+                            appState.switchQuality(q)
+                            showToast("已切换音质：\(q.displayName)")
+                        } label: {
+                            if appState.preferredQuality == q {
+                                Label("\(q.displayName) · \(q.badgeText)", systemImage: "checkmark")
+                            } else {
+                                Text("\(q.displayName) · \(q.badgeText)")
+                            }
+                        }
+                    }
+                } label: {
+                    ClioSheetActionRow(
+                        icon: "hifispeaker.2",
+                        title: "选择音质",
+                        subtitle: activeBadgeText,
+                        tint: accent,
+                        showChevron: true,
+                        trailing: {
+                            ClioValuePill(text: appState.preferredQuality.displayName, tint: accent)
+                        }
+                    )
+                }
+                .buttonStyle(.plain)
+
+                ClioSheetDivider()
+
+                ClioSheetActionRow(
+                    icon: "arrow.triangle.swap",
+                    title: "智能换源",
+                    subtitle: "在已配置平台中匹配同名、同歌手版本",
+                    tint: accent
+                ) {
+                    if switchingSource {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(.tertiary)
+                    }
+                } action: {
+                    guard !switchingSource else { return }
+                    switchingSource = true
+                    Task {
+                        let ok = await appState.smartSwitchSource(for: song)
+                        switchingSource = false
+                        if ok {
+                            showToast("已切换到可用音源")
+                        } else {
+                            showToast("未找到其他平台可用音源")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func playbackSection(accent: Color) -> some View {
+        // 4. 播放控制
+        ClioSheetCardGroup(title: "播放控制") {
+            Menu {
+                ForEach([0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 3.0], id: \.self) { spd in
+                    Button {
+                        ClioHaptics.light()
+                        appState.updateSettings { $0.playbackSpeed = spd }
+                    } label: {
+                        let label = String(format: "%.2g×", spd)
+                        if abs(appState.settings.playbackSpeed - spd) < 0.01 {
+                            Label(label, systemImage: "checkmark")
+                        } else {
+                            Text(label)
+                        }
+                    }
+                }
+            } label: {
+                ClioSheetActionRow(
+                    icon: "gauge.with.needle",
+                    title: "倍速播放",
+                    tint: accent,
+                    showChevron: true,
+                    trailing: {
+                        ClioValuePill(text: String(format: "%.2g×", appState.settings.playbackSpeed), tint: accent)
+                    }
+                )
+            }
+            .buttonStyle(.plain)
+
+            ClioSheetDivider()
+
+            Menu {
+                Button("取消定时关闭") { appState.setSleepTimer(minutes: 0) }
+                ForEach([5, 10, 15, 30, 45, 60, 90, 120], id: \.self) { m in
+                    Button("\(m) 分钟") {
+                        ClioHaptics.light()
+                        appState.setSleepTimer(minutes: m)
+                    }
+                }
+            } label: {
+                let sleepText: String = {
+                    if appState.sleepRemainingSeconds > 0 {
+                        let m = appState.sleepRemainingSeconds / 60
+                        let s = appState.sleepRemainingSeconds % 60
+                        return String(format: "%d:%02d", m, s)
+                    }
+                    return "未开启"
+                }()
+                ClioSheetActionRow(
+                    icon: "timer",
+                    title: "定时关闭",
+                    tint: accent,
+                    showChevron: true,
+                    trailing: {
+                        ClioValuePill(
+                            text: sleepText,
+                            tint: appState.sleepRemainingSeconds > 0 ? accent : .secondary
+                        )
+                    }
+                )
+            }
+            .buttonStyle(.plain)
+
+            ClioSheetDivider()
+
+            Menu {
+                ForEach(EqPreset.allCases) { preset in
+                    Button {
+                        ClioHaptics.light()
+                        appState.updateSettings { $0.eqPreset = preset }
+                    } label: {
+                        if appState.settings.eqPreset == preset {
+                            Label(preset.rawValue, systemImage: "checkmark")
+                        } else {
+                            Text(preset.rawValue)
+                        }
+                    }
+                }
+            } label: {
+                ClioSheetActionRow(
+                    icon: "slider.vertical.3",
+                    title: "音效预设",
+                    tint: accent,
+                    showChevron: true,
+                    trailing: {
+                        ClioValuePill(text: appState.settings.eqPreset.rawValue)
+                    }
+                )
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    @ViewBuilder
+    private func detailsSection(accent: Color) -> some View {
+        // 5. 曲目、专辑、艺术家与详情
+        ClioSheetCardGroup(title: "曲目与详情") {
+            if !song.album.isEmpty {
+                ClioSheetActionRow(
+                    icon: "square.stack",
+                    title: "专辑",
+                    subtitle: song.album,
+                    tint: accent,
+                    showChevron: true
+                ) {
+                    let tracks = appState.songsInAlbum(song.album)
+                    collectionTarget = CollectionSheetTarget(
+                        title: song.album,
+                        subtitle: "专辑 · \(tracks.count) 首曲目",
+                        songs: tracks.isEmpty ? [song] : tracks
+                    )
+                }
+                ClioSheetDivider()
+            }
+
+            if parsedArtists.count > 1 {
+                Menu {
+                    ForEach(parsedArtists, id: \.self) { artist in
+                        Button(artist) {
+                            let tracks = appState.songsByArtist(artist)
+                            collectionTarget = CollectionSheetTarget(
+                                title: artist,
+                                subtitle: "艺术家 · \(tracks.count) 首曲目",
+                                songs: tracks.isEmpty ? [song] : tracks
+                            )
+                        }
+                    }
+                } label: {
+                    ClioSheetActionRow(
+                        icon: "person.2",
+                        title: "艺术家",
+                        subtitle: song.artist,
+                        tint: accent,
+                        showChevron: true
+                    )
+                }
+                .buttonStyle(.plain)
+                ClioSheetDivider()
+            } else if !song.artist.isEmpty {
+                ClioSheetActionRow(
+                    icon: "person.wave.2",
+                    title: "艺术家",
+                    subtitle: song.artist,
+                    tint: accent,
+                    showChevron: true
+                ) {
+                    let tracks = appState.songsByArtist(song.artist)
+                    collectionTarget = CollectionSheetTarget(
+                        title: song.artist,
+                        subtitle: "艺术家 · \(tracks.count) 首曲目",
+                        songs: tracks.isEmpty ? [song] : tracks
+                    )
+                }
+                ClioSheetDivider()
+            }
+
+            if song.isLocal {
+                ClioSheetActionRow(
+                    icon: "tag",
+                    title: "标签编辑器",
+                    subtitle: "修改歌曲标题、艺人、专辑信息",
+                    tint: accent,
+                    showChevron: true
+                ) {
+                    showTagEditor = true
+                }
+                ClioSheetDivider()
+            }
+
+            ClioSheetActionRow(
+                icon: "info.circle",
+                title: "音频详细信息",
+                subtitle: "查看码率、采样率、编码格式与音源",
+                tint: accent,
+                showChevron: true
+            ) {
+                showAudioInfo = true
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func destructiveSection(accent: Color) -> some View {
+        let isBlocked = appState.blockedSongIds.contains(song.id)
+
+        // 6. 本地文件删除（二次确认）
+        if song.isLocal {
+            ClioSheetCardGroup {
+                ClioSheetActionRow(
+                    icon: "trash",
+                    title: "删除本地文件",
+                    subtitle: "从本地音乐库与设备存储中永久删除",
+                    destructive: true
+                ) {
+                    ClioHaptics.medium()
+                    showDeleteConfirm = true
+                }
+            }
+        }
+
+        // 7. 屏蔽歌曲
+        ClioSheetCardGroup {
+            ClioSheetActionRow(
+                icon: "nosign",
+                title: isBlocked ? "取消屏蔽此歌曲" : "屏蔽此歌曲",
+                subtitle: isBlocked ? "已从推荐与播放列表中隐藏" : "不再自动播放或推荐此歌曲",
+                destructive: true
+            ) {
+                ClioHaptics.medium()
+                appState.toggleBlockSong(song)
+                dismiss()
+            }
         }
     }
 

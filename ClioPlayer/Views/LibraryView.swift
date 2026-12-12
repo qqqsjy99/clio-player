@@ -19,6 +19,7 @@ enum LocalSortOrder: String, CaseIterable, Identifiable {
 
 struct LibraryView: View {
     @EnvironmentObject var appState: AppState
+    @Environment(\.clioLandscapeWide) private var isLandscapeWide
     @State private var selectedTab = 0
     @State private var sortOrder: LocalSortOrder = .title
     @State private var showImporter = false
@@ -409,25 +410,33 @@ struct LibraryView: View {
                         }
                     }
                     .padding(.top, 8)
-                    .padding(.bottom, appState.currentSong != nil ? 156 : 96)
+                    .padding(.bottom, ClioAdaptive.contentBottomPadding(
+                        landscape: isLandscapeWide,
+                        hasMiniPlayer: appState.currentSong != nil
+                    ))
+                    .padding(.trailing, isLandscapeWide ? 34 : 0)
                 }
 
                 // 完整 A-Z 快速索引条（按歌名排序且歌曲数 >= 6 时出现）
                 if sortOrder == .title && sortedSongs.count >= 6 {
-                    GeometryReader { geo in
-                        let barHeight = min(
-                            CGFloat(SongTitleIndex.letters.count) * 12 + 12,
-                            max(120, geo.size.height - 32)
-                        )
-                        AlphabetIndexBar(
-                            letters: SongTitleIndex.letters,
-                            availableLetters: Set(titleSections.map(\.letter)),
-                            onCommit: { letter in
-                                jumpToLetter(letter, proxy: proxy)
-                            }
-                        )
-                        .frame(width: 22, height: barHeight)
-                        .position(x: geo.size.width - 16, y: geo.size.height / 2)
+                    if isLandscapeWide {
+                        landscapeAlphabetRail(proxy: proxy)
+                    } else {
+                        GeometryReader { geo in
+                            let barHeight = min(
+                                CGFloat(SongTitleIndex.letters.count) * 12 + 12,
+                                max(120, geo.size.height - 32)
+                            )
+                            AlphabetIndexBar(
+                                letters: SongTitleIndex.letters,
+                                availableLetters: Set(titleSections.map(\.letter)),
+                                onCommit: { letter in
+                                    jumpToLetter(letter, proxy: proxy)
+                                }
+                            )
+                            .frame(width: 22, height: barHeight)
+                            .position(x: geo.size.width - 16, y: geo.size.height / 2)
+                        }
                     }
                 }
             }
@@ -459,7 +468,7 @@ struct LibraryView: View {
                             .font(.body.weight(.medium))
                             .foregroundStyle(.primary)
                             .lineLimit(1)
-                        Text("\(song.artist) · \(song.durationText)")
+                        Text(isLandscapeWide ? song.artist : "\(song.artist) · \(song.durationText)")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
@@ -469,6 +478,15 @@ struct LibraryView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+
+            // 横屏单列时把时长拆成独立尾列，与「更多」按钮分开排布，避免副标题被挤压。
+            if isLandscapeWide && !isMultiSelect {
+                Text(song.durationText)
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+            }
 
             if !isMultiSelect {
                 Button {
@@ -510,6 +528,63 @@ struct LibraryView: View {
         }
     }
 
+    /// 横屏字母栏：完整 A-Z 轨道与「定位当前播放」圆形按键上下分离，
+    /// 并结合容器高度计算顶部 / 底部安全留白，避免压到刘海与 Home 指示条。
+    private func landscapeAlphabetRail(proxy: ScrollViewProxy) -> some View {
+        GeometryReader { geo in
+            let topInset: CGFloat = 10
+            let bottomInset: CGFloat = 12
+            let locateSize: CGFloat = 38
+            let gap: CGFloat = 10
+            let maxBarHeight = CGFloat(SongTitleIndex.letters.count) * 12 + 12
+            let available = max(120, geo.size.height - topInset - bottomInset - locateSize - gap)
+            let barHeight = min(maxBarHeight, available)
+
+            VStack(spacing: gap) {
+                AlphabetIndexBar(
+                    letters: SongTitleIndex.letters,
+                    availableLetters: Set(titleSections.map(\.letter)),
+                    onCommit: { letter in
+                        jumpToLetter(letter, proxy: proxy)
+                    }
+                )
+                .frame(width: 24, height: barHeight)
+
+                Button {
+                    jumpToNowPlaying(proxy: proxy)
+                } label: {
+                    Image(systemName: "location.fill")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(.primary)
+                        .frame(width: locateSize, height: locateSize)
+                        .background(.ultraThinMaterial, in: Circle())
+                        .overlay(
+                            Circle().strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
+                        )
+                }
+                .buttonStyle(ClioPressScaleButtonStyle(scale: 0.90))
+                .accessibilityLabel("定位当前播放")
+            }
+            .position(
+                x: geo.size.width - 18,
+                y: topInset + (barHeight + gap + locateSize) / 2
+            )
+        }
+    }
+
+    private func jumpToNowPlaying(proxy: ScrollViewProxy) {
+        guard let current = appState.currentSong else { return }
+        let exact = sortedSongs.first(where: { $0.id == current.id })
+        let fallback = sortedSongs.first(where: {
+            $0.title == current.title && $0.artist == current.artist
+        })
+        guard let target = exact ?? fallback else { return }
+        ClioHaptics.selection()
+        withAnimation(.easeOut(duration: 0.22)) {
+            proxy.scrollTo(target.id, anchor: .center)
+        }
+    }
+
     // MARK: - 专辑分栏
     private var albumsTab: some View {
         ScrollView {
@@ -522,7 +597,8 @@ struct LibraryView: View {
                             SongCollectionDetailView(
                                 title: album.name,
                                 subtitle: "\(album.songs.count) 首本地曲目",
-                                songs: album.songs
+                                songs: album.songs,
+                                artworkURL: album.artwork
                             )
                         } label: {
                             VStack(alignment: .leading, spacing: 6) {
@@ -536,7 +612,10 @@ struct LibraryView: View {
                 }
                 .padding(.horizontal, 18)
                 .padding(.top, 8)
-                .padding(.bottom, appState.currentSong != nil ? 156 : 96)
+                .padding(.bottom, ClioAdaptive.contentBottomPadding(
+                        landscape: isLandscapeWide,
+                        hasMiniPlayer: appState.currentSong != nil
+                    ))
             }
         }
     }
@@ -553,7 +632,8 @@ struct LibraryView: View {
                             SongCollectionDetailView(
                                 title: artist.name,
                                 subtitle: "\(artist.songs.count) 首本地曲目",
-                                songs: artist.songs
+                                songs: artist.songs,
+                                artworkURL: artist.artwork
                             )
                         } label: {
                             HStack(spacing: 12) {
@@ -574,7 +654,10 @@ struct LibraryView: View {
                 .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
                 .padding(.horizontal, 18)
                 .padding(.top, 8)
-                .padding(.bottom, appState.currentSong != nil ? 156 : 96)
+                .padding(.bottom, ClioAdaptive.contentBottomPadding(
+                        landscape: isLandscapeWide,
+                        hasMiniPlayer: appState.currentSong != nil
+                    ))
             }
         }
     }
@@ -626,7 +709,8 @@ struct LibraryView: View {
                                 SongCollectionDetailView(
                                     title: pl.name,
                                     subtitle: "\(plSongs.count) 首歌曲",
-                                    songs: plSongs
+                                    songs: plSongs,
+                                    artworkURL: plSongs.first?.artworkURL ?? ""
                                 )
                             } label: {
                                 HStack(spacing: 12) {
@@ -659,7 +743,10 @@ struct LibraryView: View {
                 }
             }
             .padding(.top, 8)
-            .padding(.bottom, appState.currentSong != nil ? 156 : 96)
+            .padding(.bottom, ClioAdaptive.contentBottomPadding(
+                        landscape: isLandscapeWide,
+                        hasMiniPlayer: appState.currentSong != nil
+                    ))
         }
     }
 
