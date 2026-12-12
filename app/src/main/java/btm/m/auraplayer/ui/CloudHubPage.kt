@@ -299,9 +299,11 @@ internal fun SearchFilters(model: AuraViewModel, selection: SearchFilterSelectio
     val navigationStyle = model.settings.value.navigation
     val material = rememberModuleNavigationMaterial(navigationStyle)
     Column {
-        if (model.cloudEnabled) SoftGlassHeaderTabs(listOf(tr("local", "本地"), tr("cloud", "云端")), if (selection.cloud) 1 else 0,
+        // Cloud is the first (left) tab so the default scope sits where the panel opens; the
+        // selected index and the index-to-scope mapping must stay consistent with this order.
+        if (model.cloudEnabled) SoftGlassHeaderTabs(listOf(tr("cloud", "云端"), tr("local", "本地")), if (selection.cloud) 0 else 1,
             navigationStyle = navigationStyle, material = material, surfaceAlpha = .94f) { index ->
-            val cloud = index == 1
+            val cloud = index == 0
             if (cloud != model.searchCloud) model.changeSearchScope(cloud)
         }
         SoftGlassHeaderTabs(types.map { searchCategoryLabel(it) }, types.indexOf(selection.category).coerceAtLeast(0),

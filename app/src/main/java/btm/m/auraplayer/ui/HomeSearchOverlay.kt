@@ -95,7 +95,8 @@ internal data class HomeSearchResult(
 
 internal data class SearchFilterSelection(val cloud: Boolean, val category: SearchCategory, val sourceIndex: Int) {
     fun isAfter(previous: SearchFilterSelection): Boolean = when {
-        cloud != previous.cloud -> cloud
+        // Visual order is cloud (left) then local (right), so moving to local is "after".
+        cloud != previous.cloud -> !cloud
         sourceIndex != previous.sourceIndex -> sourceIndex > previous.sourceIndex
         else -> category.ordinal > previous.category.ordinal
     }
