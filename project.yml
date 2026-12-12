@@ -34,3 +34,34 @@ targets:
         ENABLE_BITCODE: "NO"
         DEAD_CODE_STRIPPING: "YES"
         OTHER_LDFLAGS: "-lz"
+  # 仅用于 CI 截图：不包含任何 App 业务代码，只在模拟器里驱动界面并附加截图。
+  ClioPlayerUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: ClioPlayerUITests
+    dependencies:
+      - target: ClioPlayer
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: btm.m.auraplayer.ios.uitests
+        PRODUCT_NAME: ClioPlayerUITests
+        TEST_TARGET_NAME: ClioPlayer
+        TARGETED_DEVICE_FAMILY: "1,2"
+        GENERATE_INFOPLIST_FILE: "YES"
+        SWIFT_VERSION: "5.9"
+        CODE_SIGNING_ALLOWED: "NO"
+        CODE_SIGNING_REQUIRED: "NO"
+        CODE_SIGN_IDENTITY: ""
+schemes:
+  ClioPlayer:
+    build:
+      targets:
+        ClioPlayer: all
+        ClioPlayerUITests: [test]
+    run:
+      config: Debug
+    test:
+      config: Debug
+      targets:
+        - name: ClioPlayerUITests

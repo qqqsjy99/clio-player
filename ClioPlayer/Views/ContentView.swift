@@ -154,16 +154,60 @@ struct ContentView: View {
             }
         }
         .tabBarMinimizeBehavior(.onScrollDown)
-        .tabViewBottomAccessory {
-            if let song = appState.currentSong {
-                NativeAppleMusicAccessoryBar(song: song, audio: appState.audio) {
+        .modifier(
+            LiquidTabBottomAccessoryModifier(
+                isEnabled: appState.currentSong != nil,
+                song: appState.currentSong,
+                audio: appState.audio,
+                appState: appState,
+                onExpand: {
                     var tx = Transaction()
                     tx.disablesAnimations = true
                     withTransaction(tx) {
                         showFullPlayer = true
                     }
                 }
-                .environmentObject(appState)
+            )
+        )
+    }
+    #endif
+
+    // MARK: - 液态玻璃底栏的迷你播放器配件
+    #if compiler(>=6.2)
+    /// iOS 26.1 起，`tabViewBottomAccessory { }` 即使闭包返回空内容，系统仍会保留
+    /// 一个空的液态玻璃胶囊。必须改用 `tabViewBottomAccessory(isEnabled:content:)`，
+    /// 用 `isEnabled` 真正隐藏整条配件；26.0 没有该重载，只能沿用旧行为。
+    ///
+    /// 这里把 TabView 作为 `content` 传入，播放状态变化时只更新 modifier 参数，
+    /// TabView 的结构身份保持不变，选中 Tab 与各页滚动位置不会被重置。
+    @available(iOS 26.0, macCatalyst 26.0, *)
+    private struct LiquidTabBottomAccessoryModifier: ViewModifier {
+        let isEnabled: Bool
+        let song: Song?
+        /// 这里只持有引用，不订阅播放进度；进度刷新交给配件内部的
+        /// `NativeAppleMusicAccessoryBar`，避免整个 TabView 随进度高频重算。
+        let audio: AudioPlayerManager
+        let appState: AppState
+        let onExpand: () -> Void
+
+        @ViewBuilder
+        func body(content: Content) -> some View {
+            if #available(iOS 26.1, macCatalyst 26.1, *) {
+                content.tabViewBottomAccessory(isEnabled: isEnabled) {
+                    accessory
+                }
+            } else {
+                content.tabViewBottomAccessory {
+                    accessory
+                }
+            }
+        }
+
+        @ViewBuilder
+        private var accessory: some View {
+            if let song {
+                NativeAppleMusicAccessoryBar(song: song, audio: audio, onExpand: onExpand)
+                    .environmentObject(appState)
             }
         }
     }
