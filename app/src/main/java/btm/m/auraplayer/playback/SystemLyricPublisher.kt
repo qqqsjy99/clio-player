@@ -134,6 +134,11 @@ internal class SystemLyricPublisher(private val sessionProvider: () -> MediaSess
             if (displayTitle.isNotBlank()) {
                 builder.putString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE, displayTitle)
             }
+            // ColorOS AOD/lock media cards consume TITLE for the song line; project the
+            // live lyric there while a line is active and restore the song on pause/stop.
+            if (lastLiveLine != null && displayTitle.isNotBlank()) {
+                builder.putString(MediaMetadata.METADATA_KEY_TITLE, displayTitle)
+            }
             if (displaySubtitle.isNotBlank()) {
                 builder.putString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE, displaySubtitle)
             }
