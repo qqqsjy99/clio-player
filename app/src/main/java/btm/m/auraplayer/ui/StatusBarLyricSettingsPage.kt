@@ -7,11 +7,15 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import btm.m.auraplayer.AuraApplication
 import btm.m.auraplayer.playback.LyriconConnection
+import btm.m.auraplayer.playback.PlaybackPreferences
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
@@ -21,6 +25,8 @@ fun StatusBarLyricSettingsPage(padding: PaddingValues) {
     val store = (context.applicationContext as AuraApplication).statusLyric
     val state by store.state.collectAsState()
     val connection by store.connection.collectAsState()
+    val playbackPreferences = remember { PlaybackPreferences(context) }
+    var mediaCardLiveLyric by remember { mutableStateOf(playbackPreferences.mediaCardLiveLyric) }
     LazyColumn(
         pageContentModifier(),
         contentPadding = padding,
@@ -57,6 +63,21 @@ fun StatusBarLyricSettingsPage(padding: PaddingValues) {
                 color = MiuixTheme.colorScheme.onSurface,
                 modifier = Modifier.padding(horizontal = 18.dp),
             )
+        }
+        item {
+            Group(tr("media_card_live_lyric", "息屏 / 锁屏媒体卡歌词（实验）")) {
+                SwitchPreference(
+                    title = tr("media_card_live_lyric_enable", "在媒体卡显示当前歌词行"),
+                    summary = tr(
+                        "media_card_live_lyric_summary",
+                        "把当前歌词写进媒体卡的展示标题，只按歌名/歌手渲染的息屏卡片也可能因此显示歌词。歌曲身份不变；是否生效取决于 ColorOS 版本，可能需要开关一次屏幕。",
+                    ),
+                    checked = mediaCardLiveLyric,
+                ) { value ->
+                    mediaCardLiveLyric = value
+                    playbackPreferences.mediaCardLiveLyric = value
+                }
+            }
         }
         item {
             Text(

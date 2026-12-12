@@ -70,6 +70,7 @@ class PlaybackService : MediaSessionService() {
     private var transportInstance: btm.m.auraplayer.audio.FadingPlayer? = null
     private val systemLyricPublisher by lazy { SystemLyricPublisher { session } }
     private var lyriconBridge: LyriconPlaybackBridge? = null
+    private var mediaChannelLyricBridge: MediaChannelLyricBridge? = null
     private var usbAudioSink: btm.m.auraplayer.audio.usb.UsbExclusiveAudioSink? = null
     private var usbReceiver: BroadcastReceiver? = null
     private var audioDeviceCallback: AudioDeviceCallback? = null
@@ -337,6 +338,7 @@ class PlaybackService : MediaSessionService() {
             .setBitmapLoader(bitmapLoader)
             .build()
         lyriconBridge = LyriconPlaybackBridge(app, player, serviceScope)
+        mediaChannelLyricBridge = MediaChannelLyricBridge(app, player, serviceScope, systemLyricPublisher)
         WidgetUpdateCoordinator.requestUpdate(this)
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
@@ -566,6 +568,8 @@ class PlaybackService : MediaSessionService() {
         audioDeviceCallback = null
         lyriconBridge?.close()
         lyriconBridge = null
+        mediaChannelLyricBridge?.release()
+        mediaChannelLyricBridge = null
         serviceScope.cancel()
         auraMix?.close(); auraMix = null
         (application as AuraApplication).effects.audioSessionId = 0
