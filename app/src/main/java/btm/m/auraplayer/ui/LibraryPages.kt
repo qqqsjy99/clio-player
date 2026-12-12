@@ -602,6 +602,7 @@ fun SongsPage(
             else -> end + 8.dp
         }
     }
+    val pageScroll = LocalPageScroll.current
     val effectivePadding = if (selectionMode) {
         PaddingValues(
             start = padding.calculateStartPadding(layoutDirection),
@@ -617,6 +618,15 @@ fun SongsPage(
             bottom = padding.calculateBottomPadding(),
         )
     }
+    // Without a page top bar (landscape split layout) the inset above the list
+    // is bare screen. Keep it as outer padding instead of content padding so
+    // rows cannot be painted there: a jump then leaves the previous row fully
+    // clipped, exactly like it is behind the glass header in portrait.
+    val outerTopInset = if (pageScroll == null) effectivePadding.calculateTopPadding() else 0.dp
+    val listTopInset = if (pageScroll == null) 0.dp else effectivePadding.calculateTopPadding()
+    // The collapsing page header feeds this inset; the rail jump watches it so
+    // it can re-align once the header has stopped moving.
+    val currentTopInset by rememberUpdatedState(listTopInset)
     // Pinyin transliteration for thousands of titles is too slow for the frame
     // that first shows the list, so build the section list off the main thread.
     val alphabetSections by produceState(emptyList<String>(), songs, nameSorted) {
@@ -630,7 +640,6 @@ fun SongsPage(
             alphabetSections.getOrNull(listState.firstVisibleItemIndex.coerceAtLeast(0) * columns)
         }
     }
-    val headerInsetPx = with(LocalDensity.current) { if (landscape) 0 else LibraryListHeaderInset.roundToPx() }
     // Pointer moves outpace the frame clock. Keep only the newest jump and apply
     // it one frame at a time, otherwise every crossed letter forces a full list
     // remeasure and the rail lags behind the finger.
@@ -645,14 +654,16 @@ fun SongsPage(
             if (elapsedMs < 42L) delay(42L - elapsedMs)
             var target = first
             while (true) target = scrollRequests.tryReceive().getOrNull() ?: break
-            listState.scrollToItem(target, -headerInsetPx)
+            // Offset 0 puts the section's first row at the content start. The
+            // collapsing header also feeds the top content padding, so let it
+            // settle before trusting the landing.
+            listState.scrollItemToContentTop(target) { currentTopInset }
             lastJump = System.nanoTime()
         }
     }
     val currentLocalIndex = remember(songs, model.current) {
         localIndexForNowPlaying(songs, model.current)
     }
-    val pageScroll = LocalPageScroll.current
     LaunchedEffect(Unit) {
         // A tab's LazyColumn position is saveable, but MiuixScrollBehavior is not.
         // Re-collapse the header when returning to an already-scrolled list so the
@@ -674,6 +685,19 @@ fun SongsPage(
     }
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
+        // The alphabet rail must be able to bring any section — including the
+        // last ones — to the content top. A normal list ends at its last row, so
+        // the tail sections would clamp part-way down and leave the previous row
+        // visible. Reserve one viewport of bottom padding, the standard
+        // alphabet-list treatment; nothing is added when the rail is hidden.
+        val listPadding = PaddingValues(
+            start = effectivePadding.calculateStartPadding(layoutDirection),
+            top = listTopInset,
+            end = effectivePadding.calculateEndPadding(layoutDirection),
+            bottom = effectivePadding.calculateBottomPadding() +
+                if (alphabetTargets.isEmpty()) 0.dp
+                else (maxHeight - effectivePadding.calculateTopPadding()).coerceAtLeast(0.dp),
+        )
         PullToRefresh(
             isRefreshing = pullRefreshing && model.scanning,
             onRefresh = {
@@ -692,7 +716,11 @@ fun SongsPage(
                 tr("refresh_completed", "刷新完成"),
             ),
         ) {
-            LazyColumn(pageContentModifier(), state = listState, contentPadding = effectivePadding) {
+            LazyColumn(
+                pageContentModifier().padding(top = outerTopInset),
+                state = listState,
+                contentPadding = listPadding,
+            ) {
         if (model.selectedFolders.isEmpty()) {
             item {
                 EmptyState(
@@ -750,7 +778,7 @@ fun SongsPage(
                     val target = currentLocalIndex / columns
                     scope.launch {
                         settlePageHeader(pageScroll)
-                        listState.scrollToItem(target, -headerInsetPx)
+                        listState.scrollItemToContentTop(target) { currentTopInset }
                     }
                 },
             )
@@ -770,6 +798,39 @@ private suspend fun settlePageHeader(pageScroll: ScrollBehavior?, maxFrames: Int
         withFrameNanos { }
     }
     if (state.heightOffsetLimit < 0f) state.heightOffset = state.heightOffsetLimit
+}
+
+/**
+ * Align the row of [index] with the top of the list content, after the page
+ * header has stopped moving.
+ *
+ * The collapsing header's height is part of the list's top content padding. A
+ * jump resolved against an inset that then changes leaves the scroll position
+ * stale: the target row drifts down and the previous row is painted in the
+ * freed padding band. Watch the actual padding for a few frames and, once it
+ * stops changing, align again against the final inset. When nothing moves the
+ * second alignment is a cheap no-op.
+ */
+private suspend fun LazyListState.scrollItemToContentTop(
+    index: Int,
+    topInset: () -> Dp,
+) {
+    scrollToItem(index, 0)
+    var previous = topInset()
+    var stableFrames = 0
+    var frames = 0
+    // Cap the wait so a stuck animation can never block the rail.
+    while (stableFrames < 2 && frames++ < 32) {
+        withFrameNanos { }
+        val current = topInset()
+        if (current == previous) {
+            stableFrames++
+        } else {
+            previous = current
+            stableFrames = 0
+        }
+    }
+    scrollToItem(index, 0)
 }
 
 /**
@@ -806,11 +867,6 @@ private fun locateText(value: String): String =
 private fun locateArtists(values: List<String>): Set<String> =
     values.map(::locateText).filter(String::isNotEmpty).toSet()
 
-// The lazy viewport already starts just above the collapsed segmented tabs.
-// This extra offset clears the capsule so locate and A-Z jumps land on the
-// first fully visible row instead of underneath the floating header.
-private val LibraryListHeaderInset = 48.dp
-
 @Composable
 private fun AlphabetSectionBar(
     targets: Map<String, Int>,
@@ -822,11 +878,13 @@ private fun AlphabetSectionBar(
     railWidth: Dp = 56.dp,
     onDragStart: () -> Unit = {},
     onSelect: (Int) -> Unit,
+    onLetterSelected: (String) -> Unit = {},
     onLocate: () -> Unit,
 ) {
     val view = LocalView.current
     val selectTarget by rememberUpdatedState(onSelect)
     val startDrag by rememberUpdatedState(onDragStart)
+    val selectLetter by rememberUpdatedState(onLetterSelected)
     val active = remember { mutableStateOf<String?>(null) }
     val pressed = remember { mutableStateOf(false) }
     val bubbleY = remember { mutableFloatStateOf(0f) }
@@ -850,6 +908,7 @@ private fun AlphabetSectionBar(
         val (letter, item) = slots.getOrNull(slot) ?: return
         if (letter != active.value) {
             active.value = letter
+            selectLetter(letter)
             // A clock tick is crisper than a context click and fires on the first
             // pointer frame, rather than waiting for the finger to lift.
             view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
@@ -1049,22 +1108,149 @@ fun CollectionTile(title: String, subtitle: String, art: String, modifier: Modif
 
 @Composable
 fun AlbumsArtistsPage(model: AuraViewModel, padding: PaddingValues, tab: Int) {
-    val collections = remember(model.songs, tab) {
-        if (tab == 0) model.songs.groupBy { "${it.volume}:${it.albumId}:${it.album}" }.map { (key, tracks) ->
-            MusicCollection("album:$key", tracks.first().album, tracks.first().artist, tracks.sortedBy { it.track }, tracks.first().artwork)
-        }.sortedBy { it.title }
-        else model.songs.groupBy { "${it.volume}:${it.artistId}:${it.artist}" }.map { (key, tracks) ->
-            MusicCollection("artist:$key", tracks.first().artist, "${tracks.size} ${tr("song_count", "首歌曲")}", tracks, tracks.first().artwork)
-        }.sortedBy { it.title }
-    }
     val layout = LocalAuraLayout.current
-    LazyColumn(pageContentModifier(), contentPadding = padding, verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        if (collections.isEmpty()) item { EmptyState(tr("no_collections", "暂无内容"), tr("library_content_hint", "本地音乐会自动归类到这里")) }
-        items(collections.chunked(layout.gridColumns)) { pair ->
-            Row(horizontalArrangement = Arrangement.spacedBy(if (layout.tablet) 12.dp else 14.dp)) {
-                pair.forEach { collection -> CollectionTile(collection.title, collection.subtitle, collection.artwork, Modifier.weight(1f), tab == 1) { model.openCollection(collection) } }
-                repeat(layout.gridColumns - pair.size) { Spacer(Modifier.weight(1f)) }
+    val columns = layout.gridColumns
+    val landscape = layout.landscape
+    // Pinyin transliteration is too slow for the frame that first shows the
+    // page, so build the sorted collections and their A–Z sections off the main
+    // thread, exactly like the song list does.
+    val collectionData by produceState<Pair<List<MusicCollection>, List<String>>?>(null, model.songs, tab) {
+        value = withContext(Dispatchers.Default) {
+            val grouped = if (tab == 0) {
+                model.songs.groupBy { "${it.volume}:${it.albumId}:${it.album}" }.map { (key, tracks) ->
+                    MusicCollection("album:$key", tracks.first().album, tracks.first().artist, tracks.sortedBy { it.track }, tracks.first().artwork)
+                }
+            } else {
+                model.songs.groupBy { "${it.volume}:${it.artistId}:${it.artist}" }.map { (key, tracks) ->
+                    MusicCollection("artist:$key", tracks.first().artist, "${tracks.size} ${tr("song_count", "首歌曲")}", tracks, tracks.first().artwork)
+                }
             }
+            // Sorting with the same key that drives the rail keeps sections
+            // contiguous and in the same order the letters point at.
+            val sorted = grouped.sortedWith { left, right -> TitleSortKey.compareTitles(left.title, right.title) }
+            sorted to sorted.map { TitleSortKey.section(it.title) }
+        }
+    }
+    val collections = collectionData?.first.orEmpty()
+    val alphabetSections = collectionData?.second.orEmpty()
+    val listState = rememberLazyListState()
+    val layoutDirection = androidx.compose.ui.platform.LocalLayoutDirection.current
+    val safePadding = if (landscape) WindowInsets.safeDrawing.asPaddingValues() else null
+    val railTopInset = if (safePadding != null) maxOf(safePadding.calculateTopPadding(), padding.calculateTopPadding()) + 24.dp else 0.dp
+    val railBottomInset = if (safePadding != null) {
+        maxOf(24.dp, safePadding.calculateBottomPadding()) + PlayerNavigationGeometry.barHeight + 8.dp
+    } else 0.dp
+    val railEndInset = (safePadding?.calculateEndPadding(layoutDirection) ?: 0.dp) + 6.dp
+    val landscapeRailWidth = 70.dp
+    val listEndPadding = padding.calculateEndPadding(layoutDirection).let { end ->
+        if (landscape) maxOf(end, railEndInset + landscapeRailWidth + 4.dp) else end + 8.dp
+    }
+    val pageScroll = LocalPageScroll.current
+    val effectivePadding = PaddingValues(
+        start = padding.calculateStartPadding(layoutDirection),
+        top = padding.calculateTopPadding(),
+        end = listEndPadding,
+        bottom = padding.calculateBottomPadding(),
+    )
+    // Without a page top bar (landscape split layout) the inset above the list
+    // is bare screen. Keep it as outer padding instead of content padding so
+    // rows cannot be painted there: a jump then leaves the previous row fully
+    // clipped, exactly like it is behind the glass header in portrait.
+    val outerTopInset = if (pageScroll == null) effectivePadding.calculateTopPadding() else 0.dp
+    val listTopInset = if (pageScroll == null) 0.dp else effectivePadding.calculateTopPadding()
+    // The collapsing page header feeds this inset; the rail jump watches it so
+    // it can re-align once the header has stopped moving.
+    val currentTopInset by rememberUpdatedState(listTopInset)
+    val alphabetTargets = remember(alphabetSections, columns) { AlphabetIndex.rowTargets(alphabetSections, columns) }
+    val alphabetCurrent = remember(alphabetSections, columns, listState) {
+        derivedStateOf {
+            alphabetSections.getOrNull(listState.firstVisibleItemIndex.coerceAtLeast(0) * columns)
+        }
+    }
+    // Holds the letter picked on the rail until the list is touched: on a grid
+    // the first tile of the target row can belong to the previous section (the
+    // section starts in the second column), and the plain "current" position
+    // would immediately highlight that neighbour instead of the tapped letter.
+    var railLetter by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(tab, collectionData) { railLetter = null }
+    // Coalesce drag updates so a fast scrub does not force a full list remeasure
+    // for every crossed letter; the bubble and highlight still follow the finger.
+    val scrollRequests = remember { Channel<Int>(Channel.CONFLATED) }
+    LaunchedEffect(listState) {
+        var lastJump = 0L
+        for (first in scrollRequests) {
+            val elapsedMs = (System.nanoTime() - lastJump) / 1_000_000
+            if (elapsedMs < 42L) delay(42L - elapsedMs)
+            var target = first
+            while (true) target = scrollRequests.tryReceive().getOrNull() ?: break
+            // Offset 0 aligns the first row of the section with the top of the
+            // list content. A negative offset leaves the previous row visible
+            // above it, so the jump reads as one letter too early; on a grid
+            // that previous row can be a whole section away.
+            listState.scrollItemToContentTop(target) { currentTopInset }
+            lastJump = System.nanoTime()
+        }
+    }
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        // A normal list stops at its last row, so the rail could never bring the
+        // # group to the content top. Reserve one viewport of bottom padding —
+        // the standard alphabet-list treatment. Nothing white appears until the
+        // user actually asks for the last letter.
+        val listPadding = PaddingValues(
+            start = effectivePadding.calculateStartPadding(layoutDirection),
+            top = listTopInset,
+            end = effectivePadding.calculateEndPadding(layoutDirection),
+            bottom = effectivePadding.calculateBottomPadding() +
+                (maxHeight - effectivePadding.calculateTopPadding()).coerceAtLeast(0.dp),
+        )
+        LazyColumn(
+            pageContentModifier().padding(top = outerTopInset).pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        // A touch on the list means the user is browsing again:
+                        // drop the rail-selected letter and track the position.
+                        if (event.changes.any { it.pressed && !it.previousPressed }) railLetter = null
+                    }
+                }
+            },
+            state = listState,
+            contentPadding = listPadding,
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            if (collectionData != null && collections.isEmpty()) item { EmptyState(tr("no_collections", "暂无内容"), tr("library_content_hint", "本地音乐会自动归类到这里")) }
+            items(collections.chunked(columns)) { pair ->
+                Row(horizontalArrangement = Arrangement.spacedBy(if (layout.tablet) 12.dp else 14.dp)) {
+                    pair.forEach { collection -> CollectionTile(collection.title, collection.subtitle, collection.artwork, Modifier.weight(1f), tab == 1) { model.openCollection(collection) } }
+                    repeat(columns - pair.size) { Spacer(Modifier.weight(1f)) }
+                }
+            }
+        }
+        if (alphabetTargets.isNotEmpty()) {
+            val landscapeRailHeight = if (landscape) (maxHeight - railTopInset - railBottomInset).coerceAtLeast(0.dp) else null
+            AlphabetSectionBar(
+                targets = alphabetTargets,
+                current = { railLetter ?: alphabetCurrent.value },
+                showLocate = false,
+                firstSongRow = 0,
+                compactHeight = landscapeRailHeight,
+                railWidth = if (landscape) landscapeRailWidth else 56.dp,
+                modifier = if (landscape) {
+                    Modifier.align(Alignment.TopEnd).padding(top = railTopInset, end = railEndInset)
+                } else {
+                    Modifier.align(Alignment.CenterEnd).offset(y = 26.dp).padding(end = 6.dp)
+                },
+                onDragStart = {
+                    pageScroll?.state?.let { state ->
+                        if (state.heightOffsetLimit < 0f && state.heightOffset != state.heightOffsetLimit) {
+                            state.heightOffset = state.heightOffsetLimit
+                        }
+                    }
+                },
+                onSelect = { item -> scrollRequests.trySend(item) },
+                onLetterSelected = { railLetter = it },
+                onLocate = {},
+            )
         }
     }
 }
