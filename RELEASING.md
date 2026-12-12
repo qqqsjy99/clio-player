@@ -20,6 +20,11 @@ error because feedback and update entries would otherwise disappear silently:
   --max-workers=2
 ```
 
+`assembleCraft` with `-PclioCraftDebuggable=false` fails when no release
+keystore is configured, so a debug-signed package cannot be produced by
+accident. Local debug-signed test builds must opt in explicitly with
+`-PclioAllowDebugSigning=true`; the release workflow never passes it.
+
 `-PclioUpdateFeedUrl=https://.../update.json` is a build-time-only override for
 staging update tests. Production builds use
 `https://github.com/qqqsjy99/clio-player/releases/latest/download/update.json`.

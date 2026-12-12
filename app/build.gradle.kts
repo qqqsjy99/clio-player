@@ -52,11 +52,22 @@ val buildingCraft = gradle.startParameter.taskNames.any { it.contains("craft", i
 val craftRepositoryRequired =
     "Craft builds require -PclioGithubRepository=owner/repository; empty values silently remove feedback and update entries"
 require(!buildingCraft || clioGithubRepository.isNotEmpty()) { craftRepositoryRequired }
+val craftDebuggable = providers.gradleProperty("clioCraftDebuggable").orNull != "false"
+val allowDebugSigning = providers.gradleProperty("clioAllowDebugSigning").orNull == "true"
+val craftSigningRequired =
+    "Craft release builds would be debug-signed because no release keystore is configured. " +
+        "Provide release signing values, or pass -PclioAllowDebugSigning=true to intentionally ship a debug-signed build"
+require(
+    !buildingCraft || craftDebuggable || hasReleaseSigning || allowDebugSigning,
+) { craftSigningRequired }
 gradle.taskGraph.whenReady {
     val hasCraftTask = allTasks.any {
         it.project == project && it.name.contains("craft", ignoreCase = true)
     }
     require(!hasCraftTask || clioGithubRepository.isNotEmpty()) { craftRepositoryRequired }
+    require(
+        !hasCraftTask || craftDebuggable || hasReleaseSigning || allowDebugSigning,
+    ) { craftSigningRequired }
 }
 
 val clioUpdateFeedUrl = providers.gradleProperty("clioUpdateFeedUrl")
