@@ -86,15 +86,33 @@ private struct PlayerContentStage: View {
                     let coverH = min(geo.size.height * 0.62, max(geo.size.width, geo.size.height * 0.52))
                     let safeTop = max(0, geo.safeAreaInsets.top)
                     ZStack(alignment: .top) {
-                        // 状态栏区域使用同一封面的高斯模糊层，保证时间/信号/电量清晰可读。
+                        // 状态栏区域使用同一封面的高斯模糊层：向下用渐变遮罩淡出，
+                        // 与清晰封面无缝衔接，避免出现一条硬边的“割裂”色带。
                         ClioRemoteImage(urlString: song.artworkURL, contentMode: .fill) {
                             Color.clear
                         }
-                        .frame(width: geo.size.width, height: safeTop + 18)
-                        .scaleEffect(1.16)
-                        .blur(radius: 26)
+                        .frame(width: geo.size.width, height: safeTop + 64)
+                        .scaleEffect(1.18)
+                        .blur(radius: 28)
                         .clipped()
-                        .overlay(Color.black.opacity(0.14))
+                        .mask(
+                            LinearGradient(
+                                stops: [
+                                    .init(color: .white, location: 0.0),
+                                    .init(color: .white, location: 0.58),
+                                    .init(color: .clear, location: 1.0)
+                                ],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                        )
+                        .overlay(
+                            LinearGradient(
+                                colors: [Color.black.opacity(0.18), .clear],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                        )
                         .ignoresSafeArea(edges: .top)
                         .opacity(showLyrics ? 0.0 : 1.0)
                         .animation(.easeOut(duration: 0.30), value: showLyrics)
