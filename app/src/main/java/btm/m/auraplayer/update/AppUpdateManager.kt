@@ -160,8 +160,8 @@ internal object AppUpdateManager {
 
     /**
      * 用 FileProvider 暴露下载目录里的 APK 并拉起系统安装器。
-     * DownloadManager 的 content:// URI 只授权给本应用，直接交给安装器在 Android 17 上会读不到文件；
-     * 这里改为把 getExternalFilesDir/Download 下的真实文件经 FileProvider 授权给安装器。
+     * 应用内下载落在 getExternalFilesDir/Download，经 FileProvider 授权给系统安装器；
+     * 安装器读不到应用私有 content:// URI，所以必须走真实文件路径。
      */
     fun launchInstaller(context: Context, apk: File): InstallLaunchResult {
         if (!apk.isFile || apk.length() == 0L) {

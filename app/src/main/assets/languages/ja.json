@@ -1444,6 +1444,8 @@
     "update_download_now": "今すぐダウンロード",
     "update_download_all_failed": "直通・ミラーのダウンロードにすべて失敗しました。ネットワークを確認して再試行してください",
     "update_download_cancelled": "ダウンロードをキャンセルしました",
+    "update_download_connecting": "接続中",
+    "update_download_waited": "待機",
     "update_download_done": "ダウンロード完了",
     "update_download_failed": "ダウンロードに失敗しました",
     "update_download_preparing": "ダウンロード元に接続中",

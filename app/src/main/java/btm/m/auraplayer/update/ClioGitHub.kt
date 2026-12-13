@@ -36,9 +36,9 @@ internal object ClioGitHub {
     }
 
     /**
-     * APK 下载的候选源：镜像优先、直连兜底。DownloadManager 一条 URL 对应一个任务，
-     * 无法并行竞速，只能按顺序尝试；国内网络下直连 github release 资产常在建连后
-     * 长期零速，所以把可用性更高的镜像放前面，直连留作最后兜底。
+     * APK 下载的候选源：镜像优先、直连兜底。应用内流式下载一次只连一个源，
+     * 只能按顺序尝试；国内网络下直连 github release 资产常在建连后长期零速，
+     * 所以把可用性更高的镜像放前面，直连留作最后兜底。
      */
     fun downloadCandidates(url: String): List<String> =
         mirrors.map { "$it/$url" } + url

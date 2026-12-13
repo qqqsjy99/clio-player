@@ -2,6 +2,7 @@
 package btm.m.auraplayer.ui
 
 import android.content.Context
+import android.os.SystemClock
 import android.util.Log
 import android.widget.Toast
 import androidx.compose.foundation.background
@@ -210,7 +211,35 @@ fun SoftwareUpdatePage(
             installMode = installPreferences.getString("install_mode", "manual") ?: "manual"
         }
     }
+    // 把下载状态变化记录到 logcat，便于用时间戳验证「点击 → UI 变化」的真实延迟。
+    LaunchedEffect(downloadState) {
+        when (val download = downloadState) {
+            is ApkDownloadState.Preparing -> Log.i(
+                "ClioUpdate",
+                "UI render Preparing source=${download.source} waited=${download.elapsedSeconds}s " +
+                    "at=${SystemClock.elapsedRealtime()}",
+            )
+            is ApkDownloadState.Switching -> Log.i(
+                "ClioUpdate",
+                "UI render Switching next=${download.nextSource} at=${SystemClock.elapsedRealtime()}",
+            )
+            is ApkDownloadState.Completed -> Log.i(
+                "ClioUpdate",
+                "UI render Completed source=${download.source} at=${SystemClock.elapsedRealtime()}",
+            )
+            is ApkDownloadState.Failed -> Log.i(
+                "ClioUpdate",
+                "UI render Failed attempted=${download.attempted} at=${SystemClock.elapsedRealtime()}",
+            )
+            is ApkDownloadState.Downloading, ApkDownloadState.Idle -> Unit
+        }
+    }
+
     fun startDownload() {
+        Log.i(
+            "ClioUpdate",
+            "Download button clicked state=$downloadState at=${SystemClock.elapsedRealtime()}",
+        )
         updateInfo ?: return
         when (val current = downloadState) {
             is ApkDownloadState.Completed -> {
@@ -268,6 +297,7 @@ fun SoftwareUpdatePage(
             else -> Unit
         }
         installPermissionMissing = false
+        // start() 会在当前线程同步发出 Preparing，再启动协程；不要改成在协程里发首个状态。
         downloadCoordinator?.start()
     }
 
@@ -379,12 +409,25 @@ fun SoftwareUpdatePage(
                         )
                         if (hasUpdate) {
                             val statusLine = when (val download = downloadState) {
-                                is ApkDownloadState.Preparing ->
-                                    "${tr("update_download_preparing", "正在连接下载源")} · ${download.source}（${download.attempt}/${download.totalSources}）"
+                                is ApkDownloadState.Preparing -> buildString {
+                                    append(tr("update_download_connecting", "正在连接"))
+                                    append(' ')
+                                    append(download.source)
+                                    append(" … ")
+                                    append(tr("update_download_waited", "已等待"))
+                                    append(' ')
+                                    append(download.elapsedSeconds)
+                                    append('s')
+                                    append("（")
+                                    append(download.attempt)
+                                    append('/')
+                                    append(download.totalSources)
+                                    append('）')
+                                }
                                 is ApkDownloadState.Switching ->
                                     "${tr("update_download_switching", "当前源无响应，正在切换下载源")} · ${download.nextSource}（${download.attempt}/${download.totalSources}）"
                                 is ApkDownloadState.Downloading -> if (download.bytes == 0L) {
-                                    "${tr("update_download_preparing", "正在连接下载源")} · ${download.source}（${download.attempt}/${download.totalSources}）"
+                                    "${tr("update_download_connecting", "正在连接")} ${download.source}（${download.attempt}/${download.totalSources}）"
                                 } else {
                                     buildString {
                                         append(tr("update_download_source", "下载源"))

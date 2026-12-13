@@ -1444,6 +1444,8 @@
     "update_download_now": "Download now",
     "update_download_all_failed": "Direct and mirror downloads failed. Check your network and retry",
     "update_download_cancelled": "Download cancelled",
+    "update_download_connecting": "Connecting",
+    "update_download_waited": "waited",
     "update_download_done": "Download complete",
     "update_download_failed": "Download failed",
     "update_download_preparing": "Connecting to download source",
