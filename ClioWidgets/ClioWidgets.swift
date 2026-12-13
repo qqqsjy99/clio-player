@@ -81,18 +81,30 @@ struct ClioLyricProvider: TimelineProvider {
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<ClioWidgetEntry>) -> Void) {
         let now = Date()
-        guard let snapshot = ClioWidgetStore.load(), !snapshot.isEmpty else {
-            completion(Timeline(entries: [
-                ClioWidgetEntry(date: now, snapshot: .empty, playheadMs: 0)
-            ], policy: .after(now.addingTimeInterval(60))))
+        if let snapshot = ClioWidgetStore.load(), !snapshot.isEmpty {
+            completion(Self.timeline(for: snapshot, now: now))
             return
         }
+        // 扩展进程刚被拉起时，App Group 容器可能尚未完成挂载，第一次读取会失败。
+        // 延迟重试一次，避免整个 2x2/4x2 小组件在空态停留到下一次刷新。
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
+            if let snapshot = ClioWidgetStore.load(), !snapshot.isEmpty {
+                completion(Self.timeline(for: snapshot, now: Date()))
+            } else {
+                completion(Timeline(entries: [
+                    ClioWidgetEntry(date: now, snapshot: .empty, playheadMs: 0)
+                ], policy: .after(now.addingTimeInterval(60))))
+            }
+        }
+    }
+
+    private static func timeline(for snapshot: ClioWidgetSnapshot, now: Date) -> Timeline<ClioWidgetEntry> {
         let entries = ClioWidgetTimeline.entries(snapshot: snapshot, now: now)
         let last = entries.last?.date ?? now
         let finished = snapshot.durationMs > 0 && snapshot.playheadMs(at: now) >= snapshot.durationMs - 500
         let policy: TimelineReloadPolicy = finished ? .after(now.addingTimeInterval(300))
             : .after(last.addingTimeInterval(0.8))
-        completion(Timeline(entries: entries, policy: policy))
+        return Timeline(entries: entries, policy: policy)
     }
 }
 
