@@ -15,7 +15,7 @@ struct PlayerView: View {
     /// 宿主在静止态下的全局原点；配合内部命名坐标空间得到封面静止态全局 frame。
     var coordinateSpaceOrigin: CGPoint = .zero
     /// 实时上报 Hero 封面的静止态全局 frame 与圆角，供形变插值使用。
-    var onCoverFrameChange: ((CGRect, CGFloat) -> Void)? = nil
+    var onCoverFrameChange: ((CGRect, CGFloat, Bool) -> Void)? = nil
 
     var body: some View {
         if let song = appState.currentSong {
@@ -58,7 +58,7 @@ private struct PlayerContentStage: View {
     let onDragEnded: (CGFloat, CGFloat) -> Void
     let hideHeroCover: Bool
     let coordinateSpaceOrigin: CGPoint
-    let onCoverFrameChange: ((CGRect, CGFloat) -> Void)?
+    let onCoverFrameChange: ((CGRect, CGFloat, Bool) -> Void)?
 
     @State private var showLyrics = false
     @State private var activeSheet: PlayerSheet?
@@ -140,6 +140,16 @@ private struct PlayerContentStage: View {
                             Color.clear
                         }
                         .frame(width: geo.size.width, height: coverH)
+                        // 沉浸式封面的真实铺满几何（含上下渐变前的完整画布）。
+                        // 形变封面据此生长并在末帧接管为同一套遮罩，交接零跳变。
+                        .reportCoverFrame(
+                            cornerRadius: 0,
+                            spaceOrigin: coordinateSpaceOrigin,
+                            isEnabled: !showLyrics,
+                            isImmersive: true
+                        ) { rect, radius, immersive in
+                            onCoverFrameChange?(rect, radius, immersive)
+                        }
                         .clipped()
                         .mask(
                             LinearGradient(
@@ -186,8 +196,8 @@ private struct PlayerContentStage: View {
                                     cornerRadius: CGFloat(settings.coverCornerRadius),
                                     squareSize: coverSize,
                                     spaceOrigin: coordinateSpaceOrigin
-                                ) { rect, radius in
-                                    onCoverFrameChange?(rect, radius)
+                                ) { rect, radius, _ in
+                                    onCoverFrameChange?(rect, radius, false)
                                 }
                                 titleRow(song: song)
                                     .contentShape(Rectangle())
@@ -379,6 +389,10 @@ private struct PlayerContentStage: View {
         let lyricsH = max(120, stageH - controlsH - lyricsTop - 6)
         let springAnim = Animation.spring(response: 0.48, dampingFraction: 0.86)
         let isSquareHero = (effectiveCoverTheme == .square)
+        // 与 body 中 showImmersiveBackdrop 保持一致（这里必然是竖屏）。
+        let immersiveBackdrop = settings.immersiveCover
+            && settings.playerBackground != .fullscreen
+            && effectiveCoverTheme == .square
 
         return ZStack(alignment: .topLeading) {
             // 1. 歌词舞台常驻视图树：切歌词时从下方 200pt 顺滑上推并淡入，关闭时向下推回
@@ -402,8 +416,8 @@ private struct PlayerContentStage: View {
                     cornerRadius: CGFloat(settings.coverCornerRadius),
                     squareSize: bigSize,
                     spaceOrigin: coordinateSpaceOrigin
-                ) { rect, radius in
-                    onCoverFrameChange?(rect, radius)
+                ) { rect, radius, _ in
+                    onCoverFrameChange?(rect, radius, false)
                 }
                 .opacity(hideHeroCover ? 0 : 1)
                 .frame(width: colW, height: bigSize + 24)
@@ -427,11 +441,14 @@ private struct PlayerContentStage: View {
                 )
                 // 锚点上报必须放在 scale / offset 之前：GeometryReader 位于这些变换内部，
                 // frame(in: .global) 才能拿到封面真实渲染位置。
+                // 开启沉浸式封面且未切歌词时，可见封面是铺满画布的沉浸层，
+                // 这里隐藏的方形 Hero 不能再上报，否则会把形变锚点抢回方形。
                 .reportCoverFrame(
                     cornerRadius: CGFloat(settings.coverCornerRadius),
-                    spaceOrigin: coordinateSpaceOrigin
-                ) { rect, radius in
-                    onCoverFrameChange?(rect, radius)
+                    spaceOrigin: coordinateSpaceOrigin,
+                    isEnabled: !immersiveBackdrop || showLyrics
+                ) { rect, radius, _ in
+                    onCoverFrameChange?(rect, radius, false)
                 }
                 .shadow(
                     color: .black.opacity(showLyrics ? 0.28 : (audio.isPlaying ? 0.38 : 0.22)),
