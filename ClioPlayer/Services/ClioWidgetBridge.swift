@@ -23,6 +23,7 @@ final class ClioWidgetBridge {
     private var lastRate: Double = 1
     private var lastWriteDate = Date.distantPast
     private var coverSongId = ""
+    private var coverTaskSongId = ""
 
     private init() {}
 
@@ -145,6 +146,11 @@ final class ClioWidgetBridge {
         snapshot.lines = snapshotLines
         snapshot.updatedAt = now
 
+        // 后台播放时封面下载可能被系统挂起，这里持续兜底重试，避免 4x2 一直停在占位图。
+        if !snapshot.hasCover {
+            updateCoverIfNeeded(for: song)
+        }
+
         ClioWidgetStore.save(snapshot)
         lastAnchorDate = now
         lastAnchorTime = playhead
@@ -189,19 +195,30 @@ final class ClioWidgetBridge {
     }
 
     private func updateCoverIfNeeded(for song: Song) {
-        guard song.id != coverSongId else { return }
-        coverSongId = song.id
+        guard song.id != coverSongId, song.id != coverTaskSongId else { return }
         guard !song.artworkURL.isEmpty else {
             ClioWidgetStore.saveCover(nil)
             return
         }
-        let artworkURL = song.artworkURL
-        Task { [weak self] in
-            guard let image = await ClioImageCache.shared.load(artworkURL) else { return }
-            let data = Self.widgetCoverJPEG(from: image)
+        // 命中内存缓存时立即落盘，后台任务被挂起也不会丢掉封面。
+        if let cached = ClioImageCache.shared.image(for: song.artworkURL),
+           let data = Self.widgetCoverJPEG(from: cached) {
             ClioWidgetStore.saveCover(data)
+            coverSongId = song.id
+            return
+        }
+        let artworkURL = song.artworkURL
+        coverTaskSongId = song.id
+        Task { [weak self] in
+            let image = await ClioImageCache.shared.load(artworkURL)
+            let data = image.flatMap(Self.widgetCoverJPEG)
             await MainActor.run {
-                guard let self, self.lastSongId == song.id else { return }
+                guard let self else { return }
+                if self.coverTaskSongId == song.id { self.coverTaskSongId = "" }
+                guard let data else { return } // 失败后允许下一次快照写入继续重试。
+                ClioWidgetStore.saveCover(data)
+                self.coverSongId = song.id
+                guard self.lastSongId == song.id else { return }
                 self.writeSnapshot(reload: true)
             }
         }

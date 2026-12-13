@@ -166,13 +166,17 @@ private struct ClioSmallWidgetView: View {
     let entry: ClioWidgetEntry
 
     private var palette: ClioWidgetPalette {
-        ClioWidgetPalette.palette(for: entry.snapshot.themeRaw)
+        ClioWidgetPalette.palette(for: entry.snapshot.themeRaw, accentHex: entry.snapshot.accentHex)
     }
 
     private var activeLine: ClioWidgetLyricLine? {
         entry.snapshot.activeLineIndex(at: entry.playheadMs).flatMap {
             entry.snapshot.lines.indices.contains($0) ? entry.snapshot.lines[$0] : nil
         }
+    }
+
+    private var blurCover: Bool {
+        entry.snapshot.themeRaw == "模糊"
     }
 
     var body: some View {
@@ -224,7 +228,7 @@ private struct ClioSmallWidgetView: View {
         }
         .padding(.horizontal, 2)
         .padding(.vertical, 1)
-        .modifier(ClioWidgetChrome(palette: palette))
+        .modifier(ClioWidgetChrome(palette: palette, blurCover: blurCover))
     }
 
     private var emptyState: some View {
@@ -275,13 +279,17 @@ private struct ClioMediumWidgetView: View {
     let entry: ClioWidgetEntry
 
     private var palette: ClioWidgetPalette {
-        ClioWidgetPalette.palette(for: entry.snapshot.themeRaw)
+        ClioWidgetPalette.palette(for: entry.snapshot.themeRaw, accentHex: entry.snapshot.accentHex)
     }
 
     private var activeLine: ClioWidgetLyricLine? {
         entry.snapshot.activeLineIndex(at: entry.playheadMs).flatMap {
             entry.snapshot.lines.indices.contains($0) ? entry.snapshot.lines[$0] : nil
         }
+    }
+
+    private var blurCover: Bool {
+        entry.snapshot.themeRaw == "模糊"
     }
 
     private var nextLine: ClioWidgetLyricLine? {
@@ -349,7 +357,7 @@ private struct ClioMediumWidgetView: View {
                 }
             }
         }
-        .modifier(ClioWidgetChrome(palette: palette))
+        .modifier(ClioWidgetChrome(palette: palette, blurCover: blurCover))
     }
 
     private var cover: some View {
@@ -527,17 +535,18 @@ private struct ClioWidgetProgressBar: View {
 
 private struct ClioWidgetChrome: ViewModifier {
     let palette: ClioWidgetPalette
+    var blurCover: Bool = false
 
     func body(content: Content) -> some View {
         if #available(iOS 17.0, *) {
             content
                 .containerBackground(for: .widget) {
-                    ClioWidgetThemeBackground(palette: palette)
+                    ClioWidgetThemeBackground(palette: palette, blurCover: blurCover)
                 }
         } else {
             content
                 .padding(12)
-                .background(ClioWidgetThemeBackground(palette: palette))
+                .background(ClioWidgetThemeBackground(palette: palette, blurCover: blurCover))
         }
     }
 }
@@ -546,14 +555,27 @@ private struct ClioWidgetChrome: ViewModifier {
 
 struct ClioWidgetThemeBackground: View {
     let palette: ClioWidgetPalette
+    var blurCover: Bool = false
 
     var body: some View {
         GeometryReader { geo in
             ZStack {
-                LinearGradient(colors: [
-                    Color(hex: palette.backgroundTop),
-                    Color(hex: palette.backgroundBottom)
-                ], startPoint: .topLeading, endPoint: .bottomTrailing)
+                if blurCover,
+                   let data = ClioWidgetStore.loadCoverData(),
+                   let image = UIImage(data: data) {
+                    Image(uiImage: image)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: geo.size.width, height: geo.size.height)
+                        .clipped()
+                        .blur(radius: 28)
+                        .overlay(Color.black.opacity(0.44))
+                } else {
+                    LinearGradient(colors: [
+                        Color(hex: palette.backgroundTop),
+                        Color(hex: palette.backgroundBottom)
+                    ], startPoint: .topLeading, endPoint: .bottomTrailing)
+                }
 
                 Canvas { context, size in
                     drawEffect(context: &context, size: size)
