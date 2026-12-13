@@ -403,7 +403,7 @@ private struct PlayerOverlayHost: View {
     @State private var fallbackOffset: CGFloat = 4000
 
     /// 展开 / 收起共用同一条弹簧；收起即它的反向播放。
-    private let morphSpring = Animation.spring(response: 0.46, dampingFraction: 0.86)
+    private let morphSpring = Animation.spring(response: 1.8, dampingFraction: 0.86)
     /// 拖拽时 progress 的完整行程（与 75 / 170 的阈值手感匹配）。
     private let dragDistance: CGFloat = 420
     /// 页面内容随进度上移的距离。
