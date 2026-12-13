@@ -34,6 +34,13 @@ final class PlayerMorphModel: ObservableObject {
     @Published private(set) var fullCoverFrame: CGRect?
     @Published private(set) var fullCornerRadius: CGFloat = 26
 
+    /// 全屏锚点是否来自「沉浸式封面」的铺满画布（而不是居中的方形 Hero 封面）。
+    ///
+    /// 沉浸式封面在静止态铺满整个宽度并在上下用渐变淡出，与方形 Hero 的
+    /// 裁切 / 尺寸完全不同。形变封面必须按同一套几何和渐变收尾，否则末帧
+    /// 交接时会从方形封面突然跳到铺满画布，产生一道割裂的渐变。
+    @Published private(set) var fullCoverIsImmersive = false
+
     var hasAnchors: Bool {
         guard let mini = miniCoverFrame, let full = fullCoverFrame else { return false }
         return mini.width > 1 && mini.height > 1 && full.width > 1 && full.height > 1
@@ -51,6 +58,7 @@ final class PlayerMorphModel: ObservableObject {
     func prepareForPresentation() {
         isCollapsing = false
         progress = 0
+        fullCoverIsImmersive = false
     }
 
     /// 播放页真正出现后调用。
@@ -101,9 +109,16 @@ final class PlayerMorphModel: ObservableObject {
         miniCornerRadius = cornerRadius
     }
 
-    func updateFullCoverFrame(_ frame: CGRect, cornerRadius: CGFloat? = nil) {
+    func updateFullCoverFrame(
+        _ frame: CGRect,
+        cornerRadius: CGFloat? = nil,
+        immersive: Bool? = nil
+    ) {
         let f = frame.standardized
         guard f.width > 1, f.height > 1, f.origin.x.isFinite, f.origin.y.isFinite else { return }
+        if let immersive, fullCoverIsImmersive != immersive {
+            fullCoverIsImmersive = immersive
+        }
         if let radius = cornerRadius {
             if abs(fullCornerRadius - radius) > 0.5 {
                 fullCornerRadius = radius
@@ -233,7 +248,11 @@ struct CoverFrameCallbackReporter: ViewModifier {
     let cornerRadius: CGFloat
     var squareSize: CGFloat? = nil
     var spaceOrigin: CGPoint = .zero
-    let onFrame: (CGRect, CGFloat) -> Void
+    /// 关闭后不再上报（例如沉浸式封面模式下，隐藏的方形 Hero 不应和铺满画布抢锚点）。
+    var isEnabled: Bool = true
+    /// 当前锚点是否来自沉浸式封面的铺满画布。
+    var isImmersive: Bool = false
+    let onFrame: (CGRect, CGFloat, Bool) -> Void
 
     func body(content: Content) -> some View {
         content.background(
@@ -250,9 +269,16 @@ struct CoverFrameCallbackReporter: ViewModifier {
                     )
                 }()
                 Color.clear
-                    .onAppear { onFrame(rect, cornerRadius) }
-                    .onChange(of: rect) { newRect in onFrame(newRect, cornerRadius) }
-                    .onChange(of: spaceOrigin) { _ in onFrame(rect, cornerRadius) }
+                    .onAppear { if isEnabled { onFrame(rect, cornerRadius, isImmersive) } }
+                    .onChange(of: rect) { newRect in
+                        if isEnabled { onFrame(newRect, cornerRadius, isImmersive) }
+                    }
+                    .onChange(of: spaceOrigin) { _ in
+                        if isEnabled { onFrame(rect, cornerRadius, isImmersive) }
+                    }
+                    .onChange(of: isEnabled) { enabled in
+                        if enabled { onFrame(rect, cornerRadius, isImmersive) }
+                    }
             }
         )
     }
@@ -267,12 +293,16 @@ extension View {
         cornerRadius: CGFloat,
         squareSize: CGFloat? = nil,
         spaceOrigin: CGPoint = .zero,
-        onFrame: @escaping (CGRect, CGFloat) -> Void
+        isEnabled: Bool = true,
+        isImmersive: Bool = false,
+        onFrame: @escaping (CGRect, CGFloat, Bool) -> Void
     ) -> some View {
         modifier(CoverFrameCallbackReporter(
             cornerRadius: cornerRadius,
             squareSize: squareSize,
             spaceOrigin: spaceOrigin,
+            isEnabled: isEnabled,
+            isImmersive: isImmersive,
             onFrame: onFrame
         ))
     }
