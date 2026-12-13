@@ -454,14 +454,18 @@ private struct PlayerSurfaceHost: View {
                     .allowsHitTesting(p < 0.30 && !isClosing)
                 }
             }
-            // 把迷你封面在「播放页命名空间」里的几何交给播放页内部的形变封面：
-            // 播放页从安全区顶开始排版，所以命名空间原点 = 宿主原点 + 安全区顶。
+            // 把迷你条 / 迷你封面的**全局**几何交给播放页内部的形变封面；
+            // 播放页会自己测量命名空间原点，两边相减得到封面在页面坐标里的起点。
             .onAppear {
-                PlayerSurfaceGeometry.miniCoverOrigin = CGPoint(
-                    x: miniGlobal.minX - hostGlobal.minX,
-                    y: miniGlobal.minY - hostGlobal.minY - resolvedWindowInsets(geoInsets: geo.safeAreaInsets).top
+                PlayerSurfaceGeometry.miniBarGlobalFrame = miniGlobal
+                PlayerSurfaceGeometry.miniCoverGlobalFrame = CGRect(
+                    x: miniGlobal.minX + resolvedMiniCoverInBar().minX,
+                    y: miniGlobal.minY + resolvedMiniCoverInBar().minY,
+                    width: resolvedMiniCoverInBar().width,
+                    height: resolvedMiniCoverInBar().height
                 )
-                PlayerSurfaceGeometry.miniCoverSize = resolvedMiniCoverInBar().size
+                PlayerSurfaceGeometry.miniCoverCornerRadius = usesInternalMorphCover(landscape: forcedLandscape)
+                    ? 12 : max(8, resolvedMiniCoverInBar().height * 0.26)
                 startPresenting()
             }
         }
