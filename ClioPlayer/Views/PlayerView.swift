@@ -115,78 +115,7 @@ private struct PlayerContentStage: View {
             let fullW = geo.size.width + insets.leading + insets.trailing
             let fullH = geo.size.height + insets.top + insets.bottom
 
-            ZStack(alignment: .topLeading) {
-                // 全屏背景层与天气粒子层使用显式全出血尺寸（覆盖状态栏与底部 Home 条安全区），
-                // 不再依赖 .ignoresSafeArea() 在外层卡片 .offset() 途中的延迟生效，
-                // 彻底根治形变展开至 70%→99% 时顶部安全区出现半透明淡色割裂带与末帧突变！
-                ZStack {
-                    playerBackgroundView(
-                        song: song,
-                        style: settings.playerBackground,
-                        lyricTheme: settings.lyricTheme,
-                        showLyrics: showLyrics,
-                        blurAmount: settings.playerBlurAmount
-                    )
-                    if settings.playerEffect != .none {
-                        WeatherParticleOverlay(effect: settings.playerEffect)
-                            .allowsHitTesting(false)
-                    }
-                }
-                .frame(width: fullW, height: fullH)
-                .clipped()
-                .offset(x: -insets.leading, y: -insets.top)
-                .modifier(SurfaceBackdropFadeModifier(morph: morphModel, hideForLyrics: false))
-                .allowsHitTesting(false)
-
-                if showImmersiveBackdrop {
-                    let coverH = min(geo.size.height * 0.62, max(geo.size.width, geo.size.height * 0.52))
-                    let safeTop = max(0, insets.top)
-                    let totalBackdropH = safeTop + coverH
-
-                    // 单一连续沉浸氛围层：同样使用显式 -safeTop 定位，与底层全出血背景严格对齐，
-                    // 从状态栏顶缘一路无缝羽化淡出，零横向接缝、零末帧突变。
-                    ZStack(alignment: .top) {
-                        ClioBlurredImageView(
-                            urlString: song.artworkURL,
-                            blurRadius: 11,
-                            saturation: 1.18
-                        )
-                        .frame(width: fullW, height: totalBackdropH)
-                        .scaleEffect(1.08, anchor: .top)
-                        .clipped()
-                        .opacity(0.84)
-                        .mask(
-                            LinearGradient(
-                                stops: [
-                                    .init(color: .white, location: 0.0),
-                                    .init(color: .white.opacity(0.96), location: 0.52),
-                                    .init(color: .white.opacity(0.45), location: 0.78),
-                                    .init(color: .clear, location: 1.0)
-                                ],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            )
-                        )
-
-                        // 状态栏顶部轻柔对比度压暗，保持时间/电量清晰可读且无硬边。
-                        LinearGradient(
-                            stops: [
-                                .init(color: Color.black.opacity(0.18), location: 0.0),
-                                .init(color: Color.black.opacity(0.06), location: 0.45),
-                                .init(color: .clear, location: 1.0)
-                            ],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
-                        .frame(width: fullW, height: safeTop + 56)
-                    }
-                    .frame(width: fullW, height: totalBackdropH, alignment: .top)
-                    .offset(x: -insets.leading, y: -safeTop)
-                    .modifier(SurfaceBackdropFadeModifier(morph: morphModel, hideForLyrics: showLyrics))
-                    .animation(.easeOut(duration: 0.30), value: showLyrics)
-                    .allowsHitTesting(false)
-                }
-
+            ZStack(alignment: .top) {
                 VStack(spacing: isLandscape ? 6 : 8) {
                     if !controlsHiddenByImmerse {
                         topBar(song: song, settings: settings, isWide: isLandscape)
@@ -240,6 +169,78 @@ private struct PlayerContentStage: View {
                 .frame(width: geo.size.width, height: geo.size.height)
             }
             .frame(width: geo.size.width, height: geo.size.height)
+            // 挂载在 .background(alignment: .topLeading) 中：绝不影响前景安全区排版与原点，
+            // 同时以显式全出血尺寸铺满状态栏与底部 Home 条，彻底消除形变途中的顶部淡色割裂带与末帧突变。
+            .background(alignment: .topLeading) {
+                ZStack(alignment: .topLeading) {
+                    ZStack {
+                        playerBackgroundView(
+                            song: song,
+                            style: settings.playerBackground,
+                            lyricTheme: settings.lyricTheme,
+                            showLyrics: showLyrics,
+                            blurAmount: settings.playerBlurAmount
+                        )
+                        if settings.playerEffect != .none {
+                            WeatherParticleOverlay(effect: settings.playerEffect)
+                                .allowsHitTesting(false)
+                        }
+                    }
+                    .frame(width: fullW, height: fullH)
+                    .clipped()
+                    .modifier(SurfaceBackdropFadeModifier(morph: morphModel, hideForLyrics: false))
+
+                    if showImmersiveBackdrop {
+                        let coverH = min(geo.size.height * 0.62, max(geo.size.width, geo.size.height * 0.52))
+                        let safeTop = max(0, insets.top)
+                        let totalBackdropH = safeTop + coverH
+
+                        // 单一连续沉浸氛围层：与底层全出血背景共享同一 (-leading, -top) 原点，
+                        // 从状态栏顶缘一路无缝羽化淡出，零横向接缝、零末帧突变。
+                        ZStack(alignment: .top) {
+                            ClioBlurredImageView(
+                                urlString: song.artworkURL,
+                                blurRadius: 11,
+                                saturation: 1.18
+                            )
+                            .frame(width: fullW, height: totalBackdropH)
+                            .scaleEffect(1.08, anchor: .top)
+                            .clipped()
+                            .opacity(0.84)
+                            .mask(
+                                LinearGradient(
+                                    stops: [
+                                        .init(color: .white, location: 0.0),
+                                        .init(color: .white.opacity(0.96), location: 0.52),
+                                        .init(color: .white.opacity(0.45), location: 0.78),
+                                        .init(color: .clear, location: 1.0)
+                                    ],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                )
+                            )
+
+                            // 状态栏顶部轻柔对比度压暗，保持时间/电量清晰可读且无硬边。
+                            LinearGradient(
+                                stops: [
+                                    .init(color: Color.black.opacity(0.18), location: 0.0),
+                                    .init(color: Color.black.opacity(0.06), location: 0.45),
+                                    .init(color: .clear, location: 1.0)
+                                ],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                            .frame(width: fullW, height: safeTop + 56)
+                        }
+                        .frame(width: fullW, height: totalBackdropH, alignment: .top)
+                        .modifier(SurfaceBackdropFadeModifier(morph: morphModel, hideForLyrics: showLyrics))
+                        .animation(.easeOut(duration: 0.30), value: showLyrics)
+                    }
+                }
+                .frame(width: fullW, height: fullH, alignment: .topLeading)
+                .offset(x: -insets.leading, y: -insets.top)
+                .allowsHitTesting(false)
+            }
             .contentShape(Rectangle())
             .onTapGesture {
                 if controlsHiddenByImmerse {
