@@ -259,7 +259,7 @@ private struct PlayerContentStage: View {
                 }
             }
             // 单一形变表面：背景透明度跟随 progress（叶子 modifier 订阅，不重建内容）。
-            .modifier(SurfaceBackdropFadeModifier(morph: morphModel, hideForLyrics: false))
+            .modifier(SurfaceBackdropFadeModifier(morph: morph, hideForLyrics: false))
             .ignoresSafeArea()
         }
         .statusBarHidden(false)
