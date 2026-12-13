@@ -11,6 +11,7 @@ struct HomeView: View {
     @State private var splitPlatform = 0
     @State private var albumPageOffset = 0
     @State private var selectedAlbum: CloudAlbum?
+    @State private var showSectionEditor = false
 
     var body: some View {
         let mode: HomeContentMode = appState.settings.cloudDisabled ? .local : appState.settings.homeContent
@@ -81,15 +82,46 @@ struct HomeView: View {
                 .environmentObject(appState)
                 .clioSheetPresentation(detents: [.large])
             }
+            .sheet(isPresented: $showSectionEditor) {
+                NavigationStack {
+                    HomeSectionOrderView(isQq: activeSectionEditorIsQq, isModal: true)
+                }
+                .environmentObject(appState)
+                .clioSheetPresentation(detents: [.large])
+            }
+        }
+    }
+
+    private var activeSectionEditorIsQq: Bool {
+        switch appState.settings.homeContent {
+        case .qq: return true
+        case .split: return splitPlatform == 1
+        default: return false
         }
     }
 
     // MARK: - 顶部精简标题栏（当横幅设置为「不显示」时）
     private var compactTopBar: some View {
-        HStack {
-            Text("首页")
+        let isLocal = appState.settings.cloudDisabled || appState.settings.homeContent == .local
+        return HStack(spacing: 8) {
+            Text("Clio Player")
                 .font(.largeTitle.bold())
-            Spacer()
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+            Spacer(minLength: 4)
+            if !isLocal {
+                Button {
+                    showSectionEditor = true
+                } label: {
+                    Image(systemName: "slider.horizontal.3")
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(.primary)
+                        .frame(width: 40, height: 40)
+                        .clioGlass(Circle(), shadowRadius: 8, tintOpacity: 0.16)
+                }
+                .buttonStyle(ClioPressScaleButtonStyle(scale: 0.90))
+                .accessibilityLabel("首页板块排序")
+            }
             Button(action: onOpenSettings) {
                 Image(systemName: "gearshape.fill")
                     .font(.system(size: 18, weight: .medium))
@@ -98,20 +130,21 @@ struct HomeView: View {
                     .clioGlass(Circle(), shadowRadius: 8, tintOpacity: 0.16)
             }
             .buttonStyle(ClioPressScaleButtonStyle(scale: 0.90))
+            .accessibilityLabel("设置")
         }
         .padding(.horizontal, 18)
         .padding(.top, 4)
     }
 
-    // MARK: - 顶部个性化头图（支持 6 种横幅样式 & 真实账号资料）
+    // MARK: - 顶部个性化头图（对齐 Android：大标题 + 头像欢迎行 + 板块管理）
     private var homeProfileHeader: some View {
         let bannerStyle = appState.settings.homeBannerStyle
         let accent = appState.effectiveAccentColor
         let metrics = ClioStyleMetrics.forStyle(appState.settings.interfaceStyle)
         let isLocal = appState.settings.cloudDisabled || appState.settings.homeContent == .local
-        let displayName = isLocal
+        let nickname = isLocal
             ? appState.settings.localNickname
-            : (appState.neteaseProfile?.nickname ?? "Clio Player")
+            : (appState.neteaseProfile?.nickname ?? "")
         let avatarURL = isLocal ? "" : (appState.neteaseProfile?.avatarURL ?? "")
         let subtitle: String = {
             if isLocal { return appState.settings.localSignature }
@@ -119,68 +152,89 @@ struct HomeView: View {
             var parts: [String] = []
             if !appState.neteaseCookie.isEmpty { parts.append("网易云已登录") }
             if !appState.qqCookie.isEmpty { parts.append("QQ音乐已登录") }
-            if !appState.lxScriptName.isEmpty { parts.append("音源：\(appState.lxScriptName)") }
-            return parts.isEmpty ? "欢迎回来 · 点击右上角管理账号与音源" : parts.joined(separator: " · ")
+            if !appState.lxScriptName.isEmpty { parts.append("音源：\(headerSourceName(appState.lxScriptName))") }
+            return parts.isEmpty ? "点击右上角管理账号与音源" : parts.joined(separator: " · ")
         }()
+        let hasNickname = !nickname.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
 
-        return ZStack(alignment: .topTrailing) {
-            HStack(spacing: 14) {
+        return VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .center, spacing: 8) {
+                Text("Clio Player")
+                    .font(isLandscapeWide ? .title.bold() : .largeTitle.bold())
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+
+                Spacer(minLength: 4)
+
+                if !isLocal {
+                    Button {
+                        showSectionEditor = true
+                    } label: {
+                        Image(systemName: "slider.horizontal.3")
+                            .font(.system(size: 17, weight: .semibold))
+                            .foregroundStyle(.primary)
+                            .frame(width: 40, height: 40)
+                            .clioGlass(Circle(), shadowRadius: 8, tintOpacity: 0.16)
+                    }
+                    .buttonStyle(ClioPressScaleButtonStyle(scale: 0.90))
+                    .accessibilityLabel("首页板块排序")
+                }
+
+                Button(action: onOpenSettings) {
+                    Image(systemName: "gearshape.fill")
+                        .font(.system(size: 18, weight: .medium))
+                        .foregroundStyle(.primary)
+                        .frame(width: 40, height: 40)
+                        .clioGlass(Circle(), shadowRadius: 8, tintOpacity: 0.16)
+                }
+                .buttonStyle(ClioPressScaleButtonStyle(scale: 0.90))
+                .accessibilityLabel("设置")
+            }
+
+            HStack(spacing: 12) {
                 if !avatarURL.isEmpty {
-                    CoverArtworkView(urlString: avatarURL, size: 54, cornerRadius: 27)
+                    CoverArtworkView(urlString: avatarURL, size: 46, cornerRadius: 23)
                         .overlay(Circle().strokeBorder(Color.white.opacity(0.45), lineWidth: 1.5))
-                        .shadow(color: .black.opacity(0.16), radius: 8, y: 4)
+                        .shadow(color: .black.opacity(0.14), radius: 6, y: 3)
                 } else {
                     Image("clio_logo")
                         .resizable()
                         .scaledToFill()
-                        .frame(width: 54, height: 54)
+                        .frame(width: 46, height: 46)
                         .clipShape(Circle())
                         .overlay(Circle().strokeBorder(Color.primary.opacity(0.08), lineWidth: 1))
-                        .shadow(color: Color.black.opacity(0.12), radius: 8, y: 4)
+                        .shadow(color: Color.black.opacity(0.10), radius: 6, y: 3)
                 }
 
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 6) {
-                        Text(displayName)
-                            .font(.title2.bold())
+                VStack(alignment: .leading, spacing: 2) {
+                    if hasNickname {
+                        Text("欢迎，")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Text(nickname)
+                            .font(.headline)
                             .lineLimit(1)
-                        if !appState.settings.cloudDisabled {
-                            Text(appState.settings.homeContent.title)
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(accent)
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 2)
-                                .background(accent.opacity(0.14), in: Capsule())
-                        }
+                    } else {
+                        Text("欢迎回来")
+                            .font(.subheadline.weight(.semibold))
                     }
                     Text(subtitle)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
+                        .minimumScaleFactor(0.75)
                 }
-                Spacer(minLength: 48)
+                Spacer(minLength: 0)
             }
-            .padding(16)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background {
-                bannerBackground(style: bannerStyle, accent: accent, corner: metrics.cardCorner)
-            }
-            .padding(.horizontal, (bannerStyle == .immersive || bannerStyle == .immersiveGlass) ? 0 : 18)
-            .contentShape(Rectangle())
-            .onTapGesture(perform: onOpenSettings)
-
-            // 右上角液态玻璃设置按钮
-            Button(action: onOpenSettings) {
-                Image(systemName: "gearshape.fill")
-                    .font(.system(size: 18, weight: .medium))
-                    .foregroundStyle(.primary)
-                    .frame(width: 40, height: 40)
-                    .clioGlass(Circle(), shadowRadius: 8, tintOpacity: 0.16)
-            }
-            .buttonStyle(ClioPressScaleButtonStyle(scale: 0.90))
-            .padding(.top, 14)
-            .padding(.trailing, (bannerStyle == .immersive || bannerStyle == .immersiveGlass) ? 18 : 30)
         }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background {
+            bannerBackground(style: bannerStyle, accent: accent, corner: metrics.cardCorner)
+        }
+        .padding(.horizontal, (bannerStyle == .immersive || bannerStyle == .immersiveGlass) ? 0 : 18)
+        .contentShape(Rectangle())
+        .onTapGesture(perform: onOpenSettings)
     }
 
     @ViewBuilder
@@ -190,7 +244,21 @@ struct HomeView: View {
             Color.clear
         case .roundedCard:
             RoundedRectangle(cornerRadius: corner, style: .continuous)
-                .fill(Color(.secondarySystemGroupedBackground))
+                .fill(
+                    LinearGradient(
+                        colors: [
+                            accent.opacity(0.20),
+                            accent.opacity(0.07),
+                            Color(.secondarySystemGroupedBackground)
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: corner, style: .continuous)
+                        .strokeBorder(Color.white.opacity(0.22), lineWidth: 0.8)
+                )
         case .immersive:
             LinearGradient(
                 colors: [accent.opacity(0.22), Color(.systemGroupedBackground)],

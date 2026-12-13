@@ -439,8 +439,47 @@ final class CloudMusicService {
     }
 
     func searchKugou(query: String, limit: Int = 20) async -> [Song] {
-        guard let encoded = query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
-              let url = URL(string: "https://mobilesearch.kugou.com/api/v3/search/song?keyword=\(encoded)&page=1&pagesize=\(limit)&showtype=1") else { return [] }
+        guard let encoded = query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) else { return [] }
+        // 新版网页搜索接口可用性更好；旧移动接口在部分网络下 TLS 失败，仅作兜底。
+        if let songs = await searchKugouV2(encoded: encoded, limit: limit), !songs.isEmpty {
+            return songs
+        }
+        return await searchKugouLegacy(encoded: encoded, limit: limit)
+    }
+
+    private func searchKugouV2(encoded: String, limit: Int) async -> [Song]? {
+        guard let url = URL(string: "https://songsearch.kugou.com/song_search_v2?keyword=\(encoded)&page=1&pagesize=\(limit)&platform=WebFilter&userid=0&clientver=&tag=em&filter=2&iscorrection=1&privilege_filter=0") else { return nil }
+        guard let (data, _) = try? await session.data(from: url),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let d = json["data"] as? [String: Any],
+              let lists = d["lists"] as? [[String: Any]] else { return nil }
+
+        return lists.compactMap { item -> Song? in
+            guard let hash = item["FileHash"] as? String, !hash.isEmpty else { return nil }
+            let title = kugouCleanText(item["SongName"] as? String ?? "")
+            guard !title.isEmpty else { return nil }
+            let artist = kugouCleanText(item["SingerName"] as? String ?? "")
+            let album = kugouCleanText(item["AlbumName"] as? String ?? "")
+            let dur = Int64(item["Duration"] as? Int ?? 0) * 1000
+            let rawArt = (item["Image"] as? String ?? item["AlbumImage"] as? String ?? "")
+                .replacingOccurrences(of: "{size}", with: "400").httpsURL
+            return Song(
+                id: "kugou:\(hash)",
+                trackId: hash,
+                title: title,
+                artist: artist,
+                album: album,
+                durationMs: dur,
+                artworkURL: rawArt,
+                provider: .kugou,
+                localFileName: nil,
+                trackNumber: nil
+            )
+        }
+    }
+
+    private func searchKugouLegacy(encoded: String, limit: Int) async -> [Song] {
+        guard let url = URL(string: "https://mobilesearch.kugou.com/api/v3/search/song?keyword=\(encoded)&page=1&pagesize=\(limit)&showtype=1") else { return [] }
         guard let (data, _) = try? await session.data(from: url),
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let d = json["data"] as? [String: Any],
@@ -467,6 +506,18 @@ final class CloudMusicService {
                 trackNumber: numericInt(item["track"])
             )
         }
+    }
+
+    private func kugouCleanText(_ raw: String) -> String {
+        var text = raw.replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
+        let entities = [
+            ("&amp;", "&"), ("&quot;", "\""), ("&#39;", "'"),
+            ("&lt;", "<"), ("&gt;", ">"), ("&nbsp;", " ")
+        ]
+        for (from, to) in entities {
+            text = text.replacingOccurrences(of: from, with: to)
+        }
+        return text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     // MARK: - Stream Resolution with Fast Auto-Fallback
