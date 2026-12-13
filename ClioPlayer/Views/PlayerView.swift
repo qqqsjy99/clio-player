@@ -75,6 +75,8 @@ private struct PlayerContentStage: View {
     @State private var lyricOffsetMs: Int64 = 0
     /// 静止态 Hero 封面在播放页命名坐标空间中的 frame（供形变封面连续插值）。
     @State private var restingCoverFrame: CGRect = .zero
+    /// 沉浸画布在播放页命名坐标空间中的 frame（沉浸模式的形变收尾目标）。
+    @State private var restingImmersiveFrame: CGRect = .zero
     @Namespace private var lyricTransitionNS
 
     /// morph 缺省时的恒全屏模型（正常路径不会用到）。
@@ -111,11 +113,6 @@ private struct PlayerContentStage: View {
             }()
             // 沉浸式大封面仅在未选“全屏封面”背景且开启沉浸式大封面时铺顶，避免与全屏背景双重叠加
             let showImmersiveBackdrop = settings.immersiveCover && settings.playerBackground != .fullscreen && !isLandscape && effectiveCoverTheme == .square
-            // 沉浸画布在命名空间中的 frame（形变封面的收尾目标，与沉浸层像素对齐）。
-            let immersiveCanvas: CGRect? = showImmersiveBackdrop ? CGRect(
-                x: 0, y: 8, width: geo.size.width,
-                height: min(geo.size.height * 0.62, max(geo.size.width, geo.size.height * 0.52))
-            ) : nil
 
             ZStack(alignment: .top) {
                 if showImmersiveBackdrop {
@@ -162,6 +159,13 @@ private struct PlayerContentStage: View {
                             Color.clear
                         }
                         .frame(width: geo.size.width, height: coverH)
+                        // 沉浸画布锚点：形变封面收尾到同一 rect + 圆角 0，
+                        // 末帧与沉浸层像素对齐（restingImmersiveFrame 用命名空间坐标）。
+                        .surfaceRestingAnchor(
+                            spaceName: ClioPlayerSurfaceSpace.name,
+                            frame: $restingImmersiveFrame,
+                            isEnabled: true
+                        )
                         .clipped()
                         .mask(
                             LinearGradient(
@@ -228,7 +232,7 @@ private struct PlayerContentStage: View {
                             settings: settings,
                             effectiveCoverTheme: effectiveCoverTheme,
                             morph: morphModel,
-                            immersiveCanvas: immersiveCanvas
+                            immersiveCanvas: restingImmersiveFrame.width > 1 ? restingImmersiveFrame : nil
                         )
                     }
                 }
@@ -316,15 +320,6 @@ private struct PlayerContentStage: View {
         }
         // 单一形变表面专用坐标空间：位于外层卡片位移内部，测量结果不受裁切 / 弹簧位移影响。
         .coordinateSpace(name: ClioPlayerSurfaceSpace.name)
-        // 测量命名空间原点的全局位置，供形变封面换算迷你封面在页面坐标里的起点。
-        .background(
-            GeometryReader { proxy in
-                let origin = proxy.frame(in: .global).origin
-                Color.clear
-                    .onAppear { PlayerSurfaceGeometry.pageOriginInGlobal = origin }
-                    .onChange(of: origin) { PlayerSurfaceGeometry.pageOriginInGlobal = $0 }
-            }
-        )
     }
 
     private func triggerSafeDismiss() {
@@ -2936,18 +2931,15 @@ private struct CoverflowCarouselView: View {
 
 // MARK: - 单一形变表面（surface morph）辅助
 
-/// 单一形变表面的几何交接：
-/// - 宿主写入迷你条 / 迷你封面的**全局** rect（它有底栏锚点）；
-/// - 播放页测量自己命名空间原点的全局位置（不假设安全区行为）；
-/// - 形变封面用「迷你封面全局 − 页面原点」得到它在页面坐标里的起点。
-/// 全局可变量：形变封面只在展开动画里读它们，均在 onAppear 时一次性写入，
+/// 单一形变表面的几何交接（全部是**卡片局部坐标**，即播放页命名空间坐标）：
+/// 卡片以全屏尺寸排版、整体被外层容器位移 / 裁切，所以封面在卡片内的起点
+/// 就是它在迷你条内的偏移，与卡片当前位移无关——表面带着内容一起形变。
+/// 宿主 onAppear 一次性写入，形变封面只在展开动画里读，
 /// 避免把几何上报变成 @Published 触发播放页重建。
 enum PlayerSurfaceGeometry {
-    static var miniBarGlobalFrame: CGRect = .zero
-    static var miniCoverGlobalFrame: CGRect = CGRect(x: 0, y: 0, width: 46, height: 46)
+    /// 迷你封面在迷你条（= 卡片起点）内的偏移 rect。
+    static var miniCoverInCard: CGRect = CGRect(x: 12, y: 8, width: 46, height: 46)
     static var miniCoverCornerRadius: CGFloat = 12
-    /// 播放页命名空间原点在全局坐标中的位置（由播放页自己测量上报）。
-    static var pageOriginInGlobal: CGPoint = .zero
 }
 
 /// 全屏内容分段淡入：progress < 0.34 时完全不显示（迷你条内容接管），
@@ -3052,18 +3044,9 @@ struct SurfaceMorphCoverModifier: ViewModifier {
         return cornerRadius
     }
 
-    /// 迷你条封面在播放页命名空间中的等效 frame：
-    /// 播放页以全屏尺寸排版、只被外层容器裁切，所以封面当前在屏幕上的位置
-    /// 等于「迷你条全局封面 − 播放页命名空间原点」（两边各自测量上报）。
+    /// 迷你封面在卡片（命名空间）坐标中的起点：封面在迷你条内的偏移。
     private var miniFrame: CGRect {
-        let global = PlayerSurfaceGeometry.miniCoverGlobalFrame
-        let origin = PlayerSurfaceGeometry.pageOriginInGlobal
-        return CGRect(
-            x: global.minX - origin.x,
-            y: global.minY - origin.y,
-            width: global.width,
-            height: global.height
-        )
+        PlayerSurfaceGeometry.miniCoverInCard
     }
 }
 

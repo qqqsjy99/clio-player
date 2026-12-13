@@ -388,6 +388,12 @@ private struct PlayerSurfaceHost: View {
     @Binding var isPresented: Bool
     @ObservedObject var morph: PlayerMorphModel
 
+    /// 迷你态点击表面 = 展开（对齐底栏的 onExpand 行为）。
+    private func expandFromMini() {
+        guard !isClosing else { return }
+        morph.animate(to: 1)
+    }
+
     @State private var isClosing = false
     @State private var isDragging = false
 
@@ -447,25 +453,22 @@ private struct PlayerSurfaceHost: View {
                         drawsCover: !usesInternalMorphCover(landscape: forcedLandscape),
                         progress: p,
                         barSize: miniGlobal.size,
-                        coverInBar: resolvedMiniCoverInBar()
+                        coverInBar: resolvedMiniCoverInBar(),
+                        onExpand: expandFromMini
                     )
                     .frame(width: miniGlobal.width, height: miniGlobal.height)
                     .offset(x: cardOriginLocal.x, y: cardOriginLocal.y)
                     .allowsHitTesting(p < 0.30 && !isClosing)
                 }
             }
-            // 把迷你条 / 迷你封面的**全局**几何交给播放页内部的形变封面；
-            // 播放页会自己测量命名空间原点，两边相减得到封面在页面坐标里的起点。
+            // 把迷你封面在卡片（= 播放页命名空间）坐标中的起点交给形变封面：
+            // 卡片以全屏尺寸排版、整体被位移 / 裁切，封面在卡片内的起点就是
+            // 它在迷你条内的偏移，与卡片当前位移无关——表面带着内容一起形变。
             .onAppear {
-                PlayerSurfaceGeometry.miniBarGlobalFrame = miniGlobal
-                PlayerSurfaceGeometry.miniCoverGlobalFrame = CGRect(
-                    x: miniGlobal.minX + resolvedMiniCoverInBar().minX,
-                    y: miniGlobal.minY + resolvedMiniCoverInBar().minY,
-                    width: resolvedMiniCoverInBar().width,
-                    height: resolvedMiniCoverInBar().height
-                )
+                let cover = resolvedMiniCoverInBar()
+                PlayerSurfaceGeometry.miniCoverInCard = cover
                 PlayerSurfaceGeometry.miniCoverCornerRadius = usesInternalMorphCover(landscape: forcedLandscape)
-                    ? 12 : max(8, resolvedMiniCoverInBar().height * 0.26)
+                    ? 12 : max(8, cover.height * 0.26)
                 startPresenting()
             }
         }
@@ -615,6 +618,7 @@ private struct SurfaceMiniContent: View {
     let progress: CGFloat
     let barSize: CGSize
     let coverInBar: CGRect
+    let onExpand: () -> Void
 
     private var opacity: Double {
         let appear = clioSmoothstep(0, 0.05, progress)
@@ -649,6 +653,29 @@ private struct SurfaceMiniContent: View {
                     .lineLimit(1)
             }
             .frame(width: textW, height: max(1, side), alignment: .center)
+            .contentShape(Rectangle())
+            .onTapGesture(perform: onExpand)
+            .simultaneousGesture(
+                // 迷你态手势（对齐原底栏）：
+                // - 上滑展开；下滑幅度超过阈值直接收起关闭（收起即反向形变）；
+                // - 横滑切歌。
+                DragGesture(minimumDistance: 14)
+                    .onEnded { value in
+                        let dx = value.translation.width
+                        let dy = value.translation.height
+                        if dy < -40 && abs(dy) > abs(dx) * 1.2 {
+                            onExpand()
+                        } else if dy > 75 || value.predictedEndTranslation.height > 170 {
+                            // 已在迷你态：无需收起
+                        } else if dx < -62 {
+                            ClioHaptics.medium()
+                            appState.playNext()
+                        } else if dx > 62 {
+                            ClioHaptics.medium()
+                            appState.playPrevious()
+                        }
+                    }
+            )
             .offset(x: textX, y: (barSize.height - side) / 2)
 
             HStack(spacing: 6) {
