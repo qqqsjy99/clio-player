@@ -16,6 +16,19 @@ enum LyricPVEffect {
     case tokyo
 }
 
+enum LyricTypeFace {
+    case standard, serif, rounded, monospaced
+
+    var design: Font.Design {
+        switch self {
+        case .standard: return .default
+        case .serif: return .serif
+        case .rounded: return .rounded
+        case .monospaced: return .monospaced
+        }
+    }
+}
+
 struct LyricThemeSpec {
     let theme: LyricThemeStyle
     let backgroundTop: Color
@@ -27,7 +40,7 @@ struct LyricThemeSpec {
     let glow: Color
     let glowRadius: CGFloat
     let wordGlowBoost: CGFloat
-    let fontDesign: Font.Design
+    let typeFace: LyricTypeFace
     let italicMain: Bool
     let italicSub: Bool
     let mainWeight: Font.Weight
@@ -40,6 +53,8 @@ struct LyricThemeSpec {
     let staggerPattern: [Double]
     let tiltPattern: [Double]
 
+    var fontDesign: Font.Design { typeFace.design }
+
     static func spec(for theme: LyricThemeStyle) -> LyricThemeSpec {
         switch theme {
         case .blur:
@@ -47,7 +62,7 @@ struct LyricThemeSpec {
                 backgroundTop: Color(argb: 0x0A0A0C), backgroundBottom: Color(argb: 0x15151A),
                 ink: .white, secondaryInk: .white.opacity(0.8), accent: .white,
                 secondaryAccent: .white, glow: .clear, glowRadius: 0, wordGlowBoost: 1,
-                fontDesign: .default, italicMain: false, italicSub: false,
+                typeFace: .standard, italicMain: false, italicSub: false,
                 mainWeight: .bold, subWeight: .medium, letterSpacing: 0,
                 effect: .none, heroScale: 1.0, watermark: "", watermarkAlpha: 0,
                 staggerPattern: [0], tiltPattern: [0])
@@ -58,7 +73,7 @@ struct LyricThemeSpec {
                 ink: Color(argb: 0xE0F7FF), secondaryInk: Color(argb: 0x9AD9EE),
                 accent: Color(argb: 0x64E8FF), secondaryAccent: Color(argb: 0x3E92FF),
                 glow: Color(argb: 0x34D4FF), glowRadius: 10, wordGlowBoost: 1.35,
-                fontDesign: .default, italicMain: false, italicSub: false,
+                typeFace: .standard, italicMain: false, italicSub: false,
                 mainWeight: .semibold, subWeight: .regular, letterSpacing: 0.035,
                 effect: .causticWave, heroScale: 1.09, watermark: "深海", watermarkAlpha: 0.09,
                 staggerPattern: [0.04, 0.58, 0.24, 0.72], tiltPattern: [-2.2, 2.6, -1.4, 1.8])
@@ -69,7 +84,7 @@ struct LyricThemeSpec {
                 ink: Color(argb: 0xFFF1E0), secondaryInk: Color(argb: 0xFFC9A8),
                 accent: Color(argb: 0xFFAF68), secondaryAccent: Color(argb: 0xFF6D82),
                 glow: Color(argb: 0xFF7E5F), glowRadius: 9, wordGlowBoost: 1.25,
-                fontDesign: .serif, italicMain: false, italicSub: true,
+                typeFace: .serif, italicMain: false, italicSub: true,
                 mainWeight: .semibold, subWeight: .regular, letterSpacing: 0.025,
                 effect: .waterMirror, heroScale: 1.08, watermark: "余晖", watermarkAlpha: 0.07,
                 staggerPattern: [0.05, 0.68, 0.34], tiltPattern: [-1.6, 1.9, 0])
@@ -80,7 +95,7 @@ struct LyricThemeSpec {
                 ink: Color(argb: 0xF6F9FF), secondaryInk: Color(argb: 0xC0D4FF),
                 accent: Color(argb: 0x9DE6FF), secondaryAccent: Color(argb: 0xD49BFF),
                 glow: Color(argb: 0xB49EFF), glowRadius: 10, wordGlowBoost: 1.4,
-                fontDesign: .rounded, italicMain: false, italicSub: false,
+                typeFace: .rounded, italicMain: false, italicSub: false,
                 mainWeight: .heavy, subWeight: .medium, letterSpacing: 0.02,
                 effect: .prismSlash, heroScale: 1.13, watermark: "流光", watermarkAlpha: 0.10,
                 staggerPattern: [0, 0.82, 0.38, 0.65, 0.14], tiltPattern: [-3.8, 4.2, -2.1, 3.0, -1.5])
@@ -91,7 +106,7 @@ struct LyricThemeSpec {
                 ink: Color(argb: 0xECEFFF), secondaryInk: Color(argb: 0xA7B7F5),
                 accent: Color(argb: 0x8FB4FF), secondaryAccent: Color(argb: 0xC59BFF),
                 glow: Color(argb: 0x6B8BFF), glowRadius: 11, wordGlowBoost: 1.35,
-                fontDesign: .default, italicMain: false, italicSub: false,
+                typeFace: .standard, italicMain: false, italicSub: false,
                 mainWeight: .medium, subWeight: .light, letterSpacing: 0.06,
                 effect: .spaceWarp, heroScale: 1.15, watermark: "光年", watermarkAlpha: 0.08,
                 staggerPattern: [0.45, 0.08, 0.78, 0.28], tiltPattern: [0, -2.8, 2.8, -1.2])
@@ -102,7 +117,7 @@ struct LyricThemeSpec {
                 ink: Color(argb: 0xF5FAFF), secondaryInk: Color(argb: 0x7BE9FF),
                 accent: Color(argb: 0xFF52DC), secondaryAccent: Color(argb: 0x00F0FF),
                 glow: Color(argb: 0x00E5FF), glowRadius: 12, wordGlowBoost: 1.55,
-                fontDesign: .monospaced, italicMain: false, italicSub: false,
+                typeFace: .monospaced, italicMain: false, italicSub: false,
                 mainWeight: .heavy, subWeight: .medium, letterSpacing: 0.03,
                 effect: .cyberGlitch, heroScale: 1.12, watermark: "霓虹", watermarkAlpha: 0.09,
                 staggerPattern: [0.02, 0.76, 0.26, 0.58], tiltPattern: [-4.5, 4.2, -2.5, 3.6])
@@ -113,7 +128,7 @@ struct LyricThemeSpec {
                 ink: Color(argb: 0xFDF3E3), secondaryInk: Color(argb: 0xE7CEAE),
                 accent: Color(argb: 0xFFD8A8), secondaryAccent: Color(argb: 0xE56B55),
                 glow: Color(argb: 0xD49B6A), glowRadius: 6, wordGlowBoost: 1.15,
-                fontDesign: .serif, italicMain: true, italicSub: true,
+                typeFace: .serif, italicMain: true, italicSub: true,
                 mainWeight: .semibold, subWeight: .regular, letterSpacing: 0.025,
                 effect: .verticalCalligraphy, heroScale: 1.09, watermark: "風", watermarkAlpha: 0.14,
                 staggerPattern: [0.03, 0.36, 0.12, 0.48], tiltPattern: [-1.8, 2.2, -1.0, 1.5])
@@ -124,7 +139,7 @@ struct LyricThemeSpec {
                 ink: Color(argb: 0xFAF5E4), secondaryInk: Color(argb: 0xD5D7F2),
                 accent: Color(argb: 0xFFE58F), secondaryAccent: Color(argb: 0x9DB8FF),
                 glow: Color(argb: 0xFFD875), glowRadius: 10, wordGlowBoost: 1.32,
-                fontDesign: .serif, italicMain: false, italicSub: false,
+                typeFace: .serif, italicMain: false, italicSub: false,
                 mainWeight: .semibold, subWeight: .regular, letterSpacing: 0.035,
                 effect: .constellation, heroScale: 1.10, watermark: "月", watermarkAlpha: 0.07,
                 staggerPattern: [0.14, 0.62, 0.34, 0.76], tiltPattern: [-2.0, 2.4, 0, 1.6])
@@ -135,7 +150,7 @@ struct LyricThemeSpec {
                 ink: Color(argb: 0xF3FFE6), secondaryInk: Color(argb: 0xBCEFA8),
                 accent: Color(argb: 0xB8FF4F), secondaryAccent: Color(argb: 0x28F0B4),
                 glow: Color(argb: 0x7DFF6B), glowRadius: 8, wordGlowBoost: 1.35,
-                fontDesign: .rounded, italicMain: false, italicSub: false,
+                typeFace: .rounded, italicMain: false, italicSub: false,
                 mainWeight: .heavy, subWeight: .medium, letterSpacing: 0.015,
                 effect: .popSticker, heroScale: 1.14, watermark: "青柠", watermarkAlpha: 0.08,
                 staggerPattern: [0.06, 0.78, 0.24, 0.64, 0.40], tiltPattern: [-4.2, 4.8, -3.0, 3.6, -2.0])
@@ -146,7 +161,7 @@ struct LyricThemeSpec {
                 ink: Color(argb: 0xFCF7FF), secondaryInk: Color(argb: 0xE3D5F5),
                 accent: Color(argb: 0xF2C6FF), secondaryAccent: Color(argb: 0x9EE8C8),
                 glow: Color(argb: 0xC8B6FF), glowRadius: 9, wordGlowBoost: 1.25,
-                fontDesign: .serif, italicMain: false, italicSub: true,
+                typeFace: .serif, italicMain: false, italicSub: true,
                 mainWeight: .medium, subWeight: .regular, letterSpacing: 0.03,
                 effect: .painterlyBloom, heroScale: 1.09, watermark: "花园", watermarkAlpha: 0.08,
                 staggerPattern: [0.08, 0.56, 0.26, 0.70], tiltPattern: [-2.2, 2.0, -1.2, 2.4])
@@ -157,7 +172,7 @@ struct LyricThemeSpec {
                 ink: Color(argb: 0xF3E5C6), secondaryInk: Color(argb: 0xCDBB96),
                 accent: Color(argb: 0xF7CE8B), secondaryAccent: Color(argb: 0xD98468),
                 glow: Color(argb: 0xC79F5E), glowRadius: 5, wordGlowBoost: 1.15,
-                fontDesign: .serif, italicMain: false, italicSub: false,
+                typeFace: .serif, italicMain: false, italicSub: false,
                 mainWeight: .bold, subWeight: .medium, letterSpacing: 0.03,
                 effect: .cinemaGate, heroScale: 1.08, watermark: "胶片", watermarkAlpha: 0.09,
                 staggerPattern: [0.42, 0.08, 0.68, 0.28], tiltPattern: [0, -1.6, 1.8, 0])
@@ -168,7 +183,7 @@ struct LyricThemeSpec {
                 ink: Color(argb: 0xF6FAFF), secondaryInk: Color(argb: 0xC3D7F4),
                 accent: Color(argb: 0xFF8844), secondaryAccent: Color(argb: 0x4CD8FF),
                 glow: Color(argb: 0xFF7D45), glowRadius: 10, wordGlowBoost: 1.38,
-                fontDesign: .default, italicMain: false, italicSub: false,
+                typeFace: .standard, italicMain: false, italicSub: false,
                 mainWeight: .bold, subWeight: .medium, letterSpacing: 0.03,
                 effect: .tokyo, heroScale: 1.13, watermark: "東京", watermarkAlpha: 0.07,
                 staggerPattern: [0.04, 0.70, 0.12, 0.78, 0.28], tiltPattern: [-2.4, 2.6, -1.6, 2.0, -1.8])

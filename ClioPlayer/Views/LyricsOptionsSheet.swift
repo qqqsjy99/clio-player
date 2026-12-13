@@ -74,8 +74,8 @@ struct LyricsOptionsSheet: View {
                                startPoint: .center, endPoint: .bottom)
 
                 VStack(alignment: .leading, spacing: 2) {
-                    (Text("逐字").foregroundStyle(spec.accent)
-                        + Text("歌词").foregroundStyle(spec.ink.opacity(0.68)))
+                    (Text("逐字").foregroundColor(spec.accent)
+                        + Text("歌词").foregroundColor(spec.ink.opacity(0.68)))
                         .font(previewFont)
                         .lineLimit(1)
                     Text(theme.rawValue)

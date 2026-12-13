@@ -2088,18 +2088,32 @@ private struct ClioWordLyricRowView: View {
     @State private var measuredWidth: CGFloat = 320
 
     private var swiftUIFont: Font {
-        let base = Font.system(size: fontSize, weight: .bold, design: spec.fontDesign)
+        let base = Font.system(size: fontSize, weight: spec.mainWeight, design: spec.fontDesign)
         return spec.italicMain ? base.italic() : base
     }
 
+    private var uiWeight: UIFont.Weight {
+        switch spec.mainWeight {
+        case .ultraLight: return .ultraLight
+        case .thin: return .thin
+        case .light: return .light
+        case .regular: return .regular
+        case .medium: return .medium
+        case .semibold: return .semibold
+        case .heavy: return .heavy
+        case .black: return .black
+        default: return .bold
+        }
+    }
+
     private var uiFont: UIFont {
-        let base = UIFont.systemFont(ofSize: fontSize, weight: .bold)
+        let base = UIFont.systemFont(ofSize: fontSize, weight: uiWeight)
         let design: UIFontDescriptor.SystemDesign
-        switch spec.fontDesign {
+        switch spec.typeFace {
         case .serif: design = .serif
         case .rounded: design = .rounded
         case .monospaced: design = .monospaced
-        default: design = .default
+        case .standard: design = .default
         }
         var descriptor = base.fontDescriptor.withDesign(design) ?? base.fontDescriptor
         if spec.italicMain,
