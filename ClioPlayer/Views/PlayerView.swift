@@ -152,18 +152,22 @@ private struct PlayerContentStage: View {
                         .animation(.easeOut(duration: 0.30), value: showLyrics)
                         .allowsHitTesting(false)
 
-                        // 清晰封面从安全区顶部下方开始，作为沉浸氛围背景跟随展开进度平滑淡入。
+                        // 沉浸氛围铺顶层：轻度柔化模糊并配合渐变遮罩，作为前景圆角封面的氛围衬底跟随展开平滑淡入，
+                        // 避免与前景清晰圆角卡片产生双图重影。
                         ClioRemoteImage(urlString: song.artworkURL, contentMode: .fill) {
                             Color.clear
                         }
                         .frame(width: geo.size.width, height: coverH)
+                        .scaleEffect(1.06)
+                        .blur(radius: 22)
                         .clipped()
+                        .opacity(0.78)
                         .mask(
                             LinearGradient(
                                 stops: [
                                     .init(color: .clear, location: 0.0),
-                                    .init(color: .white, location: 0.13),
-                                    .init(color: .white, location: 0.54),
+                                    .init(color: .white, location: 0.16),
+                                    .init(color: .white, location: 0.52),
                                     .init(color: .clear, location: 1.0)
                                 ],
                                 startPoint: .top,

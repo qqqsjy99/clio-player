@@ -643,7 +643,7 @@ private struct SurfaceMiniContent: View {
     let onExpand: () -> Void
 
     private var opacity: Double {
-        let disappear = 1 - clioSmoothstep(0.16, 0.34, progress)
+        let disappear = 1 - clioSmoothstep(0.04, 0.22, progress)
         return Double(max(0, min(1, disappear)))
     }
 
