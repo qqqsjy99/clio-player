@@ -64,6 +64,16 @@ final class ClioWidgetBridge {
             .sink { [weak self] _ in self?.writeSnapshot(reload: true) }
             .store(in: &cancellables)
 
+        // 退到桌面/进入后台时补一次重载：WidgetKit 对后台扩展的时间线刷新有预算，
+        // 若不在这一刻滚一次窗口，用户回到桌面看到的会是上一次播放时留下的旧片段。
+        NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)
+            .sink { [weak self] _ in self?.writeSnapshot(reload: true) }
+            .store(in: &cancellables)
+
+        NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)
+            .sink { [weak self] _ in self?.writeSnapshot(reload: true) }
+            .store(in: &cancellables)
+
         // 首次启动时先把已有状态推给桌面，哪怕还没开始播放。
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
             self?.writeSnapshot(reload: true)
