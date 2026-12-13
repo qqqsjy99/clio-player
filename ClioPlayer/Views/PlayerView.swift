@@ -1,4 +1,5 @@
 import AVKit
+import Combine
 import CoreText
 import SwiftUI
 
@@ -50,8 +51,6 @@ private struct PlayerContentStage: View {
     @State private var showQueue = false
     @State private var showActions = false
     @State private var showLyricShare = false
-    @State private var isScrubbing = false
-    @State private var scrubTimeMs: Double = 0
     @State private var hasDismissed = false
     @State private var coverDragX: CGFloat = 0
     @State private var copiedLyricTip: String?
@@ -126,7 +125,7 @@ private struct PlayerContentStage: View {
                                 titleRow(song: song)
                                     .contentShape(Rectangle())
                                     .highPriorityGesture(headerDismissGesture)
-                                progressSection(song: song, settings: settings)
+                                PlayerProgressBar(song: song, settings: settings, audio: audio, clock: audio.clock)
                                 transportControls(settings: settings)
                                 if settings.showVolumeControl && geo.size.height >= 580 {
                                     volumeBar
@@ -136,7 +135,7 @@ private struct PlayerContentStage: View {
                             }
                             .frame(width: leftWidth)
 
-                            lyricsStage(settings: settings)
+                            lyricsStage(settings: settings, isVisible: true)
                                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                         }
                         .padding(.horizontal, 24)
@@ -303,7 +302,7 @@ private struct PlayerContentStage: View {
 
         return ZStack(alignment: .topLeading) {
             // 1. 歌词舞台常驻视图树：切歌词时从下方 200pt 顺滑上推并淡入，关闭时向下推回
-            lyricsStage(settings: settings)
+            lyricsStage(settings: settings, isVisible: showLyrics)
                 .frame(width: colW, height: lyricsH)
                 .offset(x: 0, y: lyricsTop + (showLyrics ? 0 : 200))
                 .opacity(showLyrics ? 1.0 : 0.0)
@@ -472,7 +471,7 @@ private struct PlayerContentStage: View {
             // 5. 底部控制区固定承托（支持下滑收起）
             if !controlsHiddenByImmerse {
                 VStack(spacing: 12) {
-                    progressSection(song: song, settings: settings)
+                    PlayerProgressBar(song: song, settings: settings, audio: audio, clock: audio.clock)
                     transportControls(settings: settings)
                     if settings.showVolumeControl {
                         volumeBar
@@ -669,12 +668,14 @@ private struct PlayerContentStage: View {
     }
 
     // MARK: - 逐字歌词舞台 + 右下角悬浮玻璃歌词选项菜单
-    private func lyricsStage(settings: AuraSettings) -> some View {
+    private func lyricsStage(settings: AuraSettings, isVisible: Bool) -> some View {
         ZStack(alignment: .bottomTrailing) {
             ImmersiveLyricsView(
                 lyrics: appState.lyrics,
-                currentTimeMs: max(0, audio.currentTimeMs + lyricOffsetMs),
+                clock: audio.clock,
+                lyricOffsetMs: lyricOffsetMs,
                 isPlaying: audio.isPlaying,
+                isVisible: isVisible,
                 liveTimeMs: { max(0, audio.livePlaybackTimeMs() + lyricOffsetMs) },
                 immersiveBlur: settings.immersiveLyrics,
                 showTranslation: settings.showLyricTranslation,
@@ -806,85 +807,100 @@ private struct PlayerContentStage: View {
         .padding(.horizontal, 26)
     }
 
-    // MARK: - 炫光进度条（区分 Hyper / One / 不开启）+ 音质胶囊
-    private func progressSection(song: Song, settings: AuraSettings) -> some View {
-        let totalMs = max(1.0, Double(max(audio.durationMs, song.durationMs)))
-        let currentMs = isScrubbing ? scrubTimeMs : Double(audio.currentTimeMs)
-        let ratio = max(0, min(1, currentMs / totalMs))
-        let glowStyle = settings.glowProgressStyle
+    // MARK: - 炫光进度条（独立订阅 20Hz clock，父视图树不受高频进度影响）
+    private struct PlayerProgressBar: View {
+        let song: Song
+        let settings: AuraSettings
+        @ObservedObject var audio: AudioPlayerManager
+        @ObservedObject var clock: PlaybackClock
+        @EnvironmentObject var appState: AppState
+        @State private var isScrubbing = false
+        @State private var scrubTimeMs: Double = 0
 
-        return VStack(spacing: 8) {
-            GeometryReader { geo in
-                let baseHeight: CGFloat = glowStyle == .one ? 8 : (settings.interfaceStyle == .material ? 7 : 5)
-                let barHeight: CGFloat = isScrubbing ? baseHeight + 4 : baseHeight
-                ZStack(alignment: .leading) {
-                    Capsule()
-                        .fill(Color.white.opacity(0.22))
-                        .frame(height: barHeight)
+        var body: some View {
+            let totalMs = max(1.0, Double(max(audio.durationMs, song.durationMs)))
+            let currentMs = isScrubbing ? scrubTimeMs : Double(clock.timeMs)
+            let ratio = max(0, min(1, currentMs / totalMs))
+            let glowStyle = settings.glowProgressStyle
 
-                    Capsule()
-                        .fill(glowStyle == .one ? appState.effectiveAccentColor : Color.white.opacity(0.95))
-                        .frame(width: max(barHeight, geo.size.width * ratio), height: barHeight)
-                        .shadow(
-                            color: glowStyle == .off ? .clear : (glowStyle == .one ? appState.effectiveAccentColor.opacity(0.85) : Color.white.opacity(0.75)),
-                            radius: glowStyle == .off ? 0 : (isScrubbing ? 12 : 7)
-                        )
+            VStack(spacing: 8) {
+                GeometryReader { geo in
+                    let baseHeight: CGFloat = glowStyle == .one ? 8 : (settings.interfaceStyle == .material ? 7 : 5)
+                    let barHeight: CGFloat = isScrubbing ? baseHeight + 4 : baseHeight
+                    ZStack(alignment: .leading) {
+                        Capsule()
+                            .fill(Color.white.opacity(0.22))
+                            .frame(height: barHeight)
+
+                        Capsule()
+                            .fill(glowStyle == .one ? appState.effectiveAccentColor : Color.white.opacity(0.95))
+                            .frame(width: max(barHeight, geo.size.width * ratio), height: barHeight)
+                            .shadow(
+                                color: glowStyle == .off ? .clear : (glowStyle == .one ? appState.effectiveAccentColor.opacity(0.85) : Color.white.opacity(0.75)),
+                                radius: glowStyle == .off ? 0 : (isScrubbing ? 12 : 7)
+                            )
+                    }
+                    .frame(maxHeight: .infinity, alignment: .center)
+                    .contentShape(Rectangle())
+                    .gesture(
+                        DragGesture(minimumDistance: 0)
+                            .onChanged { value in
+                                isScrubbing = true
+                                let pct = max(0, min(1, value.location.x / max(1, geo.size.width)))
+                                scrubTimeMs = pct * totalMs
+                            }
+                            .onEnded { value in
+                                let pct = max(0, min(1, value.location.x / max(1, geo.size.width)))
+                                audio.seek(toMs: Int64(pct * totalMs))
+                                isScrubbing = false
+                            }
+                    )
+                    .animation(.easeOut(duration: 0.16), value: isScrubbing)
                 }
-                .frame(maxHeight: .infinity, alignment: .center)
-                .contentShape(Rectangle())
-                .gesture(
-                    DragGesture(minimumDistance: 0)
-                        .onChanged { value in
-                            isScrubbing = true
-                            let pct = max(0, min(1, value.location.x / max(1, geo.size.width)))
-                            scrubTimeMs = pct * totalMs
-                        }
-                        .onEnded { value in
-                            let pct = max(0, min(1, value.location.x / max(1, geo.size.width)))
-                            audio.seek(toMs: Int64(pct * totalMs))
-                            isScrubbing = false
-                        }
-                )
-                .animation(.easeOut(duration: 0.16), value: isScrubbing)
-            }
-            .frame(height: 24)
+                .frame(height: 24)
 
-            HStack {
-                Text(formatMs(Int64(currentMs)))
-                    .font(.caption2.monospacedDigit())
-                    .foregroundStyle(.white.opacity(0.75))
-                Spacer()
-                if settings.showAudioInfoBadge && !song.isLocal {
-                    Menu {
-                        ForEach(StreamQuality.allCases) { q in
-                            Button {
-                                appState.switchQuality(q)
-                            } label: {
-                                HStack {
-                                    Text("\(q.displayName) (\(q.badgeText))")
-                                    if q == audio.activeQuality {
-                                        Image(systemName: "checkmark")
+                HStack {
+                    Text(Self.formatMs(Int64(currentMs)))
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(.white.opacity(0.75))
+                    Spacer()
+                    if settings.showAudioInfoBadge && !song.isLocal {
+                        Menu {
+                            ForEach(StreamQuality.allCases) { q in
+                                Button {
+                                    appState.switchQuality(q)
+                                } label: {
+                                    HStack {
+                                        Text("\(q.displayName) (\(q.badgeText))")
+                                        if q == audio.activeQuality {
+                                            Image(systemName: "checkmark")
+                                        }
                                     }
                                 }
                             }
+                        } label: {
+                            let sourcePrefix = appState.activeSourceLabel.isEmpty ? "" : "\(appState.activeSourceLabel) · "
+                            Text(appState.isResolvingStream ? "解析音源中…" : "\(sourcePrefix)\(audio.activeQuality.badgeText)")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(.white.opacity(0.94))
+                                .padding(.horizontal, 11)
+                                .padding(.vertical, 3)
+                                .background(Color.white.opacity(0.16), in: Capsule())
                         }
-                    } label: {
-                        let sourcePrefix = appState.activeSourceLabel.isEmpty ? "" : "\(appState.activeSourceLabel) · "
-                        Text(appState.isResolvingStream ? "解析音源中…" : "\(sourcePrefix)\(audio.activeQuality.badgeText)")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(.white.opacity(0.94))
-                            .padding(.horizontal, 11)
-                            .padding(.vertical, 3)
-                            .background(Color.white.opacity(0.16), in: Capsule())
                     }
+                    Spacer()
+                    Text(Self.formatMs(Int64(totalMs)))
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(.white.opacity(0.75))
                 }
-                Spacer()
-                Text(formatMs(Int64(totalMs)))
-                    .font(.caption2.monospacedDigit())
-                    .foregroundStyle(.white.opacity(0.75))
             }
+            .padding(.horizontal, 26)
         }
-        .padding(.horizontal, 26)
+
+        private static func formatMs(_ ms: Int64) -> String {
+            let total = max(0, Int(ms / 1000))
+            return String(format: "%d:%02d", total / 60, total % 60)
+        }
     }
 
     // MARK: - 主播放控制区
@@ -1238,10 +1254,6 @@ private struct PlayerContentStage: View {
         }
     }
 
-    private func formatMs(_ ms: Int64) -> String {
-        let total = max(0, Int(ms / 1000))
-        return String(format: "%d:%02d", total / 60, total % 60)
-    }
 }
 
 private extension LyricThemeStyle {
@@ -2022,8 +2034,12 @@ struct PlayerActionsSheet: View {
 /// 沉浸式逐字卡拉OK歌词页：60/120fps TimelineView 实时采样 AVPlayer 毫秒进度，支持真 YRC 逐字与 LRC 连续柔光扫过
 struct ImmersiveLyricsView: View {
     let lyrics: [LyricLine]
-    let currentTimeMs: Int64
+    /// 20Hz 位置时钟：只在「当前行发生变化」时才写 @State，避免整段歌词 ForEach 每帧重建。
+    let clock: PlaybackClock
+    let lyricOffsetMs: Int64
     let isPlaying: Bool
+    /// 歌词舞台是否可见：未进入歌词页时暂停逐字动画，避免后台空转 120fps。
+    let isVisible: Bool
     let liveTimeMs: () -> Int64
     let immersiveBlur: Bool
     let showTranslation: Bool
@@ -2033,8 +2049,13 @@ struct ImmersiveLyricsView: View {
     let onSeek: (Int64) -> Void
     let onCopy: (String) -> Void
 
-    private var activeIndex: Int {
-        lyrics.lastIndex(where: { $0.timeMs <= currentTimeMs }) ?? 0
+    @State private var activeIndex: Int = 0
+    /// 暂停 / 不可见时用于静态渲染的时间点，避免 TimelineView 空转。
+    @State private var pausedNowMs: Int64 = 0
+
+    private func resolvedActiveIndex() -> Int {
+        let t = max(0, clock.timeMs + lyricOffsetMs)
+        return lyrics.lastIndex(where: { $0.timeMs <= t }) ?? 0
     }
 
     var body: some View {
@@ -2056,8 +2077,10 @@ struct ImmersiveLyricsView: View {
                             let distance = abs(idx - activeIndex)
                             VStack(alignment: .leading, spacing: 5) {
                                 if isActive {
-                                    TimelineView(.animation(paused: !isPlaying)) { _ in
-                                        let nowMs = liveTimeMs()
+                                    // 始终用同一 TimelineView 结构，避免播放/暂停切换时
+                                    // ClioWordLyricRowView 的布局缓存被重建；暂停或不可见时时钟不空转。
+                                    TimelineView(.animation(paused: !(isPlaying && isVisible))) { _ in
+                                        let nowMs = (isPlaying && isVisible) ? liveTimeMs() : pausedNowMs
                                         activeLineView(line: line, nowMs: nowMs)
                                     }
                                 } else {
@@ -2115,18 +2138,40 @@ struct ImmersiveLyricsView: View {
                     )
                 )
                 .onAppear {
+                    let idx = resolvedActiveIndex()
+                    if idx != activeIndex { activeIndex = idx }
+                    pausedNowMs = max(0, clock.timeMs + lyricOffsetMs)
                     DispatchQueue.main.async {
-                        proxy.scrollTo(activeIndex, anchor: .center)
+                        proxy.scrollTo(idx, anchor: .center)
                     }
                 }
-                .onChange(of: lyrics.count) { _ in
+                .onChange(of: lyrics) { _ in
+                    let idx = resolvedActiveIndex()
+                    if idx != activeIndex { activeIndex = idx }
+                    pausedNowMs = max(0, clock.timeMs + lyricOffsetMs)
                     DispatchQueue.main.async {
-                        proxy.scrollTo(activeIndex, anchor: .center)
+                        proxy.scrollTo(idx, anchor: .center)
                     }
                 }
                 .onChange(of: activeIndex) { newIdx in
                     withAnimation(.spring(response: 0.45, dampingFraction: 0.84)) {
                         proxy.scrollTo(newIdx, anchor: .center)
+                    }
+                }
+                // 20Hz 进度只在「当前行改变」或「暂停拖动」时才更新 UI，
+                // 播放中由逐字 TimelineView 自己按帧采样，避免整段 ForEach 高频重建。
+                .onReceive(clock.$timeMs.removeDuplicates()) { t in
+                    if !isPlaying {
+                        let newPaused = max(0, t + lyricOffsetMs)
+                        if newPaused != pausedNowMs { pausedNowMs = newPaused }
+                    }
+                    let idx = resolvedActiveIndex()
+                    if idx != activeIndex { activeIndex = idx }
+                }
+                .onChange(of: isPlaying) { playing in
+                    if !playing {
+                        // 暂停瞬间冻结到当前进度，随后拖动进度条仍能同步扫光位置
+                        pausedNowMs = max(0, clock.timeMs + lyricOffsetMs)
                     }
                 }
             }
@@ -2156,19 +2201,40 @@ private struct ClioWordLyricRowView: View {
 
     @State private var measuredWidth: CGFloat = 320
 
+    /// 逐字扫光每帧只做「读缓存」：CoreText 布局仅在行标识 / 容器宽度 / 字号变化时重建一次。
+    private struct RowKey: Equatable {
+        let lineID: UUID
+        let width: CGFloat
+        let fontSize: CGFloat
+    }
+
     private struct VisualRow: Identifiable {
         let id: Int
         let text: String
         let startUtf16: Int
         let endUtf16: Int
-        let ctLine: CTLine
         let width: CGFloat
+        /// 该视觉行每个 UTF-16 字符的前沿像素偏移（含末尾 = 行宽），构建时一次性算好，
+        /// 扫光帧直接查表，杜绝每帧调用 CTLineGetOffsetForStringIndex。
+        let offsets: [CGFloat]
     }
 
+    private struct CachedLayout {
+        let key: RowKey
+        let rows: [VisualRow]
+        let wordCharCounts: [Double]
+    }
+
+    @State private var cachedLayout: CachedLayout?
+
     var body: some View {
-        let rows = buildVisualRows(maxWidth: max(120, measuredWidth))
+        // 宽度量化到整点，避免 GeometryReader 亚像素抖动触发无谓重排。
+        let width = max(120, measuredWidth).rounded()
+        let key = RowKey(lineID: line.id, width: width, fontSize: fontSize)
+        let layout = (cachedLayout?.key == key) ? cachedLayout! : makeLayout(key: key)
+        let rows = layout.rows
         let totalUtf16 = (line.text as NSString).length
-        let sung = sungUtf16Position(totalUtf16: totalUtf16)
+        let sung = sungUtf16Position(totalUtf16: totalUtf16, wordCharCounts: layout.wordCharCounts)
         let feather = max(8.0, fontSize * 0.45) // 对齐原版 LyricWordRenderer.FEATHER_EM = 0.45f
 
         VStack(alignment: .leading, spacing: 4) {
@@ -2191,6 +2257,23 @@ private struct ClioWordLyricRowView: View {
                         }
                     }
             }
+        )
+        // 首帧同步构建一次后写入 @State；此后 120fps 渲染帧只读 cachedLayout。
+        .onAppear {
+            if cachedLayout?.key != key {
+                cachedLayout = makeLayout(key: key)
+            }
+        }
+        .onChange(of: key) { newKey in
+            cachedLayout = makeLayout(key: newKey)
+        }
+    }
+
+    private func makeLayout(key: RowKey) -> CachedLayout {
+        CachedLayout(
+            key: key,
+            rows: buildVisualRows(maxWidth: key.width),
+            wordCharCounts: line.words.map { Double(($0.text as NSString).length) }
         )
     }
 
@@ -2215,10 +2298,10 @@ private struct ClioWordLyricRowView: View {
             // 当前正在唱的唯一视觉行：按精确字符像素位置 rowAt + 0.45em 羽化过渡带扫过
             let ch = min(row.endUtf16 - 1, max(row.startUtf16, Int(floor(sung))))
             let frac = max(0.0, min(1.0, sung - Double(ch)))
-            let xa = CTLineGetOffsetForStringIndex(row.ctLine, ch, nil)
-            let xb = (ch + 1 < row.endUtf16)
-                ? CTLineGetOffsetForStringIndex(row.ctLine, ch + 1, nil)
-                : row.width
+            // 直接查构建期预算好的字符像素偏移，扫光帧零 CoreText 调用。
+            let local = min(row.offsets.count - 2, max(0, ch - row.startUtf16))
+            let xa = row.offsets[local]
+            let xb = (ch + 1 < row.endUtf16) ? row.offsets[local + 1] : row.width
             let rowAt = xa + (xb - xa) * CGFloat(frac)
             let safeW = max(1.0, row.width)
             let lead = max(0.0, min(1.0, (rowAt - feather * 0.5) / safeW))
@@ -2247,12 +2330,13 @@ private struct ClioWordLyricRowView: View {
     }
 
     /// 精确计算当前时间对应的 UTF-16 字符浮点位置（对齐原版 LyricLine.sungChars(ms)）
-    private func sungUtf16Position(totalUtf16: Int) -> Double {
+    /// 每个词的字符长度已在构建期预算，逐帧只做纯数值累加，不再桥接 NSString。
+    private func sungUtf16Position(totalUtf16: Int, wordCharCounts: [Double]) -> Double {
         guard totalUtf16 > 0 else { return 0 }
-        if !line.words.isEmpty {
+        if !line.words.isEmpty, wordCharCounts.count == line.words.count {
             var cursor = 0.0
-            for word in line.words {
-                let wLen = Double((word.text as NSString).length)
+            for (idx, word) in line.words.enumerated() {
+                let wLen = wordCharCounts[idx]
                 let wEnd = word.startMs + max(1, word.durationMs)
                 if nowMs >= wEnd {
                     cursor += wLen
@@ -2289,15 +2373,22 @@ private struct ClioWordLyricRowView: View {
             let count = CTTypesetterSuggestLineBreak(typesetter, offset, Double(maxWidth))
             let len = max(1, count)
             let ctLine = CTTypesetterCreateLine(typesetter, CFRange(location: offset, length: len))
-            let width = CGFloat(CTLineGetTypographicBounds(ctLine, nil, nil, nil))
+            let rawWidth = CGFloat(CTLineGetTypographicBounds(ctLine, nil, nil, nil))
+            let width = max(1, rawWidth)
             let sub = ns.substring(with: NSRange(location: offset, length: len))
+            // 预算每个字符的前沿像素位置（末尾补行宽），供 60/120fps 扫光帧直接查表。
+            var offsets = [CGFloat](repeating: 0, count: len + 1)
+            for i in 0..<len {
+                offsets[i] = CGFloat(CTLineGetOffsetForStringIndex(ctLine, offset + i, nil))
+            }
+            offsets[len] = width
             rows.append(VisualRow(
                 id: rowIdx,
                 text: sub,
                 startUtf16: offset,
                 endUtf16: offset + len,
-                ctLine: ctLine,
-                width: max(1, width)
+                width: width,
+                offsets: offsets
             ))
             offset += len
             rowIdx += 1

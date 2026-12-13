@@ -11,14 +11,26 @@ struct AudioTrackDetails {
     let fileSizeText: String
 }
 
+/// 独立的 20Hz 播放位置时钟。
+/// 逐字歌词与进度条只订阅此对象，避免 `currentTimeMs` 每 50ms 变化时
+/// 让整棵 PlayerContentStage 重型视图树（封面轮播、背景、工具栏…）跟着重建。
+@MainActor
+final class PlaybackClock: ObservableObject {
+    @Published var timeMs: Int64 = 0
+}
+
 @MainActor
 final class AudioPlayerManager: ObservableObject {
     @Published var isPlaying: Bool = false
-    @Published var currentTimeMs: Int64 = 0
+    /// 高频位置不再走 @Published：改由 `clock` 单独广播，避免整页刷新。
+    private(set) var currentTimeMs: Int64 = 0
     @Published var durationMs: Int64 = 0
     @Published var volume: Float = 1.0
     @Published var activeQuality: StreamQuality = .lossless
     @Published var currentTrackDetails: AudioTrackDetails?
+
+    /// 供进度条 / 逐字歌词高频订阅的独立位置时钟。
+    let clock = PlaybackClock()
 
     private let player = AVPlayer()
     private var playbackRate: Float = 1.0
@@ -87,6 +99,7 @@ final class AudioPlayerManager: ObservableObject {
         player.pause()
         isPlaying = false
         currentTimeMs = 0
+        clock.timeMs = 0
         self.durationMs = max(0, durationMs)
     }
 
@@ -235,6 +248,7 @@ final class AudioPlayerManager: ObservableObject {
     func seek(toMs ms: Int64) {
         let clamped = max(0, ms)
         currentTimeMs = clamped
+        clock.timeMs = clamped
         let target = CMTime(value: clamped, timescale: 1000)
         player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
             Task { @MainActor in
@@ -433,8 +447,14 @@ final class AudioPlayerManager: ObservableObject {
             Task { @MainActor in
                 let ms = Int64(max(0, time.seconds * 1000))
                 self.currentTimeMs = ms
+                // 高频位置走独立 clock，避免触发 AudioPlayerManager 全量 objectWillChange
+                self.clock.timeMs = ms
                 if let dur = self.player.currentItem?.duration.seconds, dur.isFinite, dur > 0 {
-                    self.durationMs = Int64(dur * 1000)
+                    let durMs = Int64(dur * 1000)
+                    // 仅在时长真正变化时写入 @Published，避免每 50ms 无谓刷新整页
+                    if durMs != self.durationMs {
+                        self.durationMs = durMs
+                    }
                 }
             }
         }
