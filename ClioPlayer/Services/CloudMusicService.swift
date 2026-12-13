@@ -474,7 +474,7 @@ final class CloudMusicService {
                 artworkURL: rawArt,
                 provider: .kugou,
                 localFileName: nil,
-                trackNumber: nil
+                trackNumber: 0
             )
         }
     }
