@@ -1,3 +1,4 @@
+import CoreImage
 import SwiftUI
 import UIKit
 import WidgetKit
@@ -20,6 +21,10 @@ struct ClioWidgetRenderData {
     let followingText: String?
     let karaoke: AttributedString
     let cover: UIImage?
+    /// 时间线级别只算一次的高斯模糊封面。所有 entry 共用同一张已模糊的图，
+    /// 渲染时不再对每个 entry 执行 `.blur(radius:)`，避免 WidgetRenderer
+    /// 在播放窗口内持续做昂贵的离屏模糊。
+    let blurredCover: UIImage?
 
     let titleFont: Font
     let artistFont: Font
@@ -31,7 +36,8 @@ struct ClioWidgetRenderData {
         snapshot: ClioWidgetSnapshot,
         playheadMs: Int64,
         family: WidgetFamily,
-        cover: UIImage?
+        cover: UIImage?,
+        blurredCover: UIImage?
     ) -> ClioWidgetRenderData {
         let compact = family == .systemSmall
         let palette = ClioWidgetPalette.palette(for: snapshot.themeRaw, accentHex: snapshot.accentHex)
@@ -74,6 +80,7 @@ struct ClioWidgetRenderData {
             followingText: followingText,
             karaoke: karaoke,
             cover: cover,
+            blurredCover: blurredCover,
             titleFont: .system(size: compact ? 12.5 : 13.5, weight: .semibold),
             artistFont: .system(size: compact ? 9.5 : 10, weight: .medium),
             lyricFont: .system(size: compact ? 17.5 : 18.5,
@@ -114,6 +121,42 @@ struct ClioWidgetEntry: TimelineEntry {
 enum ClioWidgetImage {
     static let maxPixel: CGFloat = 600
 
+    /// 把封面压到 ≤160px 后做一次高斯模糊。模糊结果在整条时间线里复用，
+    /// 每个 entry 只做缩放绘制，不再重复跑 `.blur(radius: 32)`。
+    /// 该函数只在 provider 生成时间线时调用，开销与 entry 数量无关；
+    /// 分辨率刻意压得很低，避免同一条时间线的归档体积被每 entry 的底图撑大。
+    static func blurredCover(_ image: UIImage, radius: CGFloat = 14) -> UIImage? {
+        // CIImage(cgImage:) 不读取 UIImage.imageOrientation，先归一化，
+        // 避免带旋转信息的封面在背景里被放倒。
+        var source = image
+        if image.imageOrientation != .up {
+            let format = UIGraphicsImageRendererFormat.default()
+            format.scale = 1
+            let renderer = UIGraphicsImageRenderer(size: image.size, format: format)
+            source = renderer.image { _ in
+                image.draw(in: CGRect(origin: .zero, size: image.size))
+            }
+        }
+        guard let cgImage = source.cgImage else { return nil }
+        var ciImage = CIImage(cgImage: cgImage)
+        let longest = max(ciImage.extent.width, ciImage.extent.height)
+        guard longest > 0 else { return nil }
+
+        let scale = min(1, 160 / longest)
+        if scale < 1 {
+            ciImage = ciImage.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+        }
+        let extent = ciImage.extent
+        let blurred = ciImage
+            .clampedToExtent()
+            .applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: radius])
+            .cropped(to: extent)
+
+        let context = CIContext(options: [.useSoftwareRenderer: false])
+        guard let output = context.createCGImage(blurred, from: extent) else { return nil }
+        return UIImage(cgImage: output)
+    }
+
     static func cover(from data: Data?) -> UIImage? {
         guard let data, let image = UIImage(data: data) else { return nil }
         let pixelW = max(1, image.size.width * image.scale)
@@ -134,26 +177,29 @@ enum ClioWidgetImage {
 }
 
 enum ClioWidgetTimeline {
-    /// 一次时间线尽量覆盖整首剩余歌曲。WidgetKit 对 `.after` 重载有刷新预算，
-    /// 20 秒窗口 + 0.5 秒后重载会被系统拒绝，窗口用尽后小组件会停在最后一行。
-    /// 因此改为按词边界一次性生成到歌曲结束，不再依赖播放中的滚动重载。
-    /// 硬上限 720 条：逐词密度下通常可覆盖 3~5 分钟，且 entry 不再携带整份
-    /// snapshot，归档体积可控。超出上限时末尾再请求一次重载作为兜底。
+    /// WidgetKit 对 `.after` 重载有刷新预算，因此时间线要自带足够长的逐字窗口；
+    /// 但逐字 entry 比逐词密得多，一条时间线也不能无限增长（归档体积与系统限制）。
+    /// 折中：每次生成未来 150 秒的逐字 entry，硬上限 720 条，窗口用尽前安排一次
+    /// 兜底重载滚动到下个窗口。即使重载被系统拒绝，150 秒窗口本身也足以覆盖
+    /// 连续 2 分钟以上的播放，不会像旧版 20 秒窗口那样很快停更。
     static let maxEntries = 720
-    static let maxWindowMs: Int64 = 300_000
+    static let horizonMs: Int64 = 150_000
+    static let reloadLeadMs: Int64 = 15_000
 
     static func entries(
         snapshot: ClioWidgetSnapshot,
         now: Date,
         family: WidgetFamily,
-        cover: UIImage?
+        cover: UIImage?,
+        blurredCover: UIImage?
     ) -> [ClioWidgetEntry] {
         let songEnd = max(snapshot.durationMs, snapshot.lines.last?.endTimeMs ?? 0)
         var playhead = max(0, snapshot.playheadMs(at: now))
         if songEnd > 0 { playhead = min(playhead, songEnd) }
 
         func renderData(_ target: Int64) -> ClioWidgetRenderData {
-            ClioWidgetRenderData.make(snapshot: snapshot, playheadMs: target, family: family, cover: cover)
+            ClioWidgetRenderData.make(snapshot: snapshot, playheadMs: target,
+                                      family: family, cover: cover, blurredCover: blurredCover)
         }
 
         // 暂停 / 无歌词：只给当前这一刻。
@@ -161,39 +207,69 @@ enum ClioWidgetTimeline {
             return [ClioWidgetEntry(date: now, playheadMs: playhead, render: renderData(playhead))]
         }
 
-        // 覆盖到歌曲结束；若歌曲异常长，最多看 maxWindowMs。
+        // 最多看未来 150 秒；歌曲剩余不足 150 秒时只排到歌曲结束。
         let horizon: Int64 = {
-            let end = songEnd > playhead ? songEnd : playhead + maxWindowMs
-            return min(end, playhead + maxWindowMs)
+            let end = songEnd > playhead ? songEnd : playhead + horizonMs
+            return min(end, playhead + horizonMs)
         }()
-        var targets: [Int64] = [playhead]
+        var candidates: [Int64] = [playhead]
 
-        // 只取有意义的边界：行首/行尾 + 每个词的 startMs。
-        // 长词（>600ms）最多补 1~2 个中间点，绝不按 250ms 无脑补帧。
+        // 逐字边界：把每个 word 的 duration 按字符数均分，第 i 个字在
+        // startMs + i * duration / chars.count 点亮。这样渲染侧每个 entry
+        // 最多只会多亮一个字，不会出现 2~3 个字一起跳的情况。
+        // 只有 LRC（words 为空）的行按整行 duration 均分到字符。
+        func addCharacters(startMs: Int64, durationMs: Int64, text: String) {
+            let count = text.count
+            guard count > 1 else { return }
+            let duration = max(1, durationMs)
+            for i in 1..<count {
+                // 向上取整，保证 entry 时间点与 filledCount 的整数判定完全一致：
+                // 若用整数除法截断，边界点可能比真正点亮时刻早 1ms，最后一个字
+                // 会等不到 entry 而拖到下一个词才亮。
+                let numerator = duration * Int64(i) + Int64(count) - 1
+                let t = startMs + numerator / Int64(count)
+                if t > playhead && t <= horizon { candidates.append(t) }
+            }
+        }
+
         for line in snapshot.lines {
             if line.endTimeMs <= playhead { continue }
             if line.timeMs > horizon { break }
 
-            if line.timeMs > playhead { targets.append(line.timeMs) }
+            if line.timeMs > playhead { candidates.append(line.timeMs) }
             let lineEnd = line.endTimeMs
-            if lineEnd > playhead && lineEnd <= horizon { targets.append(lineEnd) }
+            if lineEnd > playhead && lineEnd <= horizon { candidates.append(lineEnd) }
 
-            guard !line.words.isEmpty else { continue }
+            if line.words.isEmpty {
+                addCharacters(startMs: line.timeMs,
+                              durationMs: line.endTimeMs - line.timeMs,
+                              text: line.text)
+                continue
+            }
+
             for word in line.words {
                 let start = word.startMs
-                if start > playhead && start <= horizon { targets.append(start) }
-                guard word.durationMs > 600 else { continue }
-                let extra: Int64 = word.durationMs > 1800 ? 2 : 1
-                for step in 1...extra {
-                    let t = start + word.durationMs * step / (extra + 1)
-                    if t > playhead && t <= horizon { targets.append(t) }
-                }
+                if start > playhead && start <= horizon { candidates.append(start) }
+                addCharacters(startMs: start, durationMs: word.durationMs, text: word.text)
             }
         }
 
-        let sorted = Array(Set(targets)).sorted().prefix(maxEntries)
+        // 去掉“渲染结果看起来完全没变”的时间点（例如只多点亮了一个空格）。
+        // 既能压缩 entry 数量，也不会牺牲任何可见的逐字推进。
+        let ordered = Array(Set(candidates)).sorted()
+        var targets: [Int64] = []
+        var lastState: [Int]?
+        for target in ordered {
+            let state = ClioKaraokeText.visibleState(snapshot: snapshot, timeMs: target)
+            if state != lastState {
+                targets.append(target)
+                lastState = state
+            }
+        }
+
+        let capped = targets.prefix(maxEntries)
         var lastDate = now
-        return sorted.map { target in
+        return capped.map { target in
             var date = snapshot.date(forPlayheadMs: target, from: now)
             if date < lastDate { date = lastDate }
             lastDate = date
@@ -212,7 +288,8 @@ struct ClioLyricProvider: TimelineProvider {
         return ClioWidgetEntry(
             date: now,
             playheadMs: 1200,
-            render: .make(snapshot: .demo, playheadMs: 1200, family: context.family, cover: nil)
+            render: .make(snapshot: .demo, playheadMs: 1200, family: context.family,
+                          cover: nil, blurredCover: nil)
         )
     }
 
@@ -229,11 +306,13 @@ struct ClioLyricProvider: TimelineProvider {
         let cover = snapshot.hasCover
             ? ClioWidgetImage.cover(from: ClioWidgetStore.loadCoverData())
             : nil
+        let blurredCover = cover.flatMap { ClioWidgetImage.blurredCover($0) }
         let playhead = max(0, snapshot.playheadMs(at: now))
         completion(ClioWidgetEntry(
             date: now,
             playheadMs: playhead,
-            render: .make(snapshot: snapshot, playheadMs: playhead, family: context.family, cover: cover)
+            render: .make(snapshot: snapshot, playheadMs: playhead, family: context.family,
+                          cover: cover, blurredCover: blurredCover)
         ))
     }
 
@@ -253,7 +332,10 @@ struct ClioLyricProvider: TimelineProvider {
             let cover = snapshot.hasCover
                 ? ClioWidgetImage.cover(from: ClioWidgetStore.loadCoverData())
                 : nil
-            completion(Self.timeline(for: snapshot, now: Date(), family: context.family, cover: cover))
+            // 模糊封面只算这一次，整条时间线共享；每个 entry 只重绘文字层。
+            let blurredCover = cover.flatMap { ClioWidgetImage.blurredCover($0) }
+            completion(Self.timeline(for: snapshot, now: Date(), family: context.family,
+                                     cover: cover, blurredCover: blurredCover))
             return
         }
 
@@ -268,7 +350,8 @@ struct ClioLyricProvider: TimelineProvider {
             snapshot: .empty,
             playheadMs: 0,
             family: context.family,
-            cover: nil
+            cover: nil,
+            blurredCover: nil
         )
         completion(Timeline(entries: [
             ClioWidgetEntry(date: now, playheadMs: 0, render: render)
@@ -279,18 +362,35 @@ struct ClioLyricProvider: TimelineProvider {
         for snapshot: ClioWidgetSnapshot,
         now: Date,
         family: WidgetFamily,
-        cover: UIImage?
+        cover: UIImage?,
+        blurredCover: UIImage?
     ) -> Timeline<ClioWidgetEntry> {
-        let entries = ClioWidgetTimeline.entries(snapshot: snapshot, now: now, family: family, cover: cover)
+        let entries = ClioWidgetTimeline.entries(snapshot: snapshot, now: now, family: family,
+                                                 cover: cover, blurredCover: blurredCover)
         let last = entries.last?.date ?? now
         let finished = snapshot.durationMs > 0 && snapshot.playheadMs(at: now) >= snapshot.durationMs - 500
         let policy: TimelineReloadPolicy
         if snapshot.isPlaying && !finished {
-            // 时间线本身已覆盖到歌曲结束，正常播放无需中途重载。
-            // 仅在条目触顶（歌曲异常长）时，于窗口结束前 20 秒再请求一次，
-            // 作为系统仍愿意分配刷新预算时的兜底；即使被拒也不影响已排好的窗口。
-            let refresh = max(now.addingTimeInterval(1), last.addingTimeInterval(-20))
-            policy = .after(refresh)
+            // 时间线覆盖到歌曲结束就无需重载；否则（150 秒窗口用完或 720 条触顶）
+            // 在窗口结束前 15 秒请求一次兜底重载，把逐字窗口滚到下一段。
+            let songEnd = max(snapshot.durationMs, snapshot.lines.last?.endTimeMs ?? 0)
+            let playhead = snapshot.playheadMs(at: now)
+            let horizonEnd = min(songEnd > playhead ? songEnd : playhead + ClioWidgetTimeline.horizonMs,
+                                 playhead + ClioWidgetTimeline.horizonMs)
+            let lastPlayhead = entries.last?.playheadMs ?? playhead
+            let reachedHorizon = lastPlayhead >= horizonEnd - 1_500
+            let coversRestOfSong = songEnd > playhead && reachedHorizon && horizonEnd >= songEnd
+            // 未来没有逐字变化（间奏、尾奏或无歌词）时不必频繁重载，交给 App 的
+            // 状态变化触发即可。
+            let hasFutureChanges = lastPlayhead > playhead + 500
+            if coversRestOfSong || !hasFutureChanges {
+                // 已排到歌曲结束 / 未来无变化；后续切歌、暂停会由 App 主动触发重载。
+                policy = .after(now.addingTimeInterval(300))
+            } else {
+                let refresh = max(now.addingTimeInterval(30),
+                                  last.addingTimeInterval(-Double(ClioWidgetTimeline.reloadLeadMs) / 1000))
+                policy = .after(refresh)
+            }
         } else {
             // 暂停 / 已播完：画面静止，交给 App 的状态变化触发重载即可。
             policy = .after(now.addingTimeInterval(300))
@@ -421,7 +521,9 @@ private struct ClioSmallWidgetView: View {
         }
         .padding(.horizontal, 2)
         .padding(.vertical, 1)
-        .modifier(ClioWidgetChrome(palette: palette, cover: render.cover))
+        .modifier(ClioWidgetChrome(palette: palette,
+                                   cover: render.cover,
+                                   blurredCover: render.blurredCover))
     }
 
     private var emptyState: some View {
@@ -509,7 +611,9 @@ private struct ClioMediumWidgetView: View {
                 }
             }
         }
-        .modifier(ClioWidgetChrome(palette: palette, cover: render.cover))
+        .modifier(ClioWidgetChrome(palette: palette,
+                                   cover: render.cover,
+                                   blurredCover: render.blurredCover))
     }
 
     private var cover: some View {
@@ -571,18 +675,18 @@ enum ClioKaraokeText {
         let sung = Color(hex: palette.accent)
         let secondary = Color(hex: palette.secondaryAccent)
 
-        func colored(_ text: String, sungFraction: Double) -> AttributedString {
+        func colored(_ text: String, filled: Int) -> AttributedString {
             let chars = Array(text)
             guard !chars.isEmpty else { return AttributedString() }
-            let filled = max(0, min(chars.count, Int((Double(chars.count) * sungFraction).rounded())))
+            let count = max(0, min(chars.count, filled))
             var out = AttributedString()
-            if filled > 0 {
-                var part = AttributedString(String(chars[0..<filled]))
+            if count > 0 {
+                var part = AttributedString(String(chars[0..<count]))
                 part.foregroundColor = sung
                 out += part
             }
-            if filled < chars.count {
-                var part = AttributedString(String(chars[filled..<chars.count]))
+            if count < chars.count {
+                var part = AttributedString(String(chars[count..<chars.count]))
                 part.foregroundColor = ink
                 out += part
             }
@@ -591,18 +695,23 @@ enum ClioKaraokeText {
 
         var result = AttributedString()
         if line.words.isEmpty {
-            let duration = max(1, line.endTimeMs - line.timeMs)
-            let fraction = max(0, min(1, Double(timeMs - line.timeMs) / Double(duration)))
-            result = colored(line.text, sungFraction: fraction)
+            // 只有整行 LRC 时，按整行 duration 把字均分开。
+            let filled = filledCount(charCount: line.text.count,
+                                     startMs: line.timeMs,
+                                     durationMs: line.endTimeMs - line.timeMs,
+                                     timeMs: timeMs)
+            result = colored(line.text, filled: filled)
         } else {
             for word in line.words {
-                let duration = max(1, word.durationMs)
-                let fraction = max(0, min(1, Double(timeMs - word.startMs) / Double(duration)))
-                result += colored(word.text, sungFraction: fraction)
+                let filled = filledCount(charCount: word.text.count,
+                                         startMs: word.startMs,
+                                         durationMs: word.durationMs,
+                                         timeMs: timeMs)
+                result += colored(word.text, filled: filled)
             }
             // 极少数歌词的 words 拼接与整行文本略有差异时，用整行文本兜底。
             if result.characters.isEmpty {
-                result = colored(line.text, sungFraction: 0)
+                result = colored(line.text, filled: 0)
             }
         }
         if result.characters.isEmpty {
@@ -611,6 +720,54 @@ enum ClioKaraokeText {
             result = fallback
         }
         return result
+    }
+
+    /// 与渲染完全一致的字级进度：第 i 个字在 `startMs + i * duration / charCount`
+    /// 点亮，因此 t == startMs 时第一个字已经点亮，t 到达 duration 时整词点亮。
+    static func filledCount(charCount: Int, startMs: Int64, durationMs: Int64, timeMs: Int64) -> Int {
+        guard charCount > 0 else { return 0 }
+        let elapsed = timeMs - startMs
+        guard elapsed >= 0 else { return 0 }
+        let duration = max(1, durationMs)
+        let index = Int((elapsed * Int64(charCount)) / duration)
+        return min(charCount, max(0, index) + 1)
+    }
+
+    /// 时间线去重用的“可见状态”：只看当前行每个 word 已经点亮的非空白字数。
+    /// 只点亮空格/标点空白不会改变画面，因此可以跳过对应的 entry。
+    /// 用数组而不是哈希，避免理论上极低概率的哈希碰撞吞掉一个逐字推进。
+    static func visibleState(snapshot: ClioWidgetSnapshot, timeMs: Int64) -> [Int] {
+        guard let index = snapshot.activeLineIndex(at: timeMs),
+              snapshot.lines.indices.contains(index) else {
+            return [-1]
+        }
+        var state = [index]
+        let line = snapshot.lines[index]
+        if line.words.isEmpty {
+            let filled = filledCount(charCount: line.text.count,
+                                     startMs: line.timeMs,
+                                     durationMs: line.endTimeMs - line.timeMs,
+                                     timeMs: timeMs)
+            state.append(visibleCount(text: line.text, filled: filled))
+        } else {
+            state.reserveCapacity(line.words.count + 1)
+            for word in line.words {
+                let filled = filledCount(charCount: word.text.count,
+                                         startMs: word.startMs,
+                                         durationMs: word.durationMs,
+                                         timeMs: timeMs)
+                state.append(visibleCount(text: word.text, filled: filled))
+            }
+        }
+        return state
+    }
+
+    private static func visibleCount(text: String, filled: Int) -> Int {
+        let chars = Array(text)
+        let count = max(0, min(chars.count, filled))
+        var visible = 0
+        for char in chars[0..<count] where !char.isWhitespace { visible += 1 }
+        return visible
     }
 }
 
@@ -703,17 +860,18 @@ private struct ClioWidgetProgressBar: View {
 private struct ClioWidgetChrome: ViewModifier {
     let palette: ClioWidgetPalette
     let cover: UIImage?
+    let blurredCover: UIImage?
 
     func body(content: Content) -> some View {
         if #available(iOS 17.0, *) {
             content
                 .containerBackground(for: .widget) {
-                    ClioWidgetThemeBackground(palette: palette, cover: cover)
+                    ClioWidgetThemeBackground(palette: palette, cover: cover, blurredCover: blurredCover)
                 }
         } else {
             content
                 .padding(12)
-                .background(ClioWidgetThemeBackground(palette: palette, cover: cover))
+                .background(ClioWidgetThemeBackground(palette: palette, cover: cover, blurredCover: blurredCover))
         }
     }
 }
@@ -723,22 +881,29 @@ private struct ClioWidgetChrome: ViewModifier {
 struct ClioWidgetThemeBackground: View {
     let palette: ClioWidgetPalette
     let cover: UIImage?
+    let blurredCover: UIImage?
 
     var body: some View {
         GeometryReader { geo in
             ZStack {
-                if let coverImage = cover {
-                    // 与 App 播放器一致：封面高斯模糊铺底，歌词主题只决定文字与高亮色。
+                if let blurredCover {
+                    // 时间线级别已算好的模糊封面：每个 entry 只做缩放绘制，
+                    // 不再重复执行 `.blur(radius:)`。
+                    Image(uiImage: blurredCover)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: geo.size.width, height: geo.size.height)
+                        .clipped()
+                    coverOverlay
+                } else if let coverImage = cover {
+                    // 兜底：未预计算模糊图时仍按旧方式渲染。
                     Image(uiImage: coverImage)
                         .resizable()
                         .scaledToFill()
                         .frame(width: geo.size.width, height: geo.size.height)
                         .clipped()
                         .blur(radius: 32)
-                    LinearGradient(colors: [
-                        Color.black.opacity(0.30),
-                        Color.black.opacity(0.56)
-                    ], startPoint: .top, endPoint: .bottom)
+                    coverOverlay
                 } else {
                     LinearGradient(colors: [
                         Color(hex: palette.backgroundTop),
@@ -765,6 +930,13 @@ struct ClioWidgetThemeBackground: View {
                     .blendMode(.multiply)
             }
         }
+    }
+
+    private var coverOverlay: some View {
+        LinearGradient(colors: [
+            Color.black.opacity(0.30),
+            Color.black.opacity(0.56)
+        ], startPoint: .top, endPoint: .bottom)
     }
 
     private func drawEffect(context: inout GraphicsContext, size: CGSize) {
