@@ -557,11 +557,14 @@ private struct PlayerOverlayHost: View {
         isClosing = true
         isDragging = false
         if usesMorph {
-            // 若从静止状态点关闭按钮，先把形变封面放回与 Hero 重合的位置。
+            // 若从静止状态点关闭按钮，先把形变封面放回与 Hero 重合的位置；
+            // 同时在第 0 帧把迷你条恢复为完全不透明（无动画），
+            // 之后由播放页的淡出来揭开它，避免迷你条拖到最后才出现。
             var tx = Transaction()
             tx.disablesAnimations = true
             withTransaction(tx) {
                 overlayVisible = true
+                morph.beginCollapsing()
             }
             animate(morphSpring, {
                 morph.setProgress(0)
@@ -569,6 +572,11 @@ private struct PlayerOverlayHost: View {
                 finishClose()
             })
         } else {
+            var tx = Transaction()
+            tx.disablesAnimations = true
+            withTransaction(tx) {
+                morph.beginCollapsing()
+            }
             withAnimation(morphSpring) {
                 fallbackOffset = max(UIScreen.main.bounds.height, UIScreen.main.bounds.width) + 120
             }
@@ -579,12 +587,15 @@ private struct PlayerOverlayHost: View {
     }
 
     private func finishClose() {
-        morph.finishPresentation()
+        // 先原子卸载 overlay，再清理形变状态：
+        // 即使 SwiftUI 把两次更新拆到相邻帧，播放页也已经是先消失的那一个，
+        // 不会出现「页面/大封面闪回全屏」的末帧。
         var tx = Transaction()
         tx.disablesAnimations = true
         withTransaction(tx) {
             isPresented = false
         }
+        morph.finishPresentation()
     }
 
     // MARK: - 动画完成回调（iOS 17 之前退回按弹簧时长估算）
