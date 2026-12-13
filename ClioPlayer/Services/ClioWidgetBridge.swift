@@ -5,8 +5,8 @@ import UIKit
 import WidgetKit
 
 /// 把当前歌曲、播放进度与逐字歌词同步到 App Group，供 2x2 / 4x2 桌面小组件读取。
-/// 只在切歌、歌词到达、播放/暂停、拖动进度与主题变化时触发时间线重载；
-/// 播放中的漂移用快照锚点自动推算，避免高频刷新 WidgetKit。
+/// 在切歌、歌词到达、播放/暂停、拖动进度、主题/倍速变化与前后台切换时触发时间线重载；
+/// 持续播放中每约 120 秒主动续期一次时间线，防止 150 秒窗口用尽后因 WidgetKit 预算推迟 `.after` 而停更。
 @MainActor
 final class ClioWidgetBridge {
     static let shared = ClioWidgetBridge()
@@ -15,6 +15,13 @@ final class ClioWidgetBridge {
     private var cancellables: Set<AnyCancellable> = []
     private var started = false
 
+    /// 锚点静默刷新间隔（秒），仅更新磁盘快照中的播放进度锚点，不触发 WidgetKit 重载。
+    private static let anchorWriteInterval: TimeInterval = 20
+    /// 持续播放时主动续期小组件时间线的周期（秒）。
+    /// 小组件单条时间线覆盖未来 150 秒；WidgetKit 对扩展 `.after` 兜底重载有预算节流，
+    /// 由主 App 在持续播放满约 120 秒时提前触发一次强制重载，无缝滚动到下一段窗口。
+    private static let periodicReloadInterval: TimeInterval = 120
+
     private var lastSongId = ""
     private var lastLyricsSignature = 0
     private var lastIsPlaying = false
@@ -22,6 +29,7 @@ final class ClioWidgetBridge {
     private var lastAnchorTime: Int64 = 0
     private var lastRate: Double = 1
     private var lastWriteDate = Date.distantPast
+    private var lastReloadDate = Date.distantPast
     private var coverSongId = ""
     private var coverTaskSongId = ""
 
@@ -108,7 +116,7 @@ final class ClioWidgetBridge {
     }
 
     private func handleTick() {
-        guard let appState, appState.currentSong != nil else { return }
+        guard let appState, let song = appState.currentSong else { return }
         let now = Date()
         let actual = appState.audio.livePlaybackTimeMs()
         let expected: Int64
@@ -123,10 +131,48 @@ final class ClioWidgetBridge {
             writeSnapshot(reload: true)
             return
         }
-        if now.timeIntervalSince(lastWriteDate) > 20 {
+
+        // 持续播放达到周期时主动续期时间线，仅在播放态下计数；
+        // 切歌、seek、播放/暂停、前后台切换等强刷都会重置 lastReloadDate，避免重复刷新。
+        if now < lastReloadDate {
+            lastReloadDate = now
+        } else if Self.shouldTriggerPeriodicReload(
+            isPlaying: appState.audio.isPlaying,
+            lastIsPlaying: lastIsPlaying,
+            now: now,
+            lastReloadDate: lastReloadDate,
+            playbackRate: lastRate,
+            playheadMs: actual,
+            durationMs: max(song.durationMs, appState.audio.durationMs)
+        ) {
+            writeSnapshot(reload: true)
+            return
+        }
+
+        if now.timeIntervalSince(lastWriteDate) > Self.anchorWriteInterval {
             // 只刷新锚点，不强制重载时间线；系统下次请求时间线时会拿到更贴近当前位置的歌词窗口。
             writeSnapshot(reload: false)
         }
+    }
+
+    /// 判断持续播放状态下是否需要提前续期小组件时间线。
+    /// - 仅在播放态下计满周期触发，暂停或临近曲末时不浪费 WidgetKit 刷新预算；
+    /// - 倍速 > 1x 时按倍速等比缩短墙钟周期，保证在 150 秒歌曲窗口耗尽前完成续期。
+    static func shouldTriggerPeriodicReload(
+        isPlaying: Bool,
+        lastIsPlaying: Bool,
+        now: Date,
+        lastReloadDate: Date,
+        playbackRate: Double,
+        playheadMs: Int64,
+        durationMs: Int64
+    ) -> Bool {
+        guard isPlaying, lastIsPlaying else { return false }
+        if durationMs > 0 && playheadMs >= durationMs - 1_500 { return false }
+        let elapsed = now.timeIntervalSince(lastReloadDate)
+        guard elapsed >= 0 else { return false }
+        let effectiveInterval = periodicReloadInterval / max(1.0, playbackRate)
+        return elapsed >= effectiveInterval
     }
 
     private func writeSnapshot(reload: Bool) {
@@ -135,7 +181,9 @@ final class ClioWidgetBridge {
         guard let song = appState.currentSong else {
             let empty = ClioWidgetSnapshot.empty
             ClioWidgetStore.save(empty)
-            if reload { reloadWidgets() }
+            lastIsPlaying = false
+            lastWriteDate = now
+            if reload { reloadWidgets(at: now) }
             return
         }
 
@@ -171,13 +219,14 @@ final class ClioWidgetBridge {
         lastWriteDate = now
 
         if reload {
-            reloadWidgets()
+            reloadWidgets(at: now)
         }
     }
 
     /// 2x2 与 4x2 是两种 kind，分别显式重载，避免某一尺寸的旧空态时间线
     /// 因系统刷新预算被延后（reloadAllTimelines 之外再补一次定点重载）。
-    private func reloadWidgets() {
+    private func reloadWidgets(at date: Date) {
+        lastReloadDate = date
         WidgetCenter.shared.reloadAllTimelines()
         WidgetCenter.shared.reloadTimelines(ofKind: "ClioLyricSmall")
         WidgetCenter.shared.reloadTimelines(ofKind: "ClioLyricMedium")
