@@ -111,22 +111,47 @@ private struct PlayerContentStage: View {
             }()
             // 沉浸式大封面仅在未选“全屏封面”背景且开启沉浸式大封面时铺顶，避免与全屏背景双重叠加
             let showImmersiveBackdrop = settings.immersiveCover && settings.playerBackground != .fullscreen && !isLandscape && effectiveCoverTheme == .square
+            let insets = Self.resolvedWindowInsets(geo.safeAreaInsets)
+            let fullW = geo.size.width + insets.leading + insets.trailing
+            let fullH = geo.size.height + insets.top + insets.bottom
 
-            ZStack(alignment: .top) {
+            ZStack(alignment: .topLeading) {
+                // 全屏背景层与天气粒子层使用显式全出血尺寸（覆盖状态栏与底部 Home 条安全区），
+                // 不再依赖 .ignoresSafeArea() 在外层卡片 .offset() 途中的延迟生效，
+                // 彻底根治形变展开至 70%→99% 时顶部安全区出现半透明淡色割裂带与末帧突变！
+                ZStack {
+                    playerBackgroundView(
+                        song: song,
+                        style: settings.playerBackground,
+                        lyricTheme: settings.lyricTheme,
+                        showLyrics: showLyrics,
+                        blurAmount: settings.playerBlurAmount
+                    )
+                    if settings.playerEffect != .none {
+                        WeatherParticleOverlay(effect: settings.playerEffect)
+                            .allowsHitTesting(false)
+                    }
+                }
+                .frame(width: fullW, height: fullH)
+                .clipped()
+                .offset(x: -insets.leading, y: -insets.top)
+                .modifier(SurfaceBackdropFadeModifier(morph: morphModel, hideForLyrics: false))
+                .allowsHitTesting(false)
+
                 if showImmersiveBackdrop {
                     let coverH = min(geo.size.height * 0.62, max(geo.size.width, geo.size.height * 0.52))
-                    let safeTop = max(0, geo.safeAreaInsets.top)
+                    let safeTop = max(0, insets.top)
                     let totalBackdropH = safeTop + coverH
 
-                    // 单一连续沉浸氛围层：从状态栏顶缘无缝延伸至封面下方，采用后台预计算低分模糊纹理，
-                    // 彻底消除旧版「状态栏模糊条 + 偏移 8pt 氛围层」双层拼接的横向明暗割裂带与实时高斯模糊掉帧。
+                    // 单一连续沉浸氛围层：同样使用显式 -safeTop 定位，与底层全出血背景严格对齐，
+                    // 从状态栏顶缘一路无缝羽化淡出，零横向接缝、零末帧突变。
                     ZStack(alignment: .top) {
                         ClioBlurredImageView(
                             urlString: song.artworkURL,
                             blurRadius: 11,
                             saturation: 1.18
                         )
-                        .frame(width: geo.size.width, height: totalBackdropH)
+                        .frame(width: fullW, height: totalBackdropH)
                         .scaleEffect(1.08, anchor: .top)
                         .clipped()
                         .opacity(0.84)
@@ -153,9 +178,10 @@ private struct PlayerContentStage: View {
                             startPoint: .top,
                             endPoint: .bottom
                         )
-                        .frame(width: geo.size.width, height: safeTop + 56)
+                        .frame(width: fullW, height: safeTop + 56)
                     }
-                    .ignoresSafeArea(edges: .top)
+                    .frame(width: fullW, height: totalBackdropH, alignment: .top)
+                    .offset(x: -insets.leading, y: -safeTop)
                     .modifier(SurfaceBackdropFadeModifier(morph: morphModel, hideForLyrics: showLyrics))
                     .animation(.easeOut(duration: 0.30), value: showLyrics)
                     .allowsHitTesting(false)
@@ -222,25 +248,6 @@ private struct PlayerContentStage: View {
                 }
             }
         }
-        // 全屏背景层与天气粒子层挂载在 .background 中：永远不会撑大前景尺寸，且 100% 铺满状态栏与底部 Home 条！
-        .background {
-            ZStack {
-                playerBackgroundView(
-                    song: song,
-                    style: settings.playerBackground,
-                    lyricTheme: settings.lyricTheme,
-                    showLyrics: showLyrics,
-                    blurAmount: settings.playerBlurAmount
-                )
-                if settings.playerEffect != .none {
-                    WeatherParticleOverlay(effect: settings.playerEffect)
-                        .allowsHitTesting(false)
-                }
-            }
-            // 单一形变表面：背景透明度跟随 progress（叶子 modifier 订阅，不重建内容）。
-            .modifier(SurfaceBackdropFadeModifier(morph: morph, hideForLyrics: false))
-            .ignoresSafeArea()
-        }
         .statusBarHidden(false)
         .onChange(of: song.id) { _ in
             lyricOffsetMs = 0
@@ -295,6 +302,26 @@ private struct PlayerContentStage: View {
         }
         // 单一形变表面专用坐标空间：位于外层卡片位移内部，测量结果不受裁切 / 弹簧位移影响。
         .coordinateSpace(name: ClioPlayerSurfaceSpace.name)
+    }
+
+    private static func resolvedWindowInsets(_ geoInsets: EdgeInsets) -> EdgeInsets {
+        if geoInsets.top > 0.5 || geoInsets.bottom > 0.5
+            || geoInsets.leading > 0.5 || geoInsets.trailing > 0.5 {
+            return geoInsets
+        }
+        #if canImport(UIKit)
+        if let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene,
+           let window = scene.windows.first(where: { $0.isKeyWindow }) ?? scene.windows.first {
+            let insets = window.safeAreaInsets
+            return EdgeInsets(
+                top: insets.top,
+                leading: insets.left,
+                bottom: insets.bottom,
+                trailing: insets.right
+            )
+        }
+        #endif
+        return EdgeInsets()
     }
 
     private func triggerSafeDismiss() {
