@@ -100,6 +100,17 @@ struct HomeView: View {
         }
     }
 
+    /// 首页副标题只展示音源名称，去掉脚本头部里的过期时间，避免单行截断。
+    private func headerSourceName(_ raw: String) -> String {
+        let stripped = raw.replacingOccurrences(
+            of: #"\s*\[过期[^\]]*\]\s*$"#,
+            with: "",
+            options: .regularExpression
+        )
+        let trimmed = stripped.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? raw : trimmed
+    }
+
     // MARK: - 顶部精简标题栏（当横幅设置为「不显示」时）
     private var compactTopBar: some View {
         let isLocal = appState.settings.cloudDisabled || appState.settings.homeContent == .local
