@@ -2,8 +2,18 @@ import CryptoKit
 import Foundation
 import JavaScriptCore
 
+/// 当前音源脚本的来源：随 App 打包的内置脚本，还是用户自行导入的脚本。
+enum LxScriptKind: String {
+    case builtin
+    case custom
+}
+
 final class LxSourceEngine {
     static let shared = LxSourceEngine()
+
+    private let scriptKindKey = "clio.lx.scriptKind"
+    /// 用户主动点「移除当前音源脚本」后置为 true；用于阻止内置脚本在每次启动时被自动塞回来。
+    private let builtinRemovedKey = "clio.lx.builtinRemoved"
 
     private let queue = DispatchQueue(label: "clio.lx.engine")
     private let httpSession: URLSession = {
@@ -28,6 +38,10 @@ final class LxSourceEngine {
     var scriptVersion: String { loadedScriptVersion }
     var isLoaded: Bool { context != nil && !loadedScriptName.isEmpty }
     var lastError: String { lastErrorMessage }
+    /// 当前生效的是否为随 App 打包的内置音源。
+    private(set) var isBuiltinSource: Bool = false
+    /// App 包内是否带有内置音源脚本（用于音源管理页展示「恢复内置音源」入口）。
+    var hasBuiltinScript: Bool { builtinScriptURL() != nil }
 
     func recordImportError(_ msg: String) {
         lastErrorMessage = msg
@@ -68,34 +82,75 @@ final class LxSourceEngine {
     }
 
     func loadSavedScriptIfPresent() {
-        let url = scriptStorageURL()
-        if FileManager.default.fileExists(atPath: url.path),
-           let code = try? String(contentsOf: url, encoding: .utf8),
+        let defaults = UserDefaults.standard
+        let kind = defaults.string(forKey: scriptKindKey)
+        let userRemoved = defaults.bool(forKey: builtinRemovedKey)
+        let storedURL = scriptStorageURL()
+        let hasStoredScript = FileManager.default.fileExists(atPath: storedURL.path)
+
+        // 1) 用户自己导入的脚本优先保留，绝不被内置脚本覆盖。
+        if kind == LxScriptKind.custom.rawValue, hasStoredScript,
+           let code = try? String(contentsOf: storedURL, encoding: .utf8),
            !code.isEmpty {
-            let name = UserDefaults.standard.string(forKey: "clio.lx.scriptName") ?? "已导入音源"
-            _ = loadScript(code: code, name: name, persist: false)
+            let name = defaults.string(forKey: "clio.lx.scriptName") ?? "已导入音源"
+            _ = loadScript(code: code, name: name, persist: false, kind: .custom)
             return
         }
 
-        // 若本地尚未导入自定义脚本，自动扫描 App 包内预置的 .js 音源脚本
-        let bundledURL = Bundle.main.url(forResource: "preset_lx_source", withExtension: "js")
-            ?? Bundle.main.urls(forResourcesWithExtension: "js", subdirectory: nil)?.first
-        if let bundledURL,
-           let code = try? String(contentsOf: bundledURL, encoding: .utf8),
+        // 2) 用户主动移除过音源：尊重其选择，下次启动不再自动恢复。
+        if userRemoved { return }
+
+        // 3) 全新安装 / 未导入过自定义脚本：加载随 App 打包的内置音源，并复制到存储位置。
+        if loadBuiltinScript(persist: true) { return }
+
+        // 4) 兼容旧版本：包内没有内置脚本时，仍然尝试加载历史保存的脚本。
+        if hasStoredScript,
+           let code = try? String(contentsOf: storedURL, encoding: .utf8),
            !code.isEmpty {
-            let cleaned = code.hasPrefix("\u{FEFF}") ? String(code.dropFirst()) : code
-            _ = loadScript(code: cleaned, name: "内置预置音源", persist: true)
+            let name = defaults.string(forKey: "clio.lx.scriptName") ?? "已导入音源"
+            _ = loadScript(code: code, name: name, persist: false, kind: .custom)
         }
     }
 
+    /// 从 App 包内加载内置音源脚本。脚本内容原样使用，不做任何修改。
     @discardableResult
-    func loadScript(code: String, name: String, persist: Bool = true) -> Bool {
+    func loadBuiltinScript(persist: Bool) -> Bool {
+        guard let url = builtinScriptURL(),
+              let raw = try? String(contentsOf: url, encoding: .utf8),
+              !raw.isEmpty else { return false }
+        let code = raw.hasPrefix("\u{FEFF}") ? String(raw.dropFirst()) : raw
+        let meta = parseScriptHeader(code: code, fallbackName: "内置音源")
+        return loadScript(code: code, name: meta.name, persist: persist, kind: .builtin)
+    }
+
+    /// 用户点「恢复内置音源」：清除移除标记并重新加载内置脚本。
+    @discardableResult
+    func restoreBuiltinScript() -> Bool {
+        UserDefaults.standard.removeObject(forKey: builtinRemovedKey)
+        let ok = loadBuiltinScript(persist: true)
+        if !ok {
+            UserDefaults.standard.set(true, forKey: builtinRemovedKey)
+        }
+        return ok
+    }
+
+    @discardableResult
+    func loadScript(code: String, name: String, persist: Bool = true, kind: LxScriptKind = .custom) -> Bool {
         if persist {
             try? code.write(to: scriptStorageURL(), atomically: true, encoding: .utf8)
             UserDefaults.standard.set(name, forKey: "clio.lx.scriptName")
+            UserDefaults.standard.set(kind.rawValue, forKey: scriptKindKey)
+        }
+        if kind == .custom {
+            // 用户重新导入了脚本，说明不再处于「主动移除」状态。
+            UserDefaults.standard.removeObject(forKey: builtinRemovedKey)
         }
 
         let meta = parseScriptHeader(code: code, fallbackName: name)
+        if persist {
+            // 存储脚本头部的真实名称/版本，音源管理页重启后仍能正确展示。
+            UserDefaults.standard.set(meta.name, forKey: "clio.lx.scriptName")
+        }
 
         return queue.sync {
             cancelAllTimers()
@@ -109,7 +164,10 @@ final class LxSourceEngine {
                 self?.lastErrorMessage = msg
                 self?.appendLog("JS异常: \(msg)")
             }
-            guard let ctx else { return false }
+            guard let ctx else {
+                self.isBuiltinSource = false
+                return false
+            }
 
             installBridge(on: ctx, meta: meta)
             ctx.evaluateScript(code)
@@ -124,8 +182,10 @@ final class LxSourceEngine {
             self.loadedScriptVersion = meta.version
 
             let hasHandler = ctx.objectForKeyedSubscript("__clioRequestHandler")?.isObject == true
+            self.isBuiltinSource = hasHandler && kind == .builtin
             if hasHandler {
-                appendLog("音源加载成功: \(meta.name) (\(meta.version)) · 支持 \(supportedSources.sorted().joined(separator: ","))")
+                let tag = kind == .builtin ? "内置音源" : "自定义音源"
+                appendLog("\(tag)加载成功: \(meta.name) (\(meta.version)) · 支持 \(supportedSources.sorted().joined(separator: ","))")
             } else {
                 let err = lastErrorMessage.isEmpty ? "未注册 lx.on('request', ...) 处理器" : lastErrorMessage
                 lastErrorMessage = err
@@ -146,7 +206,11 @@ final class LxSourceEngine {
             lastErrorMessage = ""
             try? FileManager.default.removeItem(at: scriptStorageURL())
             UserDefaults.standard.removeObject(forKey: "clio.lx.scriptName")
-            appendLog("已移除自定义 LX 音源")
+            UserDefaults.standard.removeObject(forKey: scriptKindKey)
+            // 记住这是用户主动移除：后续启动不再自动恢复内置音源。
+            UserDefaults.standard.set(true, forKey: builtinRemovedKey)
+            isBuiltinSource = false
+            appendLog("已移除 LX 音源（可在音源管理页恢复内置音源）")
         }
     }
 
@@ -507,5 +571,9 @@ final class LxSourceEngine {
     private func scriptStorageURL() -> URL {
         let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
         return dir.appendingPathComponent("clio_lx_source.js")
+    }
+
+    private func builtinScriptURL() -> URL? {
+        Bundle.main.url(forResource: "BuiltinLxSource", withExtension: "js")
     }
 }

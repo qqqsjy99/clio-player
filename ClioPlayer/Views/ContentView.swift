@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 
 struct ContentView: View {
@@ -34,6 +35,7 @@ struct ContentView: View {
                 }
             }
             .environment(\.clioLandscapeWide, landscape)
+            .environment(\.clioAdaptIrregularCovers, appState.settings.adaptIrregularCovers)
             .onChange(of: appState.settings.cloudDisabled) { disabled in
                 if disabled && selectedTab == 1 {
                     selectedTab = 0
@@ -267,11 +269,40 @@ struct ContentView: View {
     }
 }
 
+/// 仅订阅 isPlaying 的播放/暂停按钮。
+/// AudioPlayerManager 以 10–20Hz 刷新 currentTimeMs，迷你播放器如果直接 @ObservedObject audio，
+/// 会让整条液态玻璃栏与封面以 20fps 重算；这里只按播放状态变化刷新一个图标。
+struct ClioPlayPauseButton: View {
+    let audio: AudioPlayerManager
+    var iconSize: CGFloat = 19
+    var weight: Font.Weight = .semibold
+    var frame: CGSize? = nil
+    var scale: CGFloat = 0.84
+
+    @State private var isPlaying = false
+
+    var body: some View {
+        Button {
+            ClioHaptics.light()
+            audio.togglePlayPause()
+        } label: {
+            Image(systemName: isPlaying ? "pause.fill" : "play.fill")
+                .font(.system(size: iconSize, weight: weight))
+                .foregroundStyle(.primary)
+                .frame(width: frame?.width, height: frame?.height)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(ClioPressScaleButtonStyle(scale: scale))
+        .onAppear { isPlaying = audio.isPlaying }
+        .onReceive(audio.$isPlaying.removeDuplicates()) { isPlaying = $0 }
+    }
+}
+
 /// 苹果自带音乐同款 `.tabViewBottomAccessory` 原生迷你播放器配件
 private struct NativeAppleMusicAccessoryBar: View {
     @EnvironmentObject var appState: AppState
     let song: Song
-    @ObservedObject var audio: AudioPlayerManager
+    let audio: AudioPlayerManager
     let onExpand: () -> Void
 
     var body: some View {
@@ -293,14 +324,7 @@ private struct NativeAppleMusicAccessoryBar: View {
             .onTapGesture(perform: onExpand)
 
             HStack(spacing: 14) {
-                Button {
-                    audio.togglePlayPause()
-                } label: {
-                    Image(systemName: audio.isPlaying ? "pause.fill" : "play.fill")
-                        .font(.body.weight(.semibold))
-                        .foregroundStyle(.primary)
-                }
-                .buttonStyle(.plain)
+                ClioPlayPauseButton(audio: audio, iconSize: 17, weight: .semibold, scale: 0.9)
 
                 Button {
                     appState.playNext()
@@ -424,9 +448,11 @@ final class ClioImageCache {
                   let uiImage = UIImage(data: data) else {
                 return nil
             }
+            // 在后台线程完成首次解码，避免大图第一次渲染时在主线程同步解码造成掉帧。
+            let displayImage = await uiImage.byPreparingForDisplay() ?? uiImage
             let cost = data.count
-            self.cache.setObject(uiImage, forKey: urlString as NSString, cost: cost)
-            return uiImage
+            self.cache.setObject(displayImage, forKey: urlString as NSString, cost: cost)
+            return displayImage
         }
         inflight[urlString] = task
         lock.unlock()
@@ -480,13 +506,12 @@ struct ClioRemoteImage<Placeholder: View>: View {
 }
 
 struct CoverArtworkView: View {
-    @EnvironmentObject private var appState: AppState
+    @Environment(\.clioAdaptIrregularCovers) private var keepAspect
     let urlString: String
     let size: CGFloat
     var cornerRadius: CGFloat = 12
 
     var body: some View {
-        let keepAspect = appState.settings.adaptIrregularCovers
         ClioRemoteImage(
             urlString: urlString,
             contentMode: keepAspect ? .fit : .fill

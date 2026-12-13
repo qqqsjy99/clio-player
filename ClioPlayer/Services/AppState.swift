@@ -121,6 +121,7 @@ final class AppState: ObservableObject {
     @Published var neteaseCookie: String = ""
     @Published var qqCookie: String = ""
     @Published var lxScriptName: String = ""
+    @Published var lxScriptIsBuiltin: Bool = false
     @Published var downloadingSongIds: Set<String> = []
 
     private var playTask: Task<Void, Never>?
@@ -220,6 +221,7 @@ final class AppState: ObservableObject {
     func bootstrap() async {
         LxSourceEngine.shared.loadSavedScriptIfPresent()
         lxScriptName = LxSourceEngine.shared.scriptName
+        lxScriptIsBuiltin = LxSourceEngine.shared.isBuiltinSource
         localSongs = LocalLibraryManager.shared.loadSongs()
         loadRecentAndFavorites()
         loadUserPlaylistsAndBlocked()
@@ -869,6 +871,23 @@ final class AppState: ObservableObject {
         let cleaned = code.hasPrefix("\u{FEFF}") ? String(code.dropFirst()) : code
         let ok = LxSourceEngine.shared.loadScript(code: cleaned, name: url.lastPathComponent)
         lxScriptName = LxSourceEngine.shared.scriptName
+        lxScriptIsBuiltin = LxSourceEngine.shared.isBuiltinSource
         return ok
+    }
+
+    /// 重新启用随 App 打包的内置音源（清除用户此前「主动移除」的标记）。
+    @discardableResult
+    func restoreBuiltinLxSource() -> Bool {
+        let ok = LxSourceEngine.shared.restoreBuiltinScript()
+        lxScriptName = LxSourceEngine.shared.scriptName
+        lxScriptIsBuiltin = LxSourceEngine.shared.isBuiltinSource
+        return ok
+    }
+
+    /// 移除当前音源脚本；持久记录用户选择，避免内置音源在下次启动时自动恢复。
+    func removeCurrentLxSource() {
+        LxSourceEngine.shared.clearScript()
+        lxScriptName = ""
+        lxScriptIsBuiltin = false
     }
 }

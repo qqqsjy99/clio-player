@@ -398,7 +398,7 @@ struct ClioLandscapeSidebar: View {
 
 struct ClioMiniPlayerBar: View {
     @EnvironmentObject var appState: AppState
-    @ObservedObject var audio: AudioPlayerManager
+    let audio: AudioPlayerManager
     let song: Song
     let onExpand: () -> Void
 
@@ -483,17 +483,12 @@ struct ClioMiniPlayerBar: View {
             )
 
             HStack(spacing: 6) {
-                Button {
-                    ClioHaptics.light()
-                    appState.audio.togglePlayPause()
-                } label: {
-                    Image(systemName: appState.audio.isPlaying ? "pause.fill" : "play.fill")
-                        .font(.system(size: 19, weight: .semibold))
-                        .foregroundStyle(.primary)
-                        .frame(width: 40, height: 40)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(ClioPressScaleButtonStyle(scale: 0.84))
+                ClioPlayPauseButton(
+                    audio: audio,
+                    iconSize: 19,
+                    weight: .semibold,
+                    frame: CGSize(width: 40, height: 40)
+                )
 
                 Button {
                     ClioHaptics.light()

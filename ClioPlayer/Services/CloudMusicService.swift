@@ -2074,10 +2074,32 @@ private extension String {
         let plusFixed = replacingOccurrences(of: "+", with: "%2B")
         let decoded = plusFixed.removingPercentEncoding ?? self
         return decoded
+            .decodingLiteralUnicodeEscapes
             .replacingOccurrences(of: "&nbsp;", with: " ")
             .replacingOccurrences(of: "&amp;", with: "&")
             .replacingOccurrences(of: "&quot;", with: "\"")
             .replacingOccurrences(of: "&#39;", with: "'")
+            // 酷我用 ### 分隔多位艺人，直接展示会出现难看的井号。
+            .replacingOccurrences(of: "###", with: " / ")
             .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// 酷我接口偶尔返回双重转义的字面量 `&`（而非 JSON 已解码的 &）。
+    /// 这里统一解码所有 `\uXXXX`，兼容一层或多层反斜杠。
+    var decodingLiteralUnicodeEscapes: String {
+        guard contains("\\u") else { return self }
+        let pattern = #"\\+u([0-9a-fA-F]{4})"#
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return self }
+        let ns = self as NSString
+        let matches = regex.matches(in: self, range: NSRange(location: 0, length: ns.length))
+        guard !matches.isEmpty else { return self }
+        var result = self
+        for match in matches.reversed() {
+            guard let code = UInt32(ns.substring(with: match.range(at: 1)), radix: 16),
+                  let scalar = Unicode.Scalar(code),
+                  let range = Range(match.range, in: result) else { continue }
+            result.replaceSubrange(range, with: String(Character(scalar)))
+        }
+        return result
     }
 }

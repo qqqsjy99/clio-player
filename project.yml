@@ -23,6 +23,7 @@ targets:
           - Info.plist
     resources:
       - path: ClioPlayer/Resources/Assets.xcassets
+      - path: ClioPlayer/Resources/BuiltinLxSource.js
     settings:
       base:
         INFOPLIST_FILE: ClioPlayer/Info.plist

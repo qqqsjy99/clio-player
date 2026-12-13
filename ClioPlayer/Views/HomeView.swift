@@ -1433,8 +1433,12 @@ private struct HomeBannerCarouselView: View {
         let alpha2Base = lerp(0.76, 0.84, dragFan) * peek
         let blur2Base = lerp(7.5, 6.8, dragFan)
 
-        let topBuffer = 4 * peek + 8 * dragFan
-        let bottomBuffer = 6 * peek + 18 * dragFan
+        // 圆点指示器只在切换后短暂出现；容器高度必须恒定保留这块空间，
+        // 否则 peek 归零时高度收缩 30pt，会让整个首页内容周期性上下跳动并导致误触。
+        let reservedTop: CGFloat = count > 1 ? 4 : 0
+        let reservedBottom: CGFloat = count > 1 ? 6 : 0
+        let topBuffer = reservedTop + 8 * dragFan
+        let bottomBuffer = reservedBottom + 18 * dragFan
 
         GeometryReader { geo in
             let cardSize = resolvedCardSize(availableWidth: geo.size.width)
@@ -1585,8 +1589,9 @@ private struct HomeBannerCarouselView: View {
                                 }
                         }
                     }
-                    .frame(height: 20 * peek)
+                    .frame(height: 20)
                     .opacity(peek)
+                    .allowsHitTesting(peek > 0.01)
                 }
             }
             .frame(maxWidth: .infinity)
@@ -1601,7 +1606,7 @@ private struct HomeBannerCarouselView: View {
             let screen = UIScreen.main.bounds
             let estimatedW = max(240, screen.width - 36)
             let cardH = resolvedCardSize(availableWidth: estimatedW).height
-            return cardH + topBuffer + bottomBuffer + (count > 1 ? 20 * peek : 0)
+            return cardH + topBuffer + bottomBuffer + (count > 1 ? 20 : 0)
         }())
         .animation(.easeInOut(duration: 0.28), value: recentlySwitched)
         .animation(.easeInOut(duration: 0.18), value: isDragging)
