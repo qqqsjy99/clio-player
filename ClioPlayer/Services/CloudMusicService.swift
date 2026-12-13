@@ -439,9 +439,10 @@ final class CloudMusicService {
     }
 
     func searchKugou(query: String, limit: Int = 20) async -> [Song] {
-        guard let encoded = query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) else { return [] }
+        let allowed = CharacterSet.urlQueryAllowed.subtracting(CharacterSet(charactersIn: "&+=?#"))
+        guard let encoded = query.addingPercentEncoding(withAllowedCharacters: allowed) else { return [] }
         // 新版网页搜索接口可用性更好；旧移动接口在部分网络下 TLS 失败，仅作兜底。
-        if let songs = await searchKugouV2(encoded: encoded, limit: limit), !songs.isEmpty {
+        if let songs = await searchKugouV2(encoded: encoded, limit: limit) {
             return songs
         }
         return await searchKugouLegacy(encoded: encoded, limit: limit)
