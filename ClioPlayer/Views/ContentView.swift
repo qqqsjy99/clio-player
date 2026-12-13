@@ -8,7 +8,13 @@ struct ContentView: View {
     @State private var showSettings = false
     @State private var showFullPlayer = false
     /// 迷你播放器 → 全屏播放页的连续形变状态（封面锚点 + 进度）。
-    @StateObject private var morph = PlayerMorphModel()
+    ///
+    /// 刻意用 `@State` 而不是 `@StateObject`：根视图绝不能订阅这个模型。
+    /// 几何锚点在布局期高频上报，如果根视图也跟着重算，会形成
+    /// 「布局 → 上报 → 根视图重算 → 再布局」的 100% CPU 死循环，
+    /// 并把迷你播放器的入场过渡卡死在半途。真正需要跟随进度的只有
+    /// 播放页宿主和底栏淡出层，它们各自用 `@ObservedObject` 局部订阅。
+    @State private var morph = PlayerMorphModel()
 
     var body: some View {
         GeometryReader { geo in
@@ -132,7 +138,6 @@ struct ContentView: View {
                     .frame(maxWidth: 520)
                     .padding(.horizontal, 18)
                     .padding(.bottom, bottomPad)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
                     .zIndex(3)
                 }
             }
@@ -259,7 +264,6 @@ struct ContentView: View {
                 if let song = appState.currentSong {
                     ClioMiniPlayerBar(audio: appState.audio, song: song, morph: morph, onExpand: openPlayer)
                     .frame(maxWidth: isFloating ? 520 : .infinity)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
 
                 ClioFloatingBottomBar(selectedTab: $selectedTab, searchOpen: $searchOpen)
@@ -355,6 +359,36 @@ private struct NativeAppleMusicAccessoryBar: View {
 ///
 /// 收起结束时仍然以 `disablesAnimations` 原子卸载，且第 0 帧立即
 /// `allowsHitTesting(false)`，保留原先规避 TimelineView 过渡死锁的安全逻辑。
+/// 播放页的 Equatable 包装：把「随形变进度逐帧变化」的透明度 / 位移留在
+/// 外层宿主，播放页本身只在真正的结构输入（隐藏 Hero、宿主原点）变化时重建。
+private struct PlayerPageContainer: View, Equatable {
+    let appState: AppState
+    let onDismiss: () -> Void
+    let onDragChanged: (CGFloat) -> Void
+    let onDragEnded: (CGFloat, CGFloat) -> Void
+    let hideHeroCover: Bool
+    let coordinateSpaceOrigin: CGPoint
+    let onCoverFrameChange: (CGRect, CGFloat) -> Void
+
+    static func == (lhs: PlayerPageContainer, rhs: PlayerPageContainer) -> Bool {
+        lhs.appState === rhs.appState
+            && lhs.hideHeroCover == rhs.hideHeroCover
+            && lhs.coordinateSpaceOrigin == rhs.coordinateSpaceOrigin
+    }
+
+    var body: some View {
+        PlayerView(
+            onDismiss: onDismiss,
+            onDragChanged: onDragChanged,
+            onDragEnded: onDragEnded,
+            hideHeroCover: hideHeroCover,
+            coordinateSpaceOrigin: coordinateSpaceOrigin,
+            onCoverFrameChange: onCoverFrameChange
+        )
+        .environmentObject(appState)
+    }
+}
+
 private struct PlayerOverlayHost: View {
     @EnvironmentObject var appState: AppState
     @Binding var isPresented: Bool
@@ -392,7 +426,11 @@ private struct PlayerOverlayHost: View {
             let offscreen = max(geo.size.height, geo.size.width) + 120
 
             ZStack {
-                PlayerView(
+                // 形变进度每帧都会让宿主重算；把播放页钉成 Equatable 子树，
+                // 只有「是否隐藏 Hero 封面 / 宿主原点」真正变化时才重建，
+                // 保证 TimelineView 歌词与重型视图树不会随进度逐帧重建。
+                PlayerPageContainer(
+                    appState: appState,
                     onDismiss: performClose,
                     onDragChanged: handleDragChanged,
                     onDragEnded: handleDragEnded,
@@ -402,7 +440,7 @@ private struct PlayerOverlayHost: View {
                         morph.updateFullCoverFrame(frame, cornerRadius: radius)
                     }
                 )
-                .environmentObject(appState)
+                .equatable()
                 .opacity(pageOpacity)
                 .offset(y: pageTranslationY)
                 .allowsHitTesting(!isClosing)

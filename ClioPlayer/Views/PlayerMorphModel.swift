@@ -119,10 +119,17 @@ final class PlayerMorphModel: ObservableObject {
 
 // MARK: - 锚点上报
 
-/// 给底栏封面挂背景 GeometryReader，把它的全局位置与圆角实时写给模型。
+/// 给底栏封面挂背景 GeometryReader，把它的全局位置与圆角写给模型。
+///
+/// 两条硬性约束，避免布局期反馈死循环：
+/// 1. 上报一律异步到下一个 runloop，绝不在当前布局回合里改 `@Published`；
+/// 2. 只有位置 / 尺寸变化超过 `threshold` 才上报，入场过渡的逐帧小位移会被过滤，
+///    静止后不再产生任何更新。
 struct MiniCoverFrameReporter: ViewModifier {
     let model: PlayerMorphModel
     let cornerRadius: CGFloat
+    /// 小于该像素的变化视为噪声，不上报。
+    var threshold: CGFloat = 12
 
     func body(content: Content) -> some View {
         content.background(
@@ -130,13 +137,30 @@ struct MiniCoverFrameReporter: ViewModifier {
                 let frame = proxy.frame(in: .global)
                 Color.clear
                     .onAppear {
-                        model.updateMiniCoverFrame(frame, cornerRadius: cornerRadius)
+                        report(frame, force: true)
                     }
                     .onChange(of: frame) { newFrame in
-                        model.updateMiniCoverFrame(newFrame, cornerRadius: cornerRadius)
+                        report(newFrame, force: false)
                     }
             }
         )
+    }
+
+    private func report(_ frame: CGRect, force: Bool) {
+        guard frame.width > 1, frame.height > 1,
+              frame.origin.x.isFinite, frame.origin.y.isFinite else { return }
+        // 展开 / 收起动画期间底栏正在淡出，锚点不需要再跟随，避免无谓重算。
+        guard !model.isPresenting else { return }
+        if !force, let old = model.miniCoverFrame,
+           abs(old.minX - frame.minX) < threshold,
+           abs(old.minY - frame.minY) < threshold,
+           abs(old.width - frame.width) < threshold,
+           abs(old.height - frame.height) < threshold {
+            return
+        }
+        DispatchQueue.main.async {
+            model.updateMiniCoverFrame(frame, cornerRadius: cornerRadius)
+        }
     }
 }
 
