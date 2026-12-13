@@ -457,7 +457,9 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                     Modifier.fillMaxSize().graphicsLayer {
                         // Keep page state, but stop rendering its blur/captures while
                         // the fully opaque player covers the shell. Restore on drag.
-                        val covered = playerExpansion >= 1f
+                        // 用 .999 而不是 1：收起闩锁在 e>=.999 释放，落在同一阈值上，
+                        // 避免收尾时从平滑 alpha 跳到二值 1。
+                        val covered = playerExpansion >= .999f
                         // 横屏分栏：收起播放页时，右侧分栏不再在 e<1 的瞬间突然全亮，
                         // 而是跟随播放页收起进度淡入并轻微上浮，避免「硬弹出」。
                         // 只在「正在收起」时启用；展开方向（含上拉手势）保持原有二值行为。
@@ -812,7 +814,7 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                             .graphicsLayer {
                                 val reveal = if (playerCollapsing) {
                                     ((1f - playerExpansion) / .7f).coerceIn(0f, 1f)
-                                } else if (playerExpansion >= 1f) 0f else 1f
+                                } else if (playerExpansion >= .999f) 0f else 1f
                                 alpha = reveal
                                 translationY = if (playerCollapsing) (1f - reveal) * 10.dp.toPx() else 0f
                             },
@@ -896,25 +898,30 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                 val bottomBar: @Composable BoxScope.() -> Unit = {
                     AuraBottomBar(selected, model, backdrop, Modifier.align(Alignment.BottomCenter).graphicsLayer {
                         val playerHide = ((playerExpansion - 0.08f) / 0.42f).coerceIn(0f, 1f)
-                        // 横屏：底部主分栏（首页/云端/本地）与右侧内容共用收起进度淡入，
-                        // 不再等 e 掉到 0.5 才整块出现。方向信号保证上拉展开时行为不变。
-                        val collapsing = landscapeHomeSplit && playerCollapsing
-                        // 横屏下底栏现在常驻布局（收起手势过程中 playerOpen 仍为 true）。
-                        // 展开/已展开时保持旧行为：完全不显示，避免改变展开动画。
-                        val reveal = when {
-                            collapsing -> ((1f - playerExpansion) / .7f).coerceIn(0f, 1f)
-                            landscapeHomeSplit && playerOpen -> 0f
-                            else -> 1f - playerHide
+                        // 横屏：底栏与右侧分栏共用同一个收起进度淡入。
+                        // 关键：隐藏条件只看播放页是否真正展开（e >= .999），不看 playerOpen。
+                        // 手势收起结束时 playerOpen 要等 spring 结束才翻转，若此时按 playerOpen
+                        // 隐藏，就会出现「收尾一帧消失、下一帧又出现」的闪烁。
+                        val fullyExpanded = landscapeHomeSplit && playerExpansion >= .999f
+                        val reveal = if (landscapeHomeSplit) {
+                            if (fullyExpanded) 0f
+                            else ((1f - playerExpansion) / .7f).coerceIn(0f, 1f)
+                        } else {
+                            1f - playerHide
                         }
                         alpha = reveal * (1f - bannerOverviewProgress * 0.45f)
-                        translationY = if (collapsing) (1f - reveal) * 10.dp.toPx() else 0f
+                        translationY = if (landscapeHomeSplit && playerCollapsing) {
+                            (1f - reveal) * 10.dp.toPx()
+                        } else {
+                            0f
+                        }
                         val radius = (bannerOverviewProgress * 18f).dp.toPx()
                         renderEffect = if (playerHide < 1f && radius > .01f) BlurEffect(radius, radius, TileMode.Clamp) else null
                     }.drawWithContent {
                         val show = if (landscapeHomeSplit) {
-                            // 展开/已展开：旧代码此时根本不挂载底栏，保持不绘制。
-                            !playerOpen && (playerExpansion < 0.50f || bannerOverviewProgress > .001f) ||
-                                playerCollapsing
+                            // 与 alpha 同一个条件：只有真正展开时不绘制，避免收尾帧因
+                            // playerOpen 翻转而整块消失/重现。
+                            playerExpansion < .999f
                         } else {
                             playerExpansion < 0.50f || bannerOverviewProgress > .001f
                         }
