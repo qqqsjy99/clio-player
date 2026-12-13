@@ -124,7 +124,7 @@ struct HomeView: View {
                 Button {
                     showSectionEditor = true
                 } label: {
-                    Image(systemName: "slider.horizontal.3")
+                    Image(systemName: "arrow.up.arrow.down")
                         .font(.system(size: 17, weight: .semibold))
                         .foregroundStyle(.primary)
                         .frame(width: 40, height: 40)
@@ -181,7 +181,7 @@ struct HomeView: View {
                     Button {
                         showSectionEditor = true
                     } label: {
-                        Image(systemName: "slider.horizontal.3")
+                        Image(systemName: "arrow.up.arrow.down")
                             .font(.system(size: 17, weight: .semibold))
                             .foregroundStyle(.primary)
                             .frame(width: 40, height: 40)
