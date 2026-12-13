@@ -99,7 +99,7 @@ private struct PlayerContentStage: View {
                             LinearGradient(
                                 stops: [
                                     .init(color: .white, location: 0.0),
-                                    .init(color: .white, location: 0.58),
+                                    .init(color: .white, location: 0.42),
                                     .init(color: .clear, location: 1.0)
                                 ],
                                 startPoint: .top,
@@ -108,7 +108,10 @@ private struct PlayerContentStage: View {
                         )
                         .overlay(
                             LinearGradient(
-                                colors: [Color.black.opacity(0.18), .clear],
+                                stops: [
+                                    .init(color: Color.black.opacity(0.10), location: 0.0),
+                                    .init(color: .clear, location: 0.7)
+                                ],
                                 startPoint: .top,
                                 endPoint: .bottom
                             )
@@ -127,7 +130,8 @@ private struct PlayerContentStage: View {
                         .mask(
                             LinearGradient(
                                 stops: [
-                                    .init(color: .white, location: 0.0),
+                                    .init(color: .clear, location: 0.0),
+                                    .init(color: .white, location: 0.13),
                                     .init(color: .white, location: 0.54),
                                     .init(color: .clear, location: 1.0)
                                 ],
