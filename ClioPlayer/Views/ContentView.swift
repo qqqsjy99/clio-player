@@ -1,5 +1,6 @@
 import Combine
 import SwiftUI
+import UIKit
 
 struct ContentView: View {
     @EnvironmentObject var appState: AppState
@@ -36,7 +37,7 @@ struct ContentView: View {
                 // 2) 封面从底栏锚点连续生长到全屏封面；收起瞬间第 0 帧立刻 allowsHitTesting(false)，
                 //    动画完成回调里再以 disablesAnimations=true 原子卸载，100% 零卡死！
                 if showFullPlayer {
-                    PlayerOverlayHost(isPresented: $showFullPlayer, morph: morph)
+                    PlayerSurfaceHost(isPresented: $showFullPlayer, morph: morph)
                         .environmentObject(appState)
                         .tint(appState.effectiveAccentColor)
                         .preferredColorScheme(appState.settings.themeMode.colorScheme)
@@ -48,6 +49,16 @@ struct ContentView: View {
             .onChange(of: appState.settings.cloudDisabled) { disabled in
                 if disabled && selectedTab == 1 {
                     selectedTab = 0
+                }
+            }
+            .onChange(of: appState.currentSong?.id) { newId in
+                if newId == nil && showFullPlayer {
+                    var tx = Transaction()
+                    tx.disablesAnimations = true
+                    withTransaction(tx) {
+                        showFullPlayer = false
+                    }
+                    morph.finishPresentation()
                 }
             }
             .sheet(isPresented: $showSettings) {
@@ -67,9 +78,13 @@ struct ContentView: View {
         }
     }
 
-    /// 统一的展开入口：先把形变进度复位到 0，再无动画插入全屏页，
-    /// 避免 PlayerView 首帧以旧进度闪一下。
+    /// 统一的展开入口：若已在收起途中则直接打断并重新展开；
+    /// 否则先把形变进度复位到 0，再无动画插入全屏页，避免首帧闪一下旧进度。
     private func openPlayer() {
+        if showFullPlayer {
+            morph.requestReopen()
+            return
+        }
         morph.prepareForPresentation()
         var tx = Transaction()
         tx.disablesAnimations = true
@@ -347,33 +362,28 @@ private struct NativeAppleMusicAccessoryBar: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 6)
+        .reportMiniBarFrame(to: morph, cornerRadius: 22)
         .opacity(morph.miniBarOpacity)
+        .allowsHitTesting(!morph.isPresenting)
     }
 }
 
-/// 播放页独立 GPU 位移宿主：把拖拽位移与进退场完全隔离在播放页重型视图树之外。
+/// 播放页的单一形变表面宿主。
 ///
-/// 展开时不再整页硬滑：封面从底栏小图的位置 / 尺寸 / 圆角连续插值到全屏封面，
-/// 页面其余内容与模糊背景随进度淡入并轻微上移；收起时用同一条弹簧反向播回。
-/// 若底栏或全屏封面锚点缺失（例如系统配件未挂载），自动退回原来的整页滑动。
-///
-/// 收起结束时仍然以 `disablesAnimations` 原子卸载，且第 0 帧立即
-/// `allowsHitTesting(false)`，保留原先规避 TimelineView 过渡死锁的安全逻辑。
-/// 播放页的 Equatable 包装：把「随形变进度逐帧变化」的透明度 / 位移留在
-/// 外层宿主，播放页本身只在真正的结构输入（隐藏 Hero、宿主原点）变化时重建。
+/// 与 Android `PlayerHost` 一致：播放页自身就是那张从迷你条长到全屏的卡片，
+/// 而不是「形变封面层 + 底下完整播放页」两套视图。`progress` 只驱动四样东西：
+/// 容器 frame（宽/高/位置）、圆角、背景透明度、内容分段淡入。播放页视图树本身
+/// 以固定全屏尺寸排版、只被容器裁切，因此展开过程中不会逐帧重排歌词 / 封面。
 private struct PlayerPageContainer: View, Equatable {
     let appState: AppState
+    let morph: PlayerMorphModel
+    let forcedLandscape: Bool
     let onDismiss: () -> Void
     let onDragChanged: (CGFloat) -> Void
     let onDragEnded: (CGFloat, CGFloat) -> Void
-    let hideHeroCover: Bool
-    let coordinateSpaceOrigin: CGPoint
-    let onCoverFrameChange: (CGRect, CGFloat, Bool) -> Void
 
     static func == (lhs: PlayerPageContainer, rhs: PlayerPageContainer) -> Bool {
-        lhs.appState === rhs.appState
-            && lhs.hideHeroCover == rhs.hideHeroCover
-            && lhs.coordinateSpaceOrigin == rhs.coordinateSpaceOrigin
+        lhs.appState === rhs.appState && lhs.morph === rhs.morph && lhs.forcedLandscape == rhs.forcedLandscape
     }
 
     var body: some View {
@@ -381,129 +391,183 @@ private struct PlayerPageContainer: View, Equatable {
             onDismiss: onDismiss,
             onDragChanged: onDragChanged,
             onDragEnded: onDragEnded,
-            hideHeroCover: hideHeroCover,
-            coordinateSpaceOrigin: coordinateSpaceOrigin,
-            onCoverFrameChange: onCoverFrameChange
+            morph: morph,
+            forcedLandscape: forcedLandscape
         )
         .environmentObject(appState)
     }
 }
 
-private struct PlayerOverlayHost: View {
+private struct PlayerSurfaceHost: View {
     @EnvironmentObject var appState: AppState
     @Binding var isPresented: Bool
     @ObservedObject var morph: PlayerMorphModel
 
-    @State private var usesMorph = false
-    @State private var overlayVisible = false
+    /// 迷你态点击表面 = 展开（对齐底栏的 onExpand 行为）。
+    private func expandFromMini() {
+        guard !isClosing else { return }
+        morph.animate(to: 1)
+    }
+
     @State private var isClosing = false
     @State private var isDragging = false
-    @State private var dragOffset: CGFloat = 0
-    /// 无锚点时的整页滑动位移（回退路径）。初始放在屏幕外，避免首帧闪一下整页。
-    @State private var fallbackOffset: CGFloat = 4000
 
-    /// 展开 / 收起共用同一条弹簧；收起即它的反向播放。
-    private let morphSpring = Animation.spring(response: 0.46, dampingFraction: 0.86)
     /// 拖拽时 progress 的完整行程（与 75 / 170 的阈值手感匹配）。
     private let dragDistance: CGFloat = 420
-    /// 页面内容随进度上移的距离。
-    private let introShift: CGFloat = 18
-
-    private var pageOpacity: Double {
-        usesMorph ? Double(max(0, min(1, morph.progress))) : 1
-    }
-
-    private var pageTranslationY: CGFloat {
-        if usesMorph {
-            return dragOffset + (1 - morph.progress) * introShift
-        }
-        return fallbackOffset
-    }
 
     var body: some View {
         GeometryReader { geo in
-            let hostOrigin = geo.frame(in: .global).origin
-            let offscreen = max(geo.size.height, geo.size.width) + 120
+            let hostGlobal = geo.frame(in: .global)
+            let hostSize = geo.size
+            let forcedLandscape = ClioAdaptive.isLandscapeWide(hostSize)
+            let p = clioClamp01(morph.progress)
 
-            ZStack {
-                // 形变进度每帧都会让宿主重算；把播放页钉成 Equatable 子树，
-                // 只有「是否隐藏 Hero 封面 / 宿主原点」真正变化时才重建，
-                // 保证 TimelineView 歌词与重型视图树不会随进度逐帧重建。
+            // 卡片起点 = 整条迷你条（而不是其中的封面），终点 = 整块窗口。
+            let miniGlobal = resolvedMiniBar(hostGlobal: hostGlobal)
+            let cardOriginLocal = CGPoint(
+                x: clioLerp(miniGlobal.minX - hostGlobal.minX, 0, p),
+                y: clioLerp(miniGlobal.minY - hostGlobal.minY, 0, p)
+            )
+
+            // 播放页以固定全屏尺寸排版；裁切形状在它自己的局部坐标里变化。
+            // p = 0 时裁切到迷你条大小，p = 1 时扩到整个窗口（含状态栏 / Home 条），
+            // 这样全屏播放器原有的整屏背景不会被裁掉。
+            let insets = resolvedWindowInsets(geoInsets: geo.safeAreaInsets)
+            let shapeStart = CGRect(origin: .zero, size: miniGlobal.size)
+            let shapeEnd = CGRect(
+                x: -insets.leading,
+                y: -insets.top,
+                width: hostSize.width + insets.leading + insets.trailing,
+                height: hostSize.height + insets.top + insets.bottom
+            )
+            let shapeRect = clioLerpRect(shapeStart, shapeEnd, p)
+            let radius = clioCardCornerRadius(mini: morph.miniBarCornerRadius, progress: p)
+
+            ZStack(alignment: .topLeading) {
                 PlayerPageContainer(
                     appState: appState,
+                    morph: morph,
+                    forcedLandscape: forcedLandscape,
                     onDismiss: performClose,
                     onDragChanged: handleDragChanged,
-                    onDragEnded: handleDragEnded,
-                    hideHeroCover: usesMorph && overlayVisible,
-                    coordinateSpaceOrigin: hostOrigin,
-                    onCoverFrameChange: { frame, radius, immersive in
-                        morph.updateFullCoverFrame(frame, cornerRadius: radius, immersive: immersive)
-                    }
+                    onDragEnded: handleDragEnded
                 )
                 .equatable()
-                .opacity(pageOpacity)
-                .offset(y: pageTranslationY)
+                .frame(width: hostSize.width, height: hostSize.height)
+                .clipShape(MorphCardShape(rect: shapeRect, cornerRadius: radius))
+                .offset(x: cardOriginLocal.x, y: cardOriginLocal.y)
                 .allowsHitTesting(!isClosing)
 
-                if usesMorph, overlayVisible, let song = appState.currentSong,
-                   let coverFrame = morph.interpolatedCoverFrame {
-                    MorphingCoverView(
-                        urlString: song.artworkURL,
-                        globalFrame: coverFrame,
-                        hostOrigin: hostOrigin,
-                        cornerRadius: morph.interpolatedCornerRadius,
-                        progress: morph.progress,
-                        immersive: morph.fullCoverIsImmersive
+                // 迷你态内容：在表面内接管底栏的标题 / 播控，随 progress 淡出。
+                // 方图 / 沉浸主题的封面由播放页内部同一条形变封面负责，这里不再画，
+                // 避免小尺寸时两张封面叠在一起。
+                if p < 0.42, let song = appState.currentSong {
+                    SurfaceMiniContent(
+                        song: song,
+                        audio: appState.audio,
+                        drawsCover: !usesInternalMorphCover(landscape: forcedLandscape),
+                        progress: p,
+                        barSize: miniGlobal.size,
+                        coverInBar: resolvedMiniCoverInBar(),
+                        onExpand: expandFromMini
                     )
-                    .allowsHitTesting(false)
-                    .zIndex(1)
+                    .frame(width: miniGlobal.width, height: miniGlobal.height)
+                    .offset(x: cardOriginLocal.x, y: cardOriginLocal.y)
+                    .allowsHitTesting(p < 0.30 && !isClosing)
                 }
             }
-            .onAppear { startPresenting(offscreen: offscreen) }
+            // 把迷你封面在卡片（= 播放页命名空间）坐标中的起点交给形变封面：
+            // 卡片以全屏尺寸排版、整体被位移 / 裁切，封面在卡片内的起点就是
+            // 它在迷你条内的偏移，与卡片当前位移无关——表面带着内容一起形变。
+            .onAppear {
+                let cover = resolvedMiniCoverInBar()
+                PlayerSurfaceGeometry.miniCoverInCard = cover
+                PlayerSurfaceGeometry.miniCoverCornerRadius = max(6, morph.miniCoverCornerRadius)
+                startPresenting()
+            }
+            .onChange(of: morph.reopenSignal) { _ in
+                isClosing = false
+                morph.animate(to: 1)
+            }
+            .onDisappear {
+                if !isPresented {
+                    morph.finishPresentation()
+                }
+            }
         }
+    }
+
+    // MARK: - 几何
+
+    /// 底栏锚点缺失时（极少数：系统配件尚未挂载）退回到屏幕底部居中的合成迷你条，
+    /// 保证任何情况下都能正常展开 / 收起。
+    private func resolvedMiniBar(hostGlobal: CGRect) -> CGRect {
+        if let bar = morph.miniBarFrame, bar.width > 1, bar.height > 1 {
+            return bar
+        }
+        let width = min(420, max(1, hostGlobal.width - 36))
+        let height: CGFloat = 62
+        return CGRect(
+            x: hostGlobal.midX - width / 2,
+            y: hostGlobal.maxY - 10 - height,
+            width: width,
+            height: height
+        )
+    }
+
+    /// 迷你条封面相对整条迷你条左上角的位置。
+    private func resolvedMiniCoverInBar() -> CGRect {
+        guard let bar = morph.miniBarFrame, let cover = morph.miniCoverFrame,
+              bar.width > 1, cover.width > 1 else {
+            let side = min(46, max(28, (morph.miniBarFrame?.height ?? 62) - 16))
+            return CGRect(x: 12, y: 8, width: side, height: side)
+        }
+        return CGRect(
+            x: cover.minX - bar.minX,
+            y: cover.minY - bar.minY,
+            width: cover.width,
+            height: cover.height
+        )
+    }
+
+    private func resolvedWindowInsets(geoInsets: EdgeInsets) -> EdgeInsets {
+        if geoInsets.top > 0.5 || geoInsets.bottom > 0.5
+            || geoInsets.leading > 0.5 || geoInsets.trailing > 0.5 {
+            return geoInsets
+        }
+        #if canImport(UIKit)
+        if let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene,
+           let window = scene.windows.first(where: { $0.isKeyWindow }) ?? scene.windows.first {
+            let insets = window.safeAreaInsets
+            return EdgeInsets(
+                top: insets.top,
+                leading: insets.left,
+                bottom: insets.bottom,
+                trailing: insets.right
+            )
+        }
+        #endif
+        return EdgeInsets()
+    }
+
+    /// 普通主题与沉浸主题均由播放页内部那条形变封面负责绘制（Apple Music 式圆角卡片，
+    /// 从迷你封面连续长大，p = 0 时与迷你封面完全重合）；全屏封面背景或非方图主题下，
+    /// 播放页内部的形变封面不可见，由表面内的迷你内容负责绘制封面。
+    private func usesInternalMorphCover(landscape: Bool) -> Bool {
+        guard !landscape else { return false }
+        let settings = appState.settings
+        guard settings.coverTheme == .square else { return false }
+        guard settings.playerBackground != .fullscreen else { return false }
+        return true
     }
 
     // MARK: - 生命周期
 
-    private func startPresenting(offscreen: CGFloat) {
+    private func startPresenting() {
         morph.beginPresenting()
-        morph.setProgress(0)
-        dragOffset = 0
-        fallbackOffset = offscreen
-
-        // 等一个布局周期：让 PlayerView 的封面 GeometryReader 先把目标锚点报上来。
+        // 等一个布局周期：让卡片先以 0 进度贴合迷你条提交，再启动弹簧。
         DispatchQueue.main.async {
-            let canMorph = morph.hasAnchors
-            var tx = Transaction()
-            tx.disablesAnimations = true
-            withTransaction(tx) {
-                usesMorph = canMorph
-                overlayVisible = canMorph
-                fallbackOffset = canMorph ? 0 : offscreen
-            }
-
-            if canMorph {
-                animate(morphSpring, {
-                    morph.setProgress(1)
-                }, completion: {
-                    finishOpenIfSettled()
-                })
-            } else {
-                // 取不到锚点：沿用原来的整页滑入，保证任何设备 / 布局下都不会崩。
-                withAnimation(morphSpring) {
-                    fallbackOffset = 0
-                }
-            }
-        }
-    }
-
-    private func finishOpenIfSettled() {
-        guard !isDragging, !isClosing, morph.progress > 0.999 else { return }
-        // 形变封面与播放页 Hero 封面此刻完全重合，无动画交换不会产生跳变。
-        var tx = Transaction()
-        tx.disablesAnimations = true
-        withTransaction(tx) {
-            overlayVisible = false
+            morph.animate(to: 1)
         }
     }
 
@@ -512,20 +576,7 @@ private struct PlayerOverlayHost: View {
     private func handleDragChanged(_ dy: CGFloat) {
         guard !isClosing else { return }
         isDragging = true
-        if usesMorph {
-            if !overlayVisible {
-                // 从静止的全屏态开始下拉：让形变封面在同一帧接管（位置恰好与 Hero 重合）。
-                var tx = Transaction()
-                tx.disablesAnimations = true
-                withTransaction(tx) {
-                    overlayVisible = true
-                }
-            }
-            dragOffset = max(0, dy)
-            morph.setProgress(1 - max(0, dy) / dragDistance)
-        } else {
-            fallbackOffset = max(0, dy)
-        }
+        morph.setProgress(1 - max(0, dy) / max(1, dragDistance))
     }
 
     private func handleDragEnded(_ dy: CGFloat, _ predictedY: CGFloat) {
@@ -537,18 +588,7 @@ private struct PlayerOverlayHost: View {
             return
         }
 
-        if usesMorph {
-            animate(morphSpring, {
-                dragOffset = 0
-                morph.setProgress(1)
-            }, completion: {
-                finishOpenIfSettled()
-            })
-        } else {
-            withAnimation(morphSpring) {
-                fallbackOffset = 0
-            }
-        }
+        morph.animate(to: 1)
     }
 
     // MARK: - 收起
@@ -557,46 +597,14 @@ private struct PlayerOverlayHost: View {
         guard !isClosing else { return }
         isClosing = true
         isDragging = false
-        if usesMorph {
-            // 若从静止状态点关闭按钮，先把形变封面放回与 Hero 重合的位置；
-            // 同时在第 0 帧把迷你条恢复为完全不透明（无动画），
-            // 之后由播放页的淡出来揭开它，避免迷你条拖到最后才出现。
-            var tx = Transaction()
-            tx.disablesAnimations = true
-            withTransaction(tx) {
-                overlayVisible = true
-                morph.beginCollapsing()
-            }
-            // 等这一帧先以「底栏恢复不透明 + 形变封面恰好盖住 Hero」提交，
-            // 下一帧再启动弹簧，确保迷你条的出现不被打包进收起动画里二次淡入。
-            DispatchQueue.main.async {
-                animate(morphSpring, {
-                    morph.setProgress(0)
-                }, completion: {
-                    finishClose()
-                })
-            }
-        } else {
-            var tx = Transaction()
-            tx.disablesAnimations = true
-            withTransaction(tx) {
-                morph.beginCollapsing()
-            }
-            DispatchQueue.main.async {
-                withAnimation(morphSpring) {
-                    fallbackOffset = max(UIScreen.main.bounds.height, UIScreen.main.bounds.width) + 120
-                }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.75) {
-                    finishClose()
-                }
-            }
-        }
+        morph.animate(to: 0, completion: {
+            finishClose()
+        })
     }
 
     private func finishClose() {
-        // 先原子卸载 overlay，再清理形变状态：
-        // 即使 SwiftUI 把两次更新拆到相邻帧，播放页也已经是先消失的那一个，
-        // 不会出现「页面/大封面闪回全屏」的末帧。
+        // 先原子卸载表面，再清理形变状态：即使两次更新被拆到相邻帧，
+        // 也始终是「表面先消失」，不会出现卡片闪回全屏的末帧。
         var tx = Transaction()
         tx.disablesAnimations = true
         withTransaction(tx) {
@@ -604,106 +612,117 @@ private struct PlayerOverlayHost: View {
         }
         morph.finishPresentation()
     }
+}
 
-    // MARK: - 动画完成回调（iOS 17 之前退回按弹簧时长估算）
+/// 卡片的裁切形状：矩形可以比视图自身 bounds 大（甚至为负原点）。
+/// 这样 progress = 1 时能保留播放页 `ignoresSafeArea` 铺到状态栏 / Home 条的背景，
+/// 不会在全屏那一帧把顶部渐变裁掉。
+private struct MorphCardShape: Shape {
+    var rect: CGRect
+    var cornerRadius: CGFloat
 
-    private func animate(
-        _ animation: Animation,
-        _ changes: @escaping () -> Void,
-        completion: @escaping () -> Void
-    ) {
-        if #available(iOS 17.0, *) {
-            withAnimation(animation) {
-                changes()
-            } completion: {
-                completion()
-            }
-        } else {
-            withAnimation(animation) {
-                changes()
-            }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
-                completion()
-            }
-        }
+    func path(in bounds: CGRect) -> Path {
+        Path(
+            roundedRect: rect,
+            cornerRadius: max(0, cornerRadius),
+            style: .continuous
+        )
     }
 }
 
-/// 连续形变的封面：位置 / 尺寸 / 圆角 / 阴影全部由 progress 插值驱动，
-/// 只与 GeometryReader 上报的锚点发生关系，不会重建播放页的歌词 / 控制视图树。
-private struct MorphingCoverView: View {
-    @Environment(\.clioAdaptIrregularCovers) private var keepAspect
-    let urlString: String
-    /// 全局坐标下的当前插值 frame。
-    let globalFrame: CGRect
-    /// 宿主 ZStack 在全局坐标中的原点，用于把全局 frame 换到本地坐标。
-    let hostOrigin: CGPoint
-    let cornerRadius: CGFloat
+/// 表面内的小尺寸迷你内容：标题 / 歌手 / 播控。
+/// 与底栏同样的排版，在 progress 很小时接管底栏内容，避免卡片长大时中间出现空档。
+private struct SurfaceMiniContent: View {
+    @EnvironmentObject var appState: AppState
+    let song: Song
+    let audio: AudioPlayerManager
+    let drawsCover: Bool
     let progress: CGFloat
-    /// 目标锚点是否为沉浸式封面的铺满画布。为 true 时，封面在收尾阶段
-    /// 逐帧淡入与沉浸层完全相同的上下渐变遮罩，交接帧两层像素级重合。
-    let immersive: Bool
+    let barSize: CGSize
+    let coverInBar: CGRect
+    let onExpand: () -> Void
+
+    private var opacity: Double {
+        let disappear = 1 - clioSmoothstep(0.04, 0.22, progress)
+        return Double(max(0, min(1, disappear)))
+    }
 
     var body: some View {
-        let localX = globalFrame.midX - hostOrigin.x
-        let localY = globalFrame.midY - hostOrigin.y
-        let radius = max(0, cornerRadius)
-        // 只有最后 22% 行程才把边缘渐变拉起来：前半段仍是完整的方形封面，
-        // 收尾时渐变越强，越接近静止态的沉浸式封面。
-        let immersiveFade: Double = {
-            guard immersive else { return 0 }
-            let t = max(0, min(1, (Double(progress) - 0.78) / 0.22))
-            return t * t * (3 - 2 * t)
-        }()
+        let cover = coverInBar
+        let side = max(1, min(cover.height, barSize.height - 8))
+        let textX = cover.maxX + 12
+        let textW = max(40, barSize.width - textX - 96)
 
-        ClioRemoteImage(
-            urlString: urlString,
-            contentMode: immersive ? .fill : (keepAspect ? .fit : .fill)
-        ) {
-            ZStack {
-                Color.secondary.opacity(0.35)
-                Image(systemName: "music.note")
-                    .font(.system(size: max(12, globalFrame.width * 0.34), weight: .light))
-                    .foregroundStyle(.secondary.opacity(0.65))
-            }
-        }
-        .frame(width: max(1, globalFrame.width), height: max(1, globalFrame.height))
-        .background(immersive ? Color.clear : (keepAspect ? Color.black.opacity(0.08) : Color.clear))
-        .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: radius, style: .continuous)
-                .strokeBorder(
-                    Color.primary.opacity(0.07 * (1 - immersiveFade)),
-                    lineWidth: 0.5
+        return ZStack(alignment: .topLeading) {
+            if drawsCover {
+                CoverArtworkView(
+                    urlString: song.artworkURL,
+                    size: side,
+                    cornerRadius: max(8, side * 0.26)
                 )
-        )
-        .mask {
-            // 收尾时把遮罩收敛到沉浸封面「完全不透明」的中段（16% ~ 53%），
-            // 上下渐变区完全交给下面那层原生沉浸封面。上边界留一点余量，
-            // 避免盖住顶部工具栏/状态栏模糊条。
-            //
-            // 不能在末帧保留与原生层相同的半透明渐变：两层同图叠乘会让渐变区
-            // 变亮/变浓，撤掉上层时就会闪一道割裂色带。用 1 / 0 二元遮罩时，
-            // 中段两层都是全不透明同像素、上下段上层完全透明，交接像素级重合。
-            LinearGradient(
-                stops: [
-                    .init(color: .white.opacity(1 - immersiveFade), location: 0.0),
-                    .init(color: .white.opacity(1 - immersiveFade), location: 0.159),
-                    .init(color: .white, location: 0.161),
-                    .init(color: .white, location: 0.529),
-                    .init(color: .white.opacity(1 - immersiveFade), location: 0.531),
-                    .init(color: .white.opacity(1 - immersiveFade), location: 1.0)
-                ],
-                startPoint: .top,
-                endPoint: .bottom
+                .offset(x: cover.minX, y: (barSize.height - side) / 2)
+            }
+
+            VStack(alignment: .leading, spacing: 1) {
+                Text(song.title)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                Text(song.artist)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            .frame(width: textW, height: max(1, side), alignment: .center)
+            .contentShape(Rectangle())
+            .onTapGesture(perform: onExpand)
+            .simultaneousGesture(
+                // 迷你态手势（对齐原底栏）：
+                // - 上滑展开；下滑幅度超过阈值直接收起关闭（收起即反向形变）；
+                // - 横滑切歌。
+                DragGesture(minimumDistance: 14)
+                    .onEnded { value in
+                        let dx = value.translation.width
+                        let dy = value.translation.height
+                        if dy < -40 && abs(dy) > abs(dx) * 1.2 {
+                            onExpand()
+                        } else if dy > 75 || value.predictedEndTranslation.height > 170 {
+                            // 已在迷你态：无需收起
+                        } else if dx < -62 {
+                            ClioHaptics.medium()
+                            appState.playNext()
+                        } else if dx > 62 {
+                            ClioHaptics.medium()
+                            appState.playPrevious()
+                        }
+                    }
             )
+            .offset(x: textX, y: (barSize.height - side) / 2)
+
+            HStack(spacing: 6) {
+                ClioPlayPauseButton(
+                    audio: audio,
+                    iconSize: 19,
+                    weight: .semibold,
+                    frame: CGSize(width: 40, height: 40)
+                )
+                Button {
+                    ClioHaptics.light()
+                    appState.playNext()
+                } label: {
+                    Image(systemName: "forward.fill")
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(.primary)
+                        .frame(width: 36, height: 40)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(ClioPressScaleButtonStyle(scale: 0.84))
+            }
+            .frame(width: barSize.width, height: barSize.height, alignment: .trailing)
+            .padding(.trailing, 12)
         }
-        .shadow(
-            color: .black.opacity((0.10 + 0.24 * Double(progress)) * (1 - immersiveFade)),
-            radius: 4 + 22 * progress,
-            y: 6 + 8 * progress
-        )
-        .position(x: localX, y: localY)
+        .frame(width: barSize.width, height: barSize.height, alignment: .topLeading)
+        .opacity(opacity)
     }
 }
 
