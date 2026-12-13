@@ -639,11 +639,13 @@ struct ClioWidgetThemeBackground: View {
                 let angle = Double(i) / 22.0 * .pi * 2
                 let inner = CGFloat(12 + (i % 5) * 5)
                 let outer = max(size.width, size.height) * CGFloat(0.55 + Double(i % 3) * 0.16)
+                let c = CGFloat(cos(angle))
+                let s = CGFloat(sin(angle))
                 var path = Path()
-                path.move(to: CGPoint(x: center.x + cos(angle) * inner,
-                                      y: center.y + sin(angle) * inner))
-                path.addLine(to: CGPoint(x: center.x + cos(angle) * outer,
-                                         y: center.y + sin(angle) * outer))
+                path.move(to: CGPoint(x: center.x + c * inner,
+                                      y: center.y + s * inner))
+                path.addLine(to: CGPoint(x: center.x + c * outer,
+                                         y: center.y + s * outer))
                 context.stroke(path, with: .color(accent.opacity(0.07 + Double(i % 4) * 0.02)),
                                lineWidth: 0.8)
             }

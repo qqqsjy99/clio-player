@@ -80,26 +80,44 @@ private struct PlayerContentStage: View {
             ZStack(alignment: .top) {
                 if showImmersiveBackdrop {
                     let coverH = min(geo.size.height * 0.62, max(geo.size.width, geo.size.height * 0.52))
-                    ClioRemoteImage(urlString: song.artworkURL, contentMode: .fill) {
-                        Color.clear
-                    }
-                    .frame(width: geo.size.width, height: coverH + geo.safeAreaInsets.top)
-                    .clipped()
-                    .mask(
-                        LinearGradient(
-                            stops: [
-                                .init(color: .white, location: 0.0),
-                                .init(color: .white, location: 0.54),
-                                .init(color: .clear, location: 1.0)
-                            ],
-                            startPoint: .top,
-                            endPoint: .bottom
+                    let safeTop = max(0, geo.safeAreaInsets.top)
+                    ZStack(alignment: .top) {
+                        // 状态栏区域使用同一封面的高斯模糊层，保证时间/信号/电量清晰可读。
+                        ClioRemoteImage(urlString: song.artworkURL, contentMode: .fill) {
+                            Color.clear
+                        }
+                        .frame(width: geo.size.width, height: safeTop + 18)
+                        .scaleEffect(1.16)
+                        .blur(radius: 26)
+                        .clipped()
+                        .overlay(Color.black.opacity(0.14))
+                        .ignoresSafeArea(edges: .top)
+                        .opacity(showLyrics ? 0.0 : 1.0)
+                        .animation(.easeOut(duration: 0.30), value: showLyrics)
+                        .allowsHitTesting(false)
+
+                        // 清晰封面从安全区顶部下方开始，不再顶到状态栏下面。
+                        ClioRemoteImage(urlString: song.artworkURL, contentMode: .fill) {
+                            Color.clear
+                        }
+                        .frame(width: geo.size.width, height: coverH)
+                        .clipped()
+                        .mask(
+                            LinearGradient(
+                                stops: [
+                                    .init(color: .white, location: 0.0),
+                                    .init(color: .white, location: 0.54),
+                                    .init(color: .clear, location: 1.0)
+                                ],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
                         )
-                    )
-                    .ignoresSafeArea(edges: .top)
-                    .opacity(showLyrics ? 0.0 : 1.0)
-                    .animation(.easeOut(duration: 0.30), value: showLyrics)
-                    .allowsHitTesting(false)
+                        .padding(.top, 8)
+                        .opacity(showLyrics ? 0.0 : 1.0)
+                        .animation(.easeOut(duration: 0.30), value: showLyrics)
+                        .allowsHitTesting(false)
+                    }
                 }
 
                 VStack(spacing: isLandscape ? 6 : 8) {
