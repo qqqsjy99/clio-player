@@ -45,7 +45,9 @@ final class ClioWidgetBridge {
             .sink { [weak self] _ in self?.handlePlayStateChanged() }
             .store(in: &cancellables)
 
-        appState.audio.$currentTimeMs
+        // 逐字歌词性能分支把高频进度迁移到了独立的 PlaybackClock，
+        // 小组件锚点校准同样只订阅这个 20Hz 时钟。
+        appState.audio.clock.$timeMs
             .throttle(for: .seconds(2), scheduler: RunLoop.main, latest: true)
             .sink { [weak self] _ in self?.handleTick() }
             .store(in: &cancellables)
@@ -123,7 +125,7 @@ final class ClioWidgetBridge {
         guard let song = appState.currentSong else {
             let empty = ClioWidgetSnapshot.empty
             ClioWidgetStore.save(empty)
-            if reload { WidgetCenter.shared.reloadAllTimelines() }
+            if reload { reloadWidgets() }
             return
         }
 
@@ -159,8 +161,16 @@ final class ClioWidgetBridge {
         lastWriteDate = now
 
         if reload {
-            WidgetCenter.shared.reloadAllTimelines()
+            reloadWidgets()
         }
+    }
+
+    /// 2x2 与 4x2 是两种 kind，分别显式重载，避免某一尺寸的旧空态时间线
+    /// 因系统刷新预算被延后（reloadAllTimelines 之外再补一次定点重载）。
+    private func reloadWidgets() {
+        WidgetCenter.shared.reloadAllTimelines()
+        WidgetCenter.shared.reloadTimelines(ofKind: "ClioLyricSmall")
+        WidgetCenter.shared.reloadTimelines(ofKind: "ClioLyricMedium")
     }
 
     /// 只把当前行附近到后面的歌词带给 Widget，最多少量历史行。
