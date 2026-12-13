@@ -34,3 +34,16 @@ extension EnvironmentValues {
         set { self[ClioLandscapeWideKey.self] = newValue }
     }
 }
+
+private struct ClioAdaptIrregularCoversKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    /// 是否自动裁切非 1:1 专辑封面。以环境值下发，避免每个封面视图都订阅整个 AppState
+    /// （否则播放状态、队列、下载进度等任何变化都会重算屏幕上所有封面）。
+    var clioAdaptIrregularCovers: Bool {
+        get { self[ClioAdaptIrregularCoversKey.self] }
+        set { self[ClioAdaptIrregularCoversKey.self] = newValue }
+    }
+}

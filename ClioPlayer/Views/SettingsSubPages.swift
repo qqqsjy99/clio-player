@@ -645,6 +645,12 @@ struct SourcesSettingsView: View {
     @State private var testResult: String?
     @State private var logs: [String] = []
 
+    private var lxVersionText: String {
+        let version = LxSourceEngine.shared.scriptVersion
+        guard !version.isEmpty else { return "未知版本" }
+        return version.hasPrefix("v") ? version : "v\(version)"
+    }
+
     var body: some View {
         ScrollView {
             VStack(spacing: 18) {
@@ -656,8 +662,10 @@ struct SourcesSettingsView: View {
                             .frame(width: 10, height: 10)
                         VStack(alignment: .leading, spacing: 3) {
                             Text(LxSourceEngine.shared.isLoaded
-                                 ? "已就绪：\(LxSourceEngine.shared.scriptName) (v\(LxSourceEngine.shared.scriptVersion))"
-                                 : "未导入自定义 LX 音源（使用内置兜底）")
+                                 ? "\(appState.lxScriptIsBuiltin ? "内置音源" : "自定义音源")：\(LxSourceEngine.shared.scriptName) (\(lxVersionText))"
+                                 : (LxSourceEngine.shared.hasBuiltinScript
+                                    ? "未启用音源脚本（可在下方恢复内置音源）"
+                                    : "未导入自定义 LX 音源"))
                                 .font(.subheadline.weight(.semibold))
                             if LxSourceEngine.shared.isLoaded {
                                 Text("支持平台：\(LxSourceEngine.shared.supportedSourceList.joined(separator: " / "))")
@@ -725,7 +733,7 @@ struct SourcesSettingsView: View {
                     ))
                 }
 
-                ClioSettingsGroup(title: "自定义 LX 音源 (.js)") {
+                ClioSettingsGroup(title: "LX 音源脚本 (.js)") {
                     ClioSettingsRow(
                         title: "导入 LX 音源脚本",
                         summary: "支持标准 LX Music v2 自定义音源 .js 文件",
@@ -734,11 +742,33 @@ struct SourcesSettingsView: View {
 
                     if !appState.lxScriptName.isEmpty {
                         Divider().padding(.leading, 16)
-                        ClioSettingsRow(title: "移除当前音源脚本", showChevron: false) {
-                            LxSourceEngine.shared.clearScript()
-                            appState.lxScriptName = ""
+                        ClioSettingsRow(
+                            title: "移除当前音源脚本",
+                            summary: appState.lxScriptIsBuiltin
+                                ? "移除后不会在下次启动时自动恢复，可随时重新恢复内置音源"
+                                : "移除后将回落至平台直连解析",
+                            showChevron: false
+                        ) {
+                            appState.removeCurrentLxSource()
                             testResult = nil
                             logs = LxSourceEngine.shared.diagnosticLogs()
+                        }
+                    }
+
+                    if LxSourceEngine.shared.hasBuiltinScript,
+                       !(appState.lxScriptIsBuiltin && !appState.lxScriptName.isEmpty) {
+                        Divider().padding(.leading, 16)
+                        ClioSettingsRow(
+                            title: "恢复内置音源",
+                            summary: "重新启用随 App 打包的聆澜音源脚本（无需导入文件）",
+                            showChevron: false
+                        ) {
+                            let ok = appState.restoreBuiltinLxSource()
+                            testResult = nil
+                            logs = LxSourceEngine.shared.diagnosticLogs()
+                            banner = ok
+                                ? "已恢复内置音源：\(LxSourceEngine.shared.scriptName)（\(lxVersionText)）"
+                                : "内置音源恢复失败：\(LxSourceEngine.shared.lastError)"
                         }
                     }
                 }
