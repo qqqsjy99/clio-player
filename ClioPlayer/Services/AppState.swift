@@ -180,6 +180,8 @@ final class AppState: ObservableObject {
         audio.onPlaybackFailed = { [weak self] failedURL, reason in
             self?.handlePlaybackFailure(failedURL: failedURL, reason: reason)
         }
+
+        ClioWidgetBridge.shared.start(appState: self)
     }
 
     func updateSettings(_ mutate: (inout AuraSettings) -> Void) {
