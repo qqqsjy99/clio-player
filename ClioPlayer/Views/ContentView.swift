@@ -7,6 +7,14 @@ struct ContentView: View {
     @State private var searchOpen = false
     @State private var showSettings = false
     @State private var showFullPlayer = false
+    /// 迷你播放器 → 全屏播放页的连续形变状态（封面锚点 + 进度）。
+    ///
+    /// 刻意用 `@State` 而不是 `@StateObject`：根视图绝不能订阅这个模型。
+    /// 几何锚点在布局期高频上报，如果根视图也跟着重算，会形成
+    /// 「布局 → 上报 → 根视图重算 → 再布局」的 100% CPU 死循环，
+    /// 并把迷你播放器的入场过渡卡死在半途。真正需要跟随进度的只有
+    /// 播放页宿主和底栏淡出层，它们各自用 `@ObservedObject` 局部订阅。
+    @State private var morph = PlayerMorphModel()
 
     var body: some View {
         GeometryReader { geo in
@@ -23,11 +31,12 @@ struct ContentView: View {
                 .tint(appState.effectiveAccentColor)
                 .preferredColorScheme(appState.settings.themeMode.colorScheme)
 
-                // 零 Transition 僵尸层独立位移宿主：
+                // 零 Transition 僵尸层独立形变宿主：
                 // 1) 绝对不使用 SwiftUI .transition(.move) 移除含 TimelineView(.animation) 的视图树（SwiftUI 6.2 会卡在移除态拦截全屏触控！）
-                // 2) 收起瞬间第 0 帧立刻 allowsHitTesting(false)，纯 GPU offset 滑出屏幕后以 disablesAnimations=true 原子卸载，100% 零卡死！
+                // 2) 封面从底栏锚点连续生长到全屏封面；收起瞬间第 0 帧立刻 allowsHitTesting(false)，
+                //    动画完成回调里再以 disablesAnimations=true 原子卸载，100% 零卡死！
                 if showFullPlayer {
-                    PlayerOverlayHost(isPresented: $showFullPlayer)
+                    PlayerOverlayHost(isPresented: $showFullPlayer, morph: morph)
                         .environmentObject(appState)
                         .tint(appState.effectiveAccentColor)
                         .preferredColorScheme(appState.settings.themeMode.colorScheme)
@@ -55,6 +64,17 @@ struct ContentView: View {
             } message: {
                 Text(appState.playbackError ?? "")
             }
+        }
+    }
+
+    /// 统一的展开入口：先把形变进度复位到 0，再无动画插入全屏页，
+    /// 避免 PlayerView 首帧以旧进度闪一下。
+    private func openPlayer() {
+        morph.prepareForPresentation()
+        var tx = Transaction()
+        tx.disablesAnimations = true
+        withTransaction(tx) {
+            showFullPlayer = true
         }
     }
 
@@ -114,17 +134,10 @@ struct ContentView: View {
                 }
 
                 if let song = appState.currentSong {
-                    ClioMiniPlayerBar(audio: appState.audio, song: song) {
-                        var tx = Transaction()
-                        tx.disablesAnimations = true
-                        withTransaction(tx) {
-                            showFullPlayer = true
-                        }
-                    }
+                    ClioMiniPlayerBar(audio: appState.audio, song: song, morph: morph, onExpand: openPlayer)
                     .frame(maxWidth: 520)
                     .padding(.horizontal, 18)
                     .padding(.bottom, bottomPad)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
                     .zIndex(3)
                 }
             }
@@ -162,13 +175,8 @@ struct ContentView: View {
                 song: appState.currentSong,
                 audio: appState.audio,
                 appState: appState,
-                onExpand: {
-                    var tx = Transaction()
-                    tx.disablesAnimations = true
-                    withTransaction(tx) {
-                        showFullPlayer = true
-                    }
-                }
+                morph: morph,
+                onExpand: openPlayer
             )
         )
     }
@@ -190,6 +198,7 @@ struct ContentView: View {
         /// `NativeAppleMusicAccessoryBar`，避免整个 TabView 随进度高频重算。
         let audio: AudioPlayerManager
         let appState: AppState
+        let morph: PlayerMorphModel
         let onExpand: () -> Void
 
         @ViewBuilder
@@ -208,8 +217,13 @@ struct ContentView: View {
         @ViewBuilder
         private var accessory: some View {
             if let song {
-                NativeAppleMusicAccessoryBar(song: song, audio: audio, onExpand: onExpand)
-                    .environmentObject(appState)
+                NativeAppleMusicAccessoryBar(
+                    song: song,
+                    audio: audio,
+                    morph: morph,
+                    onExpand: onExpand
+                )
+                .environmentObject(appState)
             }
         }
     }
@@ -248,15 +262,8 @@ struct ContentView: View {
 
             VStack(spacing: isFloating ? 10 : 6) {
                 if let song = appState.currentSong {
-                    ClioMiniPlayerBar(audio: appState.audio, song: song) {
-                        var tx = Transaction()
-                        tx.disablesAnimations = true
-                        withTransaction(tx) {
-                            showFullPlayer = true
-                        }
-                    }
+                    ClioMiniPlayerBar(audio: appState.audio, song: song, morph: morph, onExpand: openPlayer)
                     .frame(maxWidth: isFloating ? 520 : .infinity)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
 
                 ClioFloatingBottomBar(selectedTab: $selectedTab, searchOpen: $searchOpen)
@@ -303,12 +310,14 @@ private struct NativeAppleMusicAccessoryBar: View {
     @EnvironmentObject var appState: AppState
     let song: Song
     let audio: AudioPlayerManager
+    @ObservedObject var morph: PlayerMorphModel
     let onExpand: () -> Void
 
     var body: some View {
         HStack(spacing: 12) {
             HStack(spacing: 10) {
                 CoverArtworkView(urlString: song.artworkURL, size: 36, cornerRadius: 8)
+                    .reportMiniCoverFrame(to: morph, cornerRadius: 8)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(song.title)
                         .font(.subheadline.weight(.semibold))
@@ -338,65 +347,311 @@ private struct NativeAppleMusicAccessoryBar: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 6)
+        .opacity(morph.miniBarOpacity)
     }
 }
 
-/// 播放页独立 GPU 位移宿主：把拖拽位移与进退场完全隔离在播放页重型视图树之外，
-/// 收起瞬间第 0 帧立刻释放触控焦点（allowsHitTesting(false)），滑出后无动画原子卸载，彻底杜绝 TimelineView 过渡死锁卡死。
-private struct PlayerOverlayHost: View {
-    @Binding var isPresented: Bool
-    @State private var offsetY: CGFloat = max(UIScreen.main.bounds.height, UIScreen.main.bounds.width)
-    @State private var isClosing: Bool = false
+/// 播放页独立 GPU 位移宿主：把拖拽位移与进退场完全隔离在播放页重型视图树之外。
+///
+/// 展开时不再整页硬滑：封面从底栏小图的位置 / 尺寸 / 圆角连续插值到全屏封面，
+/// 页面其余内容与模糊背景随进度淡入并轻微上移；收起时用同一条弹簧反向播回。
+/// 若底栏或全屏封面锚点缺失（例如系统配件未挂载），自动退回原来的整页滑动。
+///
+/// 收起结束时仍然以 `disablesAnimations` 原子卸载，且第 0 帧立即
+/// `allowsHitTesting(false)`，保留原先规避 TimelineView 过渡死锁的安全逻辑。
+/// 播放页的 Equatable 包装：把「随形变进度逐帧变化」的透明度 / 位移留在
+/// 外层宿主，播放页本身只在真正的结构输入（隐藏 Hero、宿主原点）变化时重建。
+private struct PlayerPageContainer: View, Equatable {
+    let appState: AppState
+    let onDismiss: () -> Void
+    let onDragChanged: (CGFloat) -> Void
+    let onDragEnded: (CGFloat, CGFloat) -> Void
+    let hideHeroCover: Bool
+    let coordinateSpaceOrigin: CGPoint
+    let onCoverFrameChange: (CGRect, CGFloat) -> Void
 
-    private var offscreenY: CGFloat {
-        max(UIScreen.main.bounds.height, UIScreen.main.bounds.width) + 120
+    static func == (lhs: PlayerPageContainer, rhs: PlayerPageContainer) -> Bool {
+        lhs.appState === rhs.appState
+            && lhs.hideHeroCover == rhs.hideHeroCover
+            && lhs.coordinateSpaceOrigin == rhs.coordinateSpaceOrigin
     }
 
     var body: some View {
         PlayerView(
-            onDismiss: {
-                performClose()
-            },
-            onDragChanged: { dy in
-                guard !isClosing else { return }
-                offsetY = max(0, dy)
-            },
-            onDragEnded: { dy, predictedY in
-                guard !isClosing else { return }
-                if dy > 75 || predictedY > 170 {
-                    performClose()
-                } else {
-                    withAnimation(.spring(response: 0.28, dampingFraction: 0.88)) {
-                        offsetY = 0
+            onDismiss: onDismiss,
+            onDragChanged: onDragChanged,
+            onDragEnded: onDragEnded,
+            hideHeroCover: hideHeroCover,
+            coordinateSpaceOrigin: coordinateSpaceOrigin,
+            onCoverFrameChange: onCoverFrameChange
+        )
+        .environmentObject(appState)
+    }
+}
+
+private struct PlayerOverlayHost: View {
+    @EnvironmentObject var appState: AppState
+    @Binding var isPresented: Bool
+    @ObservedObject var morph: PlayerMorphModel
+
+    @State private var usesMorph = false
+    @State private var overlayVisible = false
+    @State private var isClosing = false
+    @State private var isDragging = false
+    @State private var dragOffset: CGFloat = 0
+    /// 无锚点时的整页滑动位移（回退路径）。初始放在屏幕外，避免首帧闪一下整页。
+    @State private var fallbackOffset: CGFloat = 4000
+
+    /// 展开 / 收起共用同一条弹簧；收起即它的反向播放。
+    private let morphSpring = Animation.spring(response: 0.46, dampingFraction: 0.86)
+    /// 拖拽时 progress 的完整行程（与 75 / 170 的阈值手感匹配）。
+    private let dragDistance: CGFloat = 420
+    /// 页面内容随进度上移的距离。
+    private let introShift: CGFloat = 18
+
+    private var pageOpacity: Double {
+        usesMorph ? Double(max(0, min(1, morph.progress))) : 1
+    }
+
+    private var pageTranslationY: CGFloat {
+        if usesMorph {
+            return dragOffset + (1 - morph.progress) * introShift
+        }
+        return fallbackOffset
+    }
+
+    var body: some View {
+        GeometryReader { geo in
+            let hostOrigin = geo.frame(in: .global).origin
+            let offscreen = max(geo.size.height, geo.size.width) + 120
+
+            ZStack {
+                // 形变进度每帧都会让宿主重算；把播放页钉成 Equatable 子树，
+                // 只有「是否隐藏 Hero 封面 / 宿主原点」真正变化时才重建，
+                // 保证 TimelineView 歌词与重型视图树不会随进度逐帧重建。
+                PlayerPageContainer(
+                    appState: appState,
+                    onDismiss: performClose,
+                    onDragChanged: handleDragChanged,
+                    onDragEnded: handleDragEnded,
+                    hideHeroCover: usesMorph && overlayVisible,
+                    coordinateSpaceOrigin: hostOrigin,
+                    onCoverFrameChange: { frame, radius in
+                        morph.updateFullCoverFrame(frame, cornerRadius: radius)
                     }
+                )
+                .equatable()
+                .opacity(pageOpacity)
+                .offset(y: pageTranslationY)
+                .allowsHitTesting(!isClosing)
+
+                if usesMorph, overlayVisible, let song = appState.currentSong,
+                   let coverFrame = morph.interpolatedCoverFrame {
+                    MorphingCoverView(
+                        urlString: song.artworkURL,
+                        globalFrame: coverFrame,
+                        hostOrigin: hostOrigin,
+                        cornerRadius: morph.interpolatedCornerRadius,
+                        progress: morph.progress
+                    )
+                    .allowsHitTesting(false)
+                    .zIndex(1)
                 }
             }
-        )
-        .offset(y: offsetY)
-        .allowsHitTesting(!isClosing)
-        .onAppear {
-            offsetY = offscreenY
-            DispatchQueue.main.async {
-                withAnimation(.spring(response: 0.36, dampingFraction: 0.90)) {
-                    offsetY = 0
+            .onAppear { startPresenting(offscreen: offscreen) }
+        }
+    }
+
+    // MARK: - 生命周期
+
+    private func startPresenting(offscreen: CGFloat) {
+        morph.beginPresenting()
+        morph.setProgress(0)
+        dragOffset = 0
+        fallbackOffset = offscreen
+
+        // 等一个布局周期：让 PlayerView 的封面 GeometryReader 先把目标锚点报上来。
+        DispatchQueue.main.async {
+            let canMorph = morph.hasAnchors
+            var tx = Transaction()
+            tx.disablesAnimations = true
+            withTransaction(tx) {
+                usesMorph = canMorph
+                overlayVisible = canMorph
+                fallbackOffset = canMorph ? 0 : offscreen
+            }
+
+            if canMorph {
+                animate(morphSpring, {
+                    morph.setProgress(1)
+                }, completion: {
+                    finishOpenIfSettled()
+                })
+            } else {
+                // 取不到锚点：沿用原来的整页滑入，保证任何设备 / 布局下都不会崩。
+                withAnimation(morphSpring) {
+                    fallbackOffset = 0
                 }
             }
         }
     }
 
+    private func finishOpenIfSettled() {
+        guard !isDragging, !isClosing, morph.progress > 0.999 else { return }
+        // 形变封面与播放页 Hero 封面此刻完全重合，无动画交换不会产生跳变。
+        var tx = Transaction()
+        tx.disablesAnimations = true
+        withTransaction(tx) {
+            overlayVisible = false
+        }
+    }
+
+    // MARK: - 拖拽
+
+    private func handleDragChanged(_ dy: CGFloat) {
+        guard !isClosing else { return }
+        isDragging = true
+        if usesMorph {
+            if !overlayVisible {
+                // 从静止的全屏态开始下拉：让形变封面在同一帧接管（位置恰好与 Hero 重合）。
+                var tx = Transaction()
+                tx.disablesAnimations = true
+                withTransaction(tx) {
+                    overlayVisible = true
+                }
+            }
+            dragOffset = max(0, dy)
+            morph.setProgress(1 - max(0, dy) / dragDistance)
+        } else {
+            fallbackOffset = max(0, dy)
+        }
+    }
+
+    private func handleDragEnded(_ dy: CGFloat, _ predictedY: CGFloat) {
+        isDragging = false
+        guard !isClosing else { return }
+
+        if dy > 75 || predictedY > 170 {
+            performClose()
+            return
+        }
+
+        if usesMorph {
+            animate(morphSpring, {
+                dragOffset = 0
+                morph.setProgress(1)
+            }, completion: {
+                finishOpenIfSettled()
+            })
+        } else {
+            withAnimation(morphSpring) {
+                fallbackOffset = 0
+            }
+        }
+    }
+
+    // MARK: - 收起
+
     private func performClose() {
         guard !isClosing else { return }
         isClosing = true
-        withAnimation(.easeOut(duration: 0.22)) {
-            offsetY = offscreenY
-        }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.24) {
+        isDragging = false
+        if usesMorph {
+            // 若从静止状态点关闭按钮，先把形变封面放回与 Hero 重合的位置。
             var tx = Transaction()
             tx.disablesAnimations = true
             withTransaction(tx) {
-                isPresented = false
+                overlayVisible = true
+            }
+            animate(morphSpring, {
+                morph.setProgress(0)
+            }, completion: {
+                finishClose()
+            })
+        } else {
+            withAnimation(morphSpring) {
+                fallbackOffset = max(UIScreen.main.bounds.height, UIScreen.main.bounds.width) + 120
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.75) {
+                finishClose()
             }
         }
+    }
+
+    private func finishClose() {
+        morph.finishPresentation()
+        var tx = Transaction()
+        tx.disablesAnimations = true
+        withTransaction(tx) {
+            isPresented = false
+        }
+    }
+
+    // MARK: - 动画完成回调（iOS 17 之前退回按弹簧时长估算）
+
+    private func animate(
+        _ animation: Animation,
+        _ changes: @escaping () -> Void,
+        completion: @escaping () -> Void
+    ) {
+        if #available(iOS 17.0, *) {
+            withAnimation(animation) {
+                changes()
+            } completion: {
+                completion()
+            }
+        } else {
+            withAnimation(animation) {
+                changes()
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+                completion()
+            }
+        }
+    }
+}
+
+/// 连续形变的封面：位置 / 尺寸 / 圆角 / 阴影全部由 progress 插值驱动，
+/// 只与 GeometryReader 上报的锚点发生关系，不会重建播放页的歌词 / 控制视图树。
+private struct MorphingCoverView: View {
+    @Environment(\.clioAdaptIrregularCovers) private var keepAspect
+    let urlString: String
+    /// 全局坐标下的当前插值 frame。
+    let globalFrame: CGRect
+    /// 宿主 ZStack 在全局坐标中的原点，用于把全局 frame 换到本地坐标。
+    let hostOrigin: CGPoint
+    let cornerRadius: CGFloat
+    let progress: CGFloat
+
+    var body: some View {
+        let localX = globalFrame.midX - hostOrigin.x
+        let localY = globalFrame.midY - hostOrigin.y
+        let radius = max(0, cornerRadius)
+
+        ClioRemoteImage(
+            urlString: urlString,
+            contentMode: keepAspect ? .fit : .fill
+        ) {
+            ZStack {
+                Color.secondary.opacity(0.35)
+                Image(systemName: "music.note")
+                    .font(.system(size: max(12, globalFrame.width * 0.34), weight: .light))
+                    .foregroundStyle(.secondary.opacity(0.65))
+            }
+        }
+        .frame(width: max(1, globalFrame.width), height: max(1, globalFrame.height))
+        .background(keepAspect ? Color.black.opacity(0.08) : Color.clear)
+        .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: radius, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.07), lineWidth: 0.5)
+        )
+        .shadow(
+            color: .black.opacity(0.10 + 0.24 * Double(progress)),
+            radius: 4 + 22 * progress,
+            y: 6 + 8 * progress
+        )
+        .position(x: localX, y: localY)
     }
 }
 

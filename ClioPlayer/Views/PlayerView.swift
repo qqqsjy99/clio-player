@@ -8,6 +8,13 @@ struct PlayerView: View {
     var onDismiss: (() -> Void)? = nil
     var onDragChanged: ((CGFloat) -> Void)? = nil
     var onDragEnded: ((CGFloat, CGFloat) -> Void)? = nil
+    /// 迷你播放器 → 全屏页连续形变期间隐藏页面自带的 Hero 封面，
+    /// 避免与形变封面重叠出现双影。
+    var hideHeroCover: Bool = false
+    /// 宿主在静止态下的全局原点；配合内部命名坐标空间得到封面静止态全局 frame。
+    var coordinateSpaceOrigin: CGPoint = .zero
+    /// 实时上报 Hero 封面的静止态全局 frame 与圆角，供形变插值使用。
+    var onCoverFrameChange: ((CGRect, CGFloat) -> Void)? = nil
 
     var body: some View {
         if let song = appState.currentSong {
@@ -30,7 +37,10 @@ struct PlayerView: View {
                     } else if dy > 80 || predictedY > 180 {
                         if let onDismiss { onDismiss() } else { dismiss() }
                     }
-                }
+                },
+                hideHeroCover: hideHeroCover,
+                coordinateSpaceOrigin: coordinateSpaceOrigin,
+                onCoverFrameChange: onCoverFrameChange
             )
             .environmentObject(appState)
         }
@@ -45,6 +55,9 @@ private struct PlayerContentStage: View {
     let dismissAction: () -> Void
     let onDragChanged: (CGFloat) -> Void
     let onDragEnded: (CGFloat, CGFloat) -> Void
+    let hideHeroCover: Bool
+    let coordinateSpaceOrigin: CGPoint
+    let onCoverFrameChange: ((CGRect, CGFloat) -> Void)?
 
     @State private var showLyrics = false
     @State private var showQueue = false
@@ -123,6 +136,14 @@ private struct PlayerContentStage: View {
                                     size: coverSize,
                                     isWide: true
                                 )
+                                .opacity(hideHeroCover ? 0 : 1)
+                                .reportCoverFrame(
+                                    cornerRadius: CGFloat(settings.coverCornerRadius),
+                                    squareSize: coverSize,
+                                    spaceOrigin: coordinateSpaceOrigin
+                                ) { rect, radius in
+                                    onCoverFrameChange?(rect, radius)
+                                }
                                 titleRow(song: song)
                                     .contentShape(Rectangle())
                                     .highPriorityGesture(headerDismissGesture)
@@ -218,6 +239,8 @@ private struct PlayerContentStage: View {
         } message: {
             Text(copiedLyricTip ?? "")
         }
+        // 形变封面专用坐标空间：位于外层展开位移内部，测量结果不受拖拽 / 弹簧位移影响。
+        .coordinateSpace(name: ClioPlayerMorphSpace.name)
     }
 
     private func triggerSafeDismiss() {
@@ -319,6 +342,14 @@ private struct PlayerContentStage: View {
                     size: bigSize,
                     isWide: false
                 )
+                .reportCoverFrame(
+                    cornerRadius: CGFloat(settings.coverCornerRadius),
+                    squareSize: bigSize,
+                    spaceOrigin: coordinateSpaceOrigin
+                ) { rect, radius in
+                    onCoverFrameChange?(rect, radius)
+                }
+                .opacity(hideHeroCover ? 0 : 1)
                 .frame(width: colW, height: bigSize + 24)
                 .offset(x: 0, y: bigY - 12 - (showLyrics ? 80 : 0))
                 .scaleEffect(showLyrics ? 0.84 : 1.0)
@@ -338,6 +369,14 @@ private struct PlayerContentStage: View {
                     size: bigSize,
                     cornerRadius: CGFloat(settings.coverCornerRadius)
                 )
+                // 锚点上报必须放在 scale / offset 之前：GeometryReader 位于这些变换内部，
+                // frame(in: .global) 才能拿到封面真实渲染位置。
+                .reportCoverFrame(
+                    cornerRadius: CGFloat(settings.coverCornerRadius),
+                    spaceOrigin: coordinateSpaceOrigin
+                ) { rect, radius in
+                    onCoverFrameChange?(rect, radius)
+                }
                 .shadow(
                     color: .black.opacity(showLyrics ? 0.28 : (audio.isPlaying ? 0.38 : 0.22)),
                     radius: showLyrics ? 10 : (audio.isPlaying ? 26 : 12),
@@ -355,7 +394,7 @@ private struct PlayerContentStage: View {
                     x: (showLyrics ? smallX : bigX) + (showLyrics ? 0 : coverDragX * 0.65),
                     y: showLyrics ? smallY : bigY
                 )
-                .opacity(showHeroCover ? 1.0 : 0.0)
+                .opacity((showHeroCover && !hideHeroCover) ? 1.0 : 0.0)
                 .contentShape(Rectangle())
                 .animation(springAnim, value: showLyrics)
                 .animation(ClioSpring.bouncy, value: audio.isPlaying)

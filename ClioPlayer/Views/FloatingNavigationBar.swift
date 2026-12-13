@@ -400,6 +400,7 @@ struct ClioMiniPlayerBar: View {
     @EnvironmentObject var appState: AppState
     let audio: AudioPlayerManager
     let song: Song
+    @ObservedObject var morph: PlayerMorphModel
     let onExpand: () -> Void
 
     @State private var dragX: CGFloat = 0
@@ -415,6 +416,7 @@ struct ClioMiniPlayerBar: View {
             HStack(spacing: 12) {
                 ZStack {
                     CoverArtworkView(urlString: song.artworkURL, size: 46, cornerRadius: 12)
+                        .reportMiniCoverFrame(to: morph, cornerRadius: 12)
                         .opacity(1.0 - progress * 0.65)
                         .offset(x: dragX * 0.25)
 
@@ -514,5 +516,6 @@ struct ClioMiniPlayerBar: View {
         )
         .frame(maxWidth: 420)
         .padding(.horizontal, 18)
+        .opacity(morph.miniBarOpacity)
     }
 }
