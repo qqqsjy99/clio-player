@@ -417,14 +417,15 @@ struct AudioInfoSheet: View {
     @Environment(\.colorScheme) private var colorScheme
 
     let song: Song
+    @ObservedObject var audio: AudioPlayerManager
     @State private var copiedBanner: String?
 
     private var infoRows: [(label: String, value: String)] {
-        let d = appState.audio.currentTrackDetails
+        let d = audio.currentTrackDetails
         let isPlayingThis = appState.currentSong?.id == song.id
         let sourceText: String = {
             if isPlayingThis && !appState.activeSourceLabel.isEmpty {
-                return "\(appState.activeSourceLabel) · \(appState.audio.activeQuality.displayName) (\(appState.audio.activeQuality.badgeText))"
+                return "\(appState.activeSourceLabel) · \(audio.activeQuality.displayName) (\(audio.activeQuality.badgeText))"
             }
             return "\(song.provider.displayName) · 默认 \(appState.preferredQuality.displayName)"
         }()

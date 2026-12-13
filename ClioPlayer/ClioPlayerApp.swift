@@ -5,6 +5,16 @@ import UIKit
 struct ClioPlayerApp: App {
     @StateObject private var appState = AppState()
 
+    init() {
+        // 扩大全局 HTTP 缓存容量，减少封面与接口重复网络下载和重复解码。
+        let cache = URLCache(
+            memoryCapacity: 32 * 1024 * 1024,
+            diskCapacity: 256 * 1024 * 1024,
+            diskPath: "clio_url_cache"
+        )
+        URLCache.shared = cache
+    }
+
     var body: some Scene {
         WindowGroup {
             ContentView()

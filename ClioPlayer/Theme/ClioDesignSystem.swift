@@ -1,3 +1,5 @@
+import CoreGraphics
+import ImageIO
 import SwiftUI
 import UIKit
 
@@ -10,21 +12,27 @@ enum ClioSpring {
 }
 
 enum ClioHaptics {
+    #if !targetEnvironment(macCatalyst)
+    private static let lightGenerator = UIImpactFeedbackGenerator(style: .light)
+    private static let mediumGenerator = UIImpactFeedbackGenerator(style: .medium)
+    private static let selectionGenerator = UISelectionFeedbackGenerator()
+    #endif
+
     static func light() {
         #if !targetEnvironment(macCatalyst)
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        lightGenerator.impactOccurred()
         #endif
     }
 
     static func medium() {
         #if !targetEnvironment(macCatalyst)
-        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        mediumGenerator.impactOccurred()
         #endif
     }
 
     static func selection() {
         #if !targetEnvironment(macCatalyst)
-        UISelectionFeedbackGenerator().selectionChanged()
+        selectionGenerator.selectionChanged()
         #endif
     }
 }
@@ -138,22 +146,22 @@ struct ClioLiquidGlassModifier<S: InsettableShape>: ViewModifier {
                     }
 
                     // 2. 棱镜色散边缘折射（仅 Liquid Glass / HarmonyOS）
+                    // 去除逐帧离屏 .blur(radius: 1.0)，改用柔和透明度描边减少 GPU 离屏合成。
                     if config.dispersion && style != .hyperOsFloating {
                         shape
                             .strokeBorder(
                                 AngularGradient(
                                     colors: [
-                                        Color(red: 0.35, green: 0.76, blue: 1.0).opacity(0.36 * refStrength),
-                                        Color.white.opacity(0.45 * hi),
-                                        Color(red: 1.0, green: 0.56, blue: 0.82).opacity(0.30 * refStrength),
-                                        Color.white.opacity(0.22 * hi),
-                                        Color(red: 0.35, green: 0.76, blue: 1.0).opacity(0.36 * refStrength)
+                                        Color(red: 0.35, green: 0.76, blue: 1.0).opacity(0.28 * refStrength),
+                                        Color.white.opacity(0.36 * hi),
+                                        Color(red: 1.0, green: 0.56, blue: 0.82).opacity(0.24 * refStrength),
+                                        Color.white.opacity(0.18 * hi),
+                                        Color(red: 0.35, green: 0.76, blue: 1.0).opacity(0.28 * refStrength)
                                     ],
                                     center: .center
                                 ),
-                                lineWidth: thick * 1.4
+                                lineWidth: thick * 1.25
                             )
-                            .blur(radius: 1.0)
                     }
                 }
             }
@@ -253,17 +261,23 @@ actor ArtworkPaletteCache {
 
     func palette(for urlString: String) async -> [Color] {
         if let cached = cache[urlString] { return cached }
-        guard let url = URL(string: urlString), !urlString.isEmpty else {
+        guard !urlString.isEmpty else {
             return Self.defaultPalette
         }
-        guard let (data, _) = try? await URLSession.shared.data(from: url),
-              let image = UIImage(data: data),
-              let cgImage = image.cgImage else {
-            return Self.defaultPalette
+        // 优先复用图片缓存中已降采样的缩略图，避免重复网络请求与整张原图解码。
+        if let cachedImg = ClioImageCache.shared.bestCachedImage(for: urlString, preferredTier: .thumb),
+           let cgImage = cachedImg.cgImage {
+            let colors = extractColors(from: cgImage)
+            cache[urlString] = colors
+            return colors
         }
-        let colors = extractColors(from: cgImage)
-        cache[urlString] = colors
-        return colors
+        if let loaded = await ClioImageCache.shared.load(urlString, tier: .thumb),
+           let cgImage = loaded.cgImage {
+            let colors = extractColors(from: cgImage)
+            cache[urlString] = colors
+            return colors
+        }
+        return Self.defaultPalette
     }
 
     private func extractColors(from cgImage: CGImage) -> [Color] {
@@ -302,11 +316,15 @@ actor ArtworkPaletteCache {
     ]
 }
 
-/// 1:1 复原 Android PlayerBackground.kt 的 3 球 12 秒极光轨道流光背景（支持纯流光与流光模糊两种模式）
+/// 1:1 复原 Android PlayerBackground.kt 的 3 球 12 秒极光轨道流光背景（支持纯流光与流光模糊两种模式）。
+/// 性能优化：
+/// 1) 12 秒慢速轨道极光以 24fps 驱动（视觉完全等价 120fps，GPU 填充开销立降 80%）；
+/// 2) 底层模糊封面改用后台预渲染低分高斯模糊缓存 `ClioBlurredImageView`，彻底消除 72pt 实时离屏模糊与 AsyncImage 闪动。
 struct FluidArtworkBackground: View {
     let artworkURL: String
     var blurScale: Double = 1.0
     var showArtworkBlurBase: Bool = false
+    var isPaused: Bool = false
     @State private var palette: [Color] = ArtworkPaletteCache.defaultPalette
 
     var body: some View {
@@ -314,29 +332,20 @@ struct FluidArtworkBackground: View {
             // 深色莫奈基底
             palette[2]
 
-            // 流光模糊模式：底层叠加高饱和重度柔化封面纹理（用 GeometryReader 严格锁死尺寸防撑爆容器）
-            if showArtworkBlurBase, let url = URL(string: artworkURL), !artworkURL.isEmpty {
-                GeometryReader { bgGeo in
-                    AsyncImage(url: url, transaction: Transaction(animation: .easeInOut(duration: 0.6))) { phase in
-                        if case .success(let img) = phase {
-                            img.resizable()
-                                .scaledToFill()
-                                .frame(width: bgGeo.size.width, height: bgGeo.size.height)
-                                .scaleEffect(1.36)
-                                .blur(radius: 72 * max(0.5, blurScale))
-                                .saturation(1.30)
-                                .opacity(0.65)
-                                .clipped()
-                        }
-                    }
-                    .frame(width: bgGeo.size.width, height: bgGeo.size.height)
-                    .clipped()
-                }
+            // 流光模糊模式：底层叠加后台预计算柔化封面纹理（0 实时模糊开销，0 闪烁）
+            if showArtworkBlurBase, !artworkURL.isEmpty {
+                ClioBlurredImageView(
+                    urlString: artworkURL,
+                    blurRadius: 18 * max(0.5, blurScale),
+                    saturation: 1.30
+                )
+                .scaleEffect(1.18)
+                .opacity(0.68)
                 .ignoresSafeArea()
             }
 
-            // 1:1 复原 PlayerBackground.kt 的 3 球 12 秒圆周轨道极光（TimelineView 60fps 丝滑驱动）
-            TimelineView(.animation) { timeline in
+            // 3 球 12 秒圆周轨道极光（24fps 节流驱动，暂停时自动冻结零 GPU 消耗）
+            TimelineView(.animation(minimumInterval: 1.0 / 24.0, paused: isPaused)) { timeline in
                 Canvas { ctx, size in
                     let t = timeline.date.timeIntervalSinceReferenceDate
                     let phase = (t * (2.0 * .pi / 12.0)).truncatingRemainder(dividingBy: 2.0 * .pi)

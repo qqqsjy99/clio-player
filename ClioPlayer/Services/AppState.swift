@@ -3,16 +3,41 @@ import Foundation
 import Network
 import SwiftUI
 
+private struct HomeSnapshot: Codable {
+    let playlists: [CloudPlaylist]
+    let songs: [Song]
+}
+
+/// 独立搜索状态：避免每次键入字符或搜索结果更新时触发根 AppState 全量重绘。
+@MainActor
+final class SearchState: ObservableObject {
+    @Published var query: String = ""
+    @Published var isCloud: Bool = true
+    @Published var scope: SearchScope = .all
+    @Published var results: [Song] = []
+    @Published var isSearching: Bool = false
+}
+
+/// 独立定时关闭倒计时状态：避免每秒倒计时触发首页 / 列表 / 底栏 / 播放页整棵视图树重建。
+@MainActor
+final class SleepTimerState: ObservableObject {
+    @Published var remainingSeconds: Int = 0
+}
+
 @MainActor
 final class AppState: ObservableObject {
-    @Published var audio = AudioPlayerManager()
+    let audio = AudioPlayerManager()
+    let search = SearchState()
+    let sleepTimer = SleepTimerState()
     @Published var settings: AuraSettings = AuraSettings.load()
-    @Published var sleepRemainingSeconds: Int = 0
     @Published var dynamicAccentColor: Color = AccentThemeColor.ocean.color
     @Published var isCellularNetwork: Bool = false
     private var sleepTimerTask: Task<Void, Never>?
-    private var audioCancellable: AnyCancellable?
+    private var settingsSaveWorkItem: DispatchWorkItem?
     private let pathMonitor = NWPathMonitor()
+    private let persistenceQueue = DispatchQueue(label: "clio.persistence", qos: .utility)
+    private var downloadedSongKeys: Set<String> = []
+    private var downloadedTitles: Set<String> = []
 
     var effectiveAccentColor: Color {
         if settings.accentColor == .cover && settings.colorExtractionMode != .off {
@@ -59,7 +84,11 @@ final class AppState: ObservableObject {
             trackNumber: song.trackNumber
         )
         localSongs[idx] = updated
-        LocalLibraryManager.shared.saveSongs(localSongs)
+        rebuildDownloadedIndex()
+        let snapshot = localSongs
+        persistenceQueue.async {
+            LocalLibraryManager.shared.saveSongs(snapshot)
+        }
         if let qIdx = queue.firstIndex(where: { $0.id == song.id }) {
             queue[qIdx] = updated
         }
@@ -96,16 +125,11 @@ final class AppState: ObservableObject {
     @Published var isLoadingHome: Bool = false
 
     // Local Library & Favorites
-    @Published var localSongs: [Song] = []
+    @Published var localSongs: [Song] = [] {
+        didSet { rebuildDownloadedIndex() }
+    }
     @Published var favoriteIds: Set<String> = []
     @Published var favoriteSongs: [Song] = []
-
-    // Search
-    @Published var searchQuery: String = ""
-    @Published var searchIsCloud: Bool = true
-    @Published var searchScope: SearchScope = .all
-    @Published var searchResults: [Song] = []
-    @Published var isSearching: Bool = false
 
     // Playback Queue
     @Published var queue: [Song] = []
@@ -143,7 +167,7 @@ final class AppState: ObservableObject {
         let favs = UserDefaults.standard.stringArray(forKey: "clio.favorites") ?? []
         favoriteIds = Set(favs)
         if let scope = SearchScope(rawValue: settings.cloudDefaultSearchScope) {
-            searchScope = scope
+            search.scope = scope
         }
         audio.setPlaybackRate(Float(settings.playbackSpeed))
         audio.applyAudioSettings(settings)
@@ -151,22 +175,15 @@ final class AppState: ObservableObject {
         pathMonitor.pathUpdateHandler = { [weak self] path in
             let cellular = path.usesInterfaceType(.cellular)
             Task { @MainActor in
-                self?.isCellularNetwork = cellular
+                guard let self, self.isCellularNetwork != cellular else { return }
+                self.isCellularNetwork = cellular
             }
         }
         pathMonitor.start(queue: DispatchQueue(label: "clio.network.monitor"))
 
-        // 仅转发播放状态/缓冲/音质变更给 AppState，避免每 50ms 的 currentTimeMs 进度刷新
-        // 触发全应用（尤其是设置页 ScrollView 与 Slider）高频重绘与滚动跳动；
-        // 播放页进度条与逐字歌词改为订阅轻量 PlaybackClock，不再让整页随 50ms 位置广播重建。
-        audioCancellable = Publishers.Merge(
-            audio.$isPlaying.removeDuplicates().map { _ in () },
-            audio.$activeQuality.removeDuplicates().map { _ in () }
-        )
-        .receive(on: RunLoop.main)
-        .sink { [weak self] _ in
-            self?.objectWillChange.send()
-        }
+        // 不再向 AppState 转发 audio.$isPlaying / audio.$activeQuality：
+        // 需要响应播放态或音质的叶子视图（ClioPlayPauseButton / PlayerContentStage / AudioInfoSheet）
+        // 直接订阅 audio，避免点击播放/暂停或切歌时引发首页 / 列表 / 底栏整棵视图树全量重建。
 
         audio.onTrackEnded = { [weak self] in
             self?.handleTrackEnded()
@@ -187,47 +204,103 @@ final class AppState: ObservableObject {
     func updateSettings(_ mutate: (inout AuraSettings) -> Void) {
         var next = settings
         mutate(&next)
+        guard next != settings else { return }
+        let speedChanged = abs(next.playbackSpeed - settings.playbackSpeed) > 0.001
+        let audioChanged = next.fadeEnabled != settings.fadeEnabled
+            || next.fadeMs != settings.fadeMs
+            || next.auraMixAutoCrossfade != settings.auraMixAutoCrossfade
+            || next.clippingProtection != settings.clippingProtection
+            || next.eqPreset != settings.eqPreset
+            || next.soundOverallStyle != settings.soundOverallStyle
+            || next.customEqBands != settings.customEqBands
+            || next.audioMixAlwaysPlay != settings.audioMixAlwaysPlay
+        let scopeChanged = next.cloudDefaultSearchScope != settings.cloudDefaultSearchScope
         settings = next
-        next.save()
-        audio.setPlaybackRate(Float(next.playbackSpeed))
-        audio.applyAudioSettings(next)
-        if let scope = SearchScope(rawValue: next.cloudDefaultSearchScope) {
-            searchScope = scope
+        scheduleSaveSettings(next)
+        if speedChanged {
+            audio.setPlaybackRate(Float(next.playbackSpeed))
         }
+        if audioChanged {
+            audio.applyAudioSettings(next)
+        }
+        if scopeChanged, let scope = SearchScope(rawValue: next.cloudDefaultSearchScope) {
+            search.scope = scope
+        }
+    }
+
+    private func scheduleSaveSettings(_ snapshot: AuraSettings) {
+        settingsSaveWorkItem?.cancel()
+        let work = DispatchWorkItem {
+            snapshot.save()
+        }
+        settingsSaveWorkItem = work
+        persistenceQueue.asyncAfter(deadline: .now() + 0.25, execute: work)
     }
 
     func setSleepTimer(minutes: Int) {
         sleepTimerTask?.cancel()
         if minutes <= 0 {
-            sleepRemainingSeconds = 0
+            sleepTimer.remainingSeconds = 0
             return
         }
-        sleepRemainingSeconds = minutes * 60
+        sleepTimer.remainingSeconds = minutes * 60
         sleepTimerTask = Task {
-            while sleepRemainingSeconds > 0 && !Task.isCancelled {
+            while sleepTimer.remainingSeconds > 0 && !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
                 guard !Task.isCancelled else { return }
-                sleepRemainingSeconds -= 1
+                sleepTimer.remainingSeconds -= 1
             }
-            if !Task.isCancelled && sleepRemainingSeconds == 0 && audio.isPlaying {
+            if !Task.isCancelled && sleepTimer.remainingSeconds == 0 && audio.isPlaying {
                 audio.togglePlayPause()
             }
         }
     }
 
     func clearHomeCache() {
-        try? FileManager.default.removeItem(at: snapshotURL())
+        let url = snapshotURL()
+        persistenceQueue.async {
+            try? FileManager.default.removeItem(at: url)
+        }
         URLCache.shared.removeAllCachedResponses()
     }
 
     func bootstrap() async {
+        let rURL = recentFileURL()
+        let fURL = favoritesFileURL()
+        let pURL = userPlaylistsURL()
+        let sURL = snapshotURL()
+
+        // 将本地磁盘读取与 JSON 解码全部下沉至后台线程，避免首帧启动卡顿。
+        let loaded = await Task.detached(priority: .userInitiated) { () -> (
+            local: [Song],
+            recent: [Song]?,
+            favorites: [Song]?,
+            playlists: [UserPlaylist]?,
+            snapshot: HomeSnapshot?
+        ) in
+            let local = LocalLibraryManager.shared.loadSongs()
+            let recent = (try? Data(contentsOf: rURL)).flatMap { try? JSONDecoder().decode([Song].self, from: $0) }
+            let favorites = (try? Data(contentsOf: fURL)).flatMap { try? JSONDecoder().decode([Song].self, from: $0) }
+            let playlists = (try? Data(contentsOf: pURL)).flatMap { try? JSONDecoder().decode([UserPlaylist].self, from: $0) }
+            let snap = (try? Data(contentsOf: sURL)).flatMap { try? JSONDecoder().decode(HomeSnapshot.self, from: $0) }
+            return (local, recent, favorites, playlists, snap)
+        }.value
+
         LxSourceEngine.shared.loadSavedScriptIfPresent()
         lxScriptName = LxSourceEngine.shared.scriptName
         lxScriptIsBuiltin = LxSourceEngine.shared.isBuiltinSource
-        localSongs = LocalLibraryManager.shared.loadSongs()
-        loadRecentAndFavorites()
-        loadUserPlaylistsAndBlocked()
-        loadHomeSnapshot()
+        localSongs = loaded.local
+        if let r = loaded.recent { recentSongs = r }
+        if let f = loaded.favorites {
+            favoriteSongs = f
+            favoriteIds = Set(f.map(\.id))
+        }
+        if let pl = loaded.playlists { userPlaylists = pl }
+        blockedSongIds = Set(UserDefaults.standard.stringArray(forKey: "clio.blockedSongs") ?? [])
+        if let snap = loaded.snapshot {
+            if recommendedPlaylists.isEmpty { recommendedPlaylists = snap.playlists }
+            if recommendedSongs.isEmpty { recommendedSongs = snap.songs }
+        }
         await refreshHome()
     }
 
@@ -266,8 +339,11 @@ final class AppState: ObservableObject {
         next.insert(song, at: 0)
         if next.count > 30 { next = Array(next.prefix(30)) }
         recentSongs = next
-        if let data = try? JSONEncoder().encode(next) {
-            try? data.write(to: recentFileURL(), options: .atomic)
+        let url = recentFileURL()
+        persistenceQueue.async {
+            if let data = try? JSONEncoder().encode(next) {
+                try? data.write(to: url, options: .atomic)
+            }
         }
     }
 
@@ -276,11 +352,6 @@ final class AppState: ObservableObject {
     private func snapshotURL() -> URL {
         FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("cloud_home_snapshot.json")
-    }
-
-    private struct HomeSnapshot: Codable {
-        let playlists: [CloudPlaylist]
-        let songs: [Song]
     }
 
     private func loadHomeSnapshot() {
@@ -321,8 +392,11 @@ final class AppState: ObservableObject {
         isLoadingHome = false
         if !recommendedPlaylists.isEmpty || !recommendedSongs.isEmpty {
             let snap = HomeSnapshot(playlists: recommendedPlaylists, songs: recommendedSongs)
-            if let data = try? JSONEncoder().encode(snap) {
-                try? data.write(to: snapshotURL(), options: .atomic)
+            let url = snapshotURL()
+            persistenceQueue.async {
+                if let data = try? JSONEncoder().encode(snap) {
+                    try? data.write(to: url, options: .atomic)
+                }
             }
         }
     }
@@ -472,10 +546,14 @@ final class AppState: ObservableObject {
         }
     }
 
-    func songs(forPlaylist playlist: UserPlaylist) -> [Song] {
+    func songsMapById() -> [String: Song] {
         let all = localSongs + favoriteSongs + recentSongs + recommendedSongs + qqRecommendedSongs
-        let map = Dictionary(all.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        return playlist.songIds.compactMap { map[$0] }
+        return Dictionary(all.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+    }
+
+    func songs(forPlaylist playlist: UserPlaylist, map: [String: Song]? = nil) -> [Song] {
+        let lookup = map ?? songsMapById()
+        return playlist.songIds.compactMap { lookup[$0] }
     }
 
     func toggleBlockSong(_ song: Song) {
@@ -493,8 +571,12 @@ final class AppState: ObservableObject {
     }
 
     private func saveUserPlaylists() {
-        if let data = try? JSONEncoder().encode(userPlaylists) {
-            try? data.write(to: userPlaylistsURL(), options: .atomic)
+        let snapshot = userPlaylists
+        let url = userPlaylistsURL()
+        persistenceQueue.async {
+            if let data = try? JSONEncoder().encode(snapshot) {
+                try? data.write(to: url, options: .atomic)
+            }
         }
     }
 
@@ -510,42 +592,43 @@ final class AppState: ObservableObject {
 
     func performSearch() {
         searchTask?.cancel()
-        let query = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        let query = search.query.trimmingCharacters(in: .whitespacesAndNewlines)
         if query.isEmpty {
-            searchResults = []
-            isSearching = false
+            if !search.results.isEmpty { search.results = [] }
+            if search.isSearching { search.isSearching = false }
             return
         }
-        if !searchIsCloud {
+        if !search.isCloud {
             let lower = query.lowercased()
-            searchResults = localSongs.filter {
+            search.results = localSongs.filter {
                 $0.title.lowercased().contains(lower) ||
                 $0.artist.lowercased().contains(lower) ||
                 $0.album.lowercased().contains(lower)
             }
-            isSearching = false
+            if search.isSearching { search.isSearching = false }
             return
         }
-        isSearching = true
+        search.isSearching = true
         let sources = (
             netease: settings.enableNeteaseSource,
             qq: settings.enableQqSource,
             kuwo: settings.enableKuwoSource,
             kugou: settings.enableKugouSource
         )
+        let scope = search.scope
         searchTask = Task {
             try? await Task.sleep(nanoseconds: 280_000_000)
             guard !Task.isCancelled else { return }
             let hits = await CloudMusicService.shared.search(
                 query: query,
-                scope: searchScope,
+                scope: scope,
                 cookieNetease: neteaseCookie,
                 cookieQq: qqCookie,
                 enabledSources: sources
             )
             guard !Task.isCancelled else { return }
-            searchResults = hits.filter { !blockedSongIds.contains($0.id) }
-            isSearching = false
+            search.results = hits.filter { !blockedSongIds.contains($0.id) }
+            search.isSearching = false
         }
     }
 
@@ -579,6 +662,22 @@ final class AppState: ObservableObject {
         }()
 
         playTask = Task {
+            // 后台提前预热高清 Hero 封面与沉浸预模糊纹理，确保用户点开播放页第 0 帧即刻渲染、零延迟弹出。
+            if !song.artworkURL.isEmpty {
+                let artURL = song.artworkURL
+                let bgStyle = settings.playerBackground
+                let blurAmt = settings.playerBlurAmount
+                let immersive = settings.immersiveCover
+                Task.detached(priority: .utility) {
+                    _ = await ClioImageCache.shared.load(artURL, tier: .hero)
+                    if immersive {
+                        _ = await ClioImageCache.shared.loadBlurred(artURL, radius: 11, saturation: 1.18)
+                    }
+                    if bgStyle == .blur || bgStyle == .fluidBlur {
+                        _ = await ClioImageCache.shared.loadBlurred(artURL, radius: 18 * max(0.4, blurAmt), saturation: 1.30)
+                    }
+                }
+            }
             async let lyricTask = CloudMusicService.shared.fetchLyrics(for: song)
             async let paletteTask = ArtworkPaletteCache.shared.palette(for: song.artworkURL)
             let resolved = await CloudMusicService.shared.resolvePlayableStream(
@@ -726,9 +825,14 @@ final class AppState: ObservableObject {
             favoriteIds.insert(song.id)
             favoriteSongs.insert(song, at: 0)
         }
-        UserDefaults.standard.set(Array(favoriteIds), forKey: "clio.favorites")
-        if let data = try? JSONEncoder().encode(favoriteSongs) {
-            try? data.write(to: favoritesFileURL(), options: .atomic)
+        let idsSnapshot = Array(favoriteIds)
+        let songsSnapshot = favoriteSongs
+        let url = favoritesFileURL()
+        persistenceQueue.async {
+            UserDefaults.standard.set(idsSnapshot, forKey: "clio.favorites")
+            if let data = try? JSONEncoder().encode(songsSnapshot) {
+                try? data.write(to: url, options: .atomic)
+            }
         }
     }
 
@@ -741,24 +845,45 @@ final class AppState: ObservableObject {
         let existingIds = Set(localSongs.map(\.id))
         let merged = localSongs + added.filter { !existingIds.contains($0.id) }
         localSongs = merged
-        LocalLibraryManager.shared.saveSongs(merged)
+        persistenceQueue.async {
+            LocalLibraryManager.shared.saveSongs(merged)
+        }
     }
 
     func deleteLocalSong(_ song: Song) {
-        LocalLibraryManager.shared.deleteSong(song)
         localSongs.removeAll { $0.id == song.id }
-        LocalLibraryManager.shared.saveSongs(localSongs)
+        let snapshot = localSongs
+        persistenceQueue.async {
+            LocalLibraryManager.shared.deleteSong(song)
+            LocalLibraryManager.shared.saveSongs(snapshot)
+        }
     }
 
     // MARK: - Accounts & LX
+
+    private func rebuildDownloadedIndex() {
+        var keys = Set<String>()
+        var titles = Set<String>()
+        keys.reserveCapacity(localSongs.count)
+        titles.reserveCapacity(localSongs.count)
+        for local in localSongs {
+            let t = local.title.lowercased()
+            let a = local.artist.lowercased()
+            titles.insert(t)
+            keys.insert("\(t)\u{0}\(a)")
+        }
+        downloadedSongKeys = keys
+        downloadedTitles = titles
+    }
 
     func isSongDownloaded(_ song: Song) -> Bool {
         if song.isLocal { return true }
         let t = song.title.lowercased()
         let a = song.artist.lowercased()
-        return localSongs.contains { local in
-            local.title.lowercased() == t && (a.isEmpty || local.artist.lowercased() == a)
+        if a.isEmpty {
+            return downloadedTitles.contains(t)
         }
+        return downloadedSongKeys.contains("\(t)\u{0}\(a)")
     }
 
     func downloadSong(_ song: Song, quality: StreamQuality? = nil) async -> (success: Bool, message: String) {
@@ -811,7 +936,10 @@ final class AppState: ObservableObject {
             }
             localSongs.removeAll { $0.id == saved.id }
             localSongs.insert(saved, at: 0)
-            LocalLibraryManager.shared.saveSongs(localSongs)
+            let snapshot = localSongs
+            persistenceQueue.async {
+                LocalLibraryManager.shared.saveSongs(snapshot)
+            }
             return (true, "已下载到本地（\(resolved.actualQuality.displayName) · .\(ext)），可在「本地」或系统「文件」App 中查看")
         } catch {
             return (false, "下载失败：\(error.localizedDescription)")

@@ -221,38 +221,9 @@ struct SettingsView: View {
     }
 
     private var sleepTimerRow: some View {
-        let remaining = appState.sleepRemainingSeconds
-        return HStack {
-            VStack(alignment: .leading, spacing: 3) {
-                Text("定时关闭")
-                    .font(.body)
-                if remaining > 0 {
-                    Text("剩余 \(remaining / 60) 分 \(remaining % 60) 秒")
-                        .font(.caption)
-                        .foregroundStyle(Color.accentColor)
-                }
-            }
-            Spacer()
-            Menu {
-                Button("关闭") { appState.setSleepTimer(minutes: 0) }
-                Button("15 分钟") { appState.setSleepTimer(minutes: 15) }
-                Button("30 分钟") { appState.setSleepTimer(minutes: 30) }
-                Button("45 分钟") { appState.setSleepTimer(minutes: 45) }
-                Button("60 分钟") { appState.setSleepTimer(minutes: 60) }
-                Button("90 分钟") { appState.setSleepTimer(minutes: 90) }
-            } label: {
-                HStack(spacing: 4) {
-                    Text(remaining > 0 ? "已开启" : "未开启")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                    Image(systemName: "chevron.up.chevron.down")
-                        .font(.caption2)
-                        .foregroundStyle(.tertiary)
-                }
-            }
+        SleepTimerSettingsRow(sleepTimer: appState.sleepTimer) { minutes in
+            appState.setSleepTimer(minutes: minutes)
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
     }
 
     // MARK: - 信息
@@ -429,5 +400,46 @@ struct AboutView: View {
             UIPasteboard.general.string = feedbackEmail
             copiedTip = true
         }
+    }
+}
+
+/// 设置页定时关闭行：独立订阅 `SleepTimerState`，避免每秒倒计时触发整个设置页重建。
+private struct SleepTimerSettingsRow: View {
+    @ObservedObject var sleepTimer: SleepTimerState
+    let onSelectMinutes: (Int) -> Void
+
+    var body: some View {
+        let remaining = sleepTimer.remainingSeconds
+        HStack {
+            VStack(alignment: .leading, spacing: 3) {
+                Text("定时关闭")
+                    .font(.body)
+                if remaining > 0 {
+                    Text("剩余 \(remaining / 60) 分 \(remaining % 60) 秒")
+                        .font(.caption)
+                        .foregroundStyle(Color.accentColor)
+                }
+            }
+            Spacer()
+            Menu {
+                Button("关闭") { onSelectMinutes(0) }
+                Button("15 分钟") { onSelectMinutes(15) }
+                Button("30 分钟") { onSelectMinutes(30) }
+                Button("45 分钟") { onSelectMinutes(45) }
+                Button("60 分钟") { onSelectMinutes(60) }
+                Button("90 分钟") { onSelectMinutes(90) }
+            } label: {
+                HStack(spacing: 4) {
+                    Text(remaining > 0 ? "已开启" : "未开启")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                    Image(systemName: "chevron.up.chevron.down")
+                        .font(.caption2)
+                        .foregroundStyle(.tertiary)
+                }
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
     }
 }

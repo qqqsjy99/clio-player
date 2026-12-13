@@ -223,9 +223,10 @@ struct CloudHubView: View {
                             .foregroundStyle(.secondary)
                             .padding(.horizontal, 18)
                     } else {
-                        VStack(spacing: 0) {
+                        let songLookup = appState.songsMapById()
+                        LazyVStack(spacing: 0) {
                             ForEach(Array(appState.userPlaylists.enumerated()), id: \.element.id) { idx, pl in
-                                let plSongs = appState.songs(forPlaylist: pl)
+                                let plSongs = appState.songs(forPlaylist: pl, map: songLookup)
                                 NavigationLink {
                                     SongCollectionDetailView(
                                         title: pl.name,
@@ -341,7 +342,7 @@ struct CloudHubView: View {
                             .foregroundStyle(.secondary)
                             .padding(.horizontal, 18)
                     } else {
-                        VStack(spacing: 0) {
+                        LazyVStack(spacing: 0) {
                             ForEach(Array(appState.neteaseUserPlaylists.enumerated()), id: \.element.id) { idx, pl in
                                 Button {
                                     selectedPlaylist = pl
@@ -418,7 +419,7 @@ struct CloudHubView: View {
                             .foregroundStyle(.secondary)
                             .padding(.horizontal, 18)
                     } else {
-                        VStack(spacing: 0) {
+                        LazyVStack(spacing: 0) {
                             ForEach(Array(appState.qqUserPlaylists.enumerated()), id: \.element.id) { idx, pl in
                                 cloudPlaylistRow(pl)
                                 if idx < appState.qqUserPlaylists.count - 1 {
@@ -437,7 +438,7 @@ struct CloudHubView: View {
                             .font(.title3.bold())
                             .padding(.horizontal, 18)
 
-                        VStack(spacing: 0) {
+                        LazyVStack(spacing: 0) {
                             ForEach(Array(appState.qqRecommendedPlaylists.prefix(12).enumerated()), id: \.element.id) { idx, pl in
                                 cloudPlaylistRow(pl)
                                 if idx < min(12, appState.qqRecommendedPlaylists.count) - 1 {

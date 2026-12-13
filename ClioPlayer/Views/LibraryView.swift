@@ -35,6 +35,15 @@ struct LibraryView: View {
     @State private var tabDragOffset: CGFloat = 0
     @State private var swipeAxisLocked: Bool?
     @State private var swipePreviewTab: Int?
+    /// 缓存排序、A-Z 分组、专辑与艺术家聚合结果，仅在 localSongs 或 sortOrder 变更时重建，
+    /// 彻底杜绝滑动切页、多选或重绘期间在主线程反复执行 ICU CFStringTransform 与全量排序。
+    @State private var cachedSortedSongs: [Song] = []
+    @State private var cachedTitleSections: [SongTitleSection] = []
+    @State private var cachedAvailableLetters: Set<String> = []
+    @State private var cachedAlbums: [(name: String, artwork: String, songs: [Song])] = []
+    @State private var cachedArtists: [(name: String, artwork: String, songs: [Song])] = []
+    @State private var cachedSongsSignature: Int = -1
+    @State private var cachedSortOrder: LocalSortOrder?
     @Namespace private var libNamespace
 
     private let tabs = ["歌曲", "专辑", "艺术家", "歌单"]
@@ -46,55 +55,80 @@ struct LibraryView: View {
         let key: String
     }
 
-    /// 按名称排序时先转写为拼音/拉丁字母，保证中文标题也能按 A-Z 正确分组。
-    /// 每首歌只转写一次，避免在排序比较中重复调用 CFStringTransform。
-    private var titleEntries: [TitleSortEntry] {
-        appState.localSongs
-            .map { song in
-                let key = SongTitleIndex.sortKey(for: song.title)
-                let letter = SongTitleIndex.letter(forSortKey: key)
-                return TitleSortEntry(
-                    song: song,
-                    letter: letter,
-                    rank: SongTitleIndex.letterRank(letter),
-                    key: key
-                )
-            }
-            .sorted { lhs, rhs in
-                if lhs.rank != rhs.rank {
-                    return lhs.rank < rhs.rank
-                }
-                if lhs.key != rhs.key {
-                    return lhs.key.localizedStandardCompare(rhs.key) == .orderedAscending
-                }
-                return lhs.song.title.localizedCompare(rhs.song.title) == .orderedAscending
-            }
-    }
-
-    private var titleSortedSongs: [Song] {
-        titleEntries.map(\.song)
-    }
-
-    private var titleSections: [SongTitleSection] {
-        let grouped = Dictionary(grouping: titleEntries) { $0.letter }
-        return SongTitleIndex.letters.compactMap { letter in
-            guard let entries = grouped[letter], !entries.isEmpty else { return nil }
-            return SongTitleSection(letter: letter, songs: entries.map(\.song))
+    private func songsSignature(_ songs: [Song]) -> Int {
+        var hasher = Hasher()
+        hasher.combine(songs.count)
+        for song in songs {
+            hasher.combine(song.id)
+            hasher.combine(song.title)
+            hasher.combine(song.artist)
+            hasher.combine(song.album)
+            hasher.combine(song.durationMs)
         }
+        return hasher.finalize()
     }
 
-    private var sortedSongs: [Song] {
+    private func rebuildLibraryCacheIfNeeded() {
+        let sig = songsSignature(appState.localSongs)
+        guard sig != cachedSongsSignature || cachedSortOrder != sortOrder else { return }
+        let songsChanged = sig != cachedSongsSignature
+        cachedSongsSignature = sig
+        cachedSortOrder = sortOrder
+
+        let local = appState.localSongs
         switch sortOrder {
-        case .title: return titleSortedSongs
-        case .artist: return appState.localSongs.sorted { $0.artist.localizedCompare($1.artist) == .orderedAscending }
-        case .album: return appState.localSongs.sorted { $0.album.localizedCompare($1.album) == .orderedAscending }
-        case .duration: return appState.localSongs.sorted { $0.durationMs > $1.durationMs }
-        case .added:
-            return appState.localSongs.sorted {
-                ($0.addedAt ?? .distantPast) > ($1.addedAt ?? .distantPast)
+        case .title:
+            let entries: [TitleSortEntry] = local
+                .map { song in
+                    let key = SongTitleIndex.sortKey(for: song.title)
+                    let letter = SongTitleIndex.letter(forSortKey: key)
+                    return TitleSortEntry(
+                        song: song,
+                        letter: letter,
+                        rank: SongTitleIndex.letterRank(letter),
+                        key: key
+                    )
+                }
+                .sorted { lhs, rhs in
+                    if lhs.rank != rhs.rank { return lhs.rank < rhs.rank }
+                    if lhs.key != rhs.key {
+                        return lhs.key.localizedStandardCompare(rhs.key) == .orderedAscending
+                    }
+                    return lhs.song.title.localizedCompare(rhs.song.title) == .orderedAscending
+                }
+            cachedSortedSongs = entries.map(\.song)
+            let grouped = Dictionary(grouping: entries) { $0.letter }
+            let sections = SongTitleIndex.letters.compactMap { letter -> SongTitleSection? in
+                guard let list = grouped[letter], !list.isEmpty else { return nil }
+                return SongTitleSection(letter: letter, songs: list.map(\.song))
             }
+            cachedTitleSections = sections
+            cachedAvailableLetters = Set(sections.map(\.letter))
+        case .artist:
+            cachedSortedSongs = local.sorted { $0.artist.localizedCompare($1.artist) == .orderedAscending }
+        case .album:
+            cachedSortedSongs = local.sorted { $0.album.localizedCompare($1.album) == .orderedAscending }
+        case .duration:
+            cachedSortedSongs = local.sorted { $0.durationMs > $1.durationMs }
+        case .added:
+            cachedSortedSongs = local.sorted { ($0.addedAt ?? .distantPast) > ($1.addedAt ?? .distantPast) }
+        }
+
+        if songsChanged {
+            let groupedAlbums = Dictionary(grouping: local) { $0.album.isEmpty ? "未知专辑" : $0.album }
+            cachedAlbums = groupedAlbums
+                .map { ($0.key, $0.value.first?.artworkURL ?? "", $0.value) }
+                .sorted { $0.name.localizedCompare($1.name) == .orderedAscending }
+
+            let groupedArtists = Dictionary(grouping: local) { $0.artist.isEmpty ? "未知艺术家" : $0.artist }
+            cachedArtists = groupedArtists
+                .map { ($0.key, $0.value.first?.artworkURL ?? "", $0.value) }
+                .sorted { $0.name.localizedCompare($1.name) == .orderedAscending }
         }
     }
+
+    private var titleSections: [SongTitleSection] { cachedTitleSections }
+    private var sortedSongs: [Song] { cachedSortedSongs }
 
     private var deleteConfirmTitle: String {
         pendingDeleteSongs.count > 1 ? "删除 \(pendingDeleteSongs.count) 首本地歌曲？" : "删除本地文件？"
@@ -108,17 +142,8 @@ struct LibraryView: View {
         return "将从本地音乐库与设备存储中永久删除「\(name)」，此操作无法撤销。"
     }
 
-    private var albums: [(name: String, artwork: String, songs: [Song])] {
-        let grouped = Dictionary(grouping: appState.localSongs) { $0.album.isEmpty ? "未知专辑" : $0.album }
-        return grouped.map { ($0.key, $0.value.first?.artworkURL ?? "", $0.value) }
-            .sorted { $0.name.localizedCompare($1.name) == .orderedAscending }
-    }
-
-    private var artists: [(name: String, artwork: String, songs: [Song])] {
-        let grouped = Dictionary(grouping: appState.localSongs) { $0.artist.isEmpty ? "未知艺术家" : $0.artist }
-        return grouped.map { ($0.key, $0.value.first?.artworkURL ?? "", $0.value) }
-            .sorted { $0.name.localizedCompare($1.name) == .orderedAscending }
-    }
+    private var albums: [(name: String, artwork: String, songs: [Song])] { cachedAlbums }
+    private var artists: [(name: String, artwork: String, songs: [Song])] { cachedArtists }
 
     var body: some View {
         NavigationStack {
@@ -250,6 +275,15 @@ struct LibraryView: View {
                 }
             } message: {
                 Text(deleteConfirmMessage)
+            }
+            .onAppear {
+                rebuildLibraryCacheIfNeeded()
+            }
+            .onChange(of: appState.localSongs) { _ in
+                rebuildLibraryCacheIfNeeded()
+            }
+            .onChange(of: sortOrder) { _ in
+                rebuildLibraryCacheIfNeeded()
             }
         }
     }
@@ -388,7 +422,7 @@ struct LibraryView: View {
                                 .padding(.horizontal, 18)
                             }
 
-                            VStack(spacing: 0) {
+                            LazyVStack(spacing: 0) {
                                 if sortOrder == .title {
                                     ForEach(titleSections, id: \.letter) { section in
                                         Text(section.letter)
@@ -435,7 +469,7 @@ struct LibraryView: View {
                             )
                             AlphabetIndexBar(
                                 letters: SongTitleIndex.letters,
-                                availableLetters: Set(titleSections.map(\.letter)),
+                                availableLetters: cachedAvailableLetters,
                                 onCommit: { letter in
                                     jumpToLetter(letter, proxy: proxy)
                                 }
@@ -549,7 +583,7 @@ struct LibraryView: View {
             VStack(spacing: gap) {
                 AlphabetIndexBar(
                     letters: SongTitleIndex.letters,
-                    availableLetters: Set(titleSections.map(\.letter)),
+                    availableLetters: cachedAvailableLetters,
                     onCommit: { letter in
                         jumpToLetter(letter, proxy: proxy)
                     }
@@ -632,7 +666,7 @@ struct LibraryView: View {
             if artists.isEmpty {
                 emptyLocalView
             } else {
-                VStack(spacing: 0) {
+                LazyVStack(spacing: 0) {
                     ForEach(Array(artists.enumerated()), id: \.element.name) { idx, artist in
                         NavigationLink {
                             SongCollectionDetailView(
@@ -708,9 +742,10 @@ struct LibraryView: View {
                     .buttonStyle(.plain)
 
                     if !appState.userPlaylists.isEmpty {
+                        let songLookup = appState.songsMapById()
                         Divider().padding(.leading, 72)
                         ForEach(Array(appState.userPlaylists.enumerated()), id: \.element.id) { idx, pl in
-                            let plSongs = appState.songs(forPlaylist: pl)
+                            let plSongs = appState.songs(forPlaylist: pl, map: songLookup)
                             NavigationLink {
                                 SongCollectionDetailView(
                                     title: pl.name,

@@ -298,7 +298,7 @@ struct SongActionsSheet: View {
                 .environmentObject(appState)
         }
         .sheet(isPresented: $showAudioInfo) {
-            AudioInfoSheet(song: song)
+            AudioInfoSheet(song: song, audio: appState.audio)
                 .environmentObject(appState)
         }
         .sheet(item: $collectionTarget) { target in

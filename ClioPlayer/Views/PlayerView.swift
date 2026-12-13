@@ -116,69 +116,49 @@ private struct PlayerContentStage: View {
                 if showImmersiveBackdrop {
                     let coverH = min(geo.size.height * 0.62, max(geo.size.width, geo.size.height * 0.52))
                     let safeTop = max(0, geo.safeAreaInsets.top)
+                    let totalBackdropH = safeTop + coverH
+
+                    // 单一连续沉浸氛围层：从状态栏顶缘无缝延伸至封面下方，采用后台预计算低分模糊纹理，
+                    // 彻底消除旧版「状态栏模糊条 + 偏移 8pt 氛围层」双层拼接的横向明暗割裂带与实时高斯模糊掉帧。
                     ZStack(alignment: .top) {
-                        // 状态栏区域使用同一封面的高斯模糊层：向下用渐变遮罩淡出，
-                        // 与清晰封面无缝衔接，避免出现一条硬边的“割裂”色带。
-                        ClioRemoteImage(urlString: song.artworkURL, contentMode: .fill) {
-                            Color.clear
-                        }
-                        .frame(width: geo.size.width, height: safeTop + 64)
-                        .scaleEffect(1.18)
-                        .blur(radius: 28)
+                        ClioBlurredImageView(
+                            urlString: song.artworkURL,
+                            blurRadius: 11,
+                            saturation: 1.18
+                        )
+                        .frame(width: geo.size.width, height: totalBackdropH)
+                        .scaleEffect(1.08, anchor: .top)
                         .clipped()
+                        .opacity(0.84)
                         .mask(
                             LinearGradient(
                                 stops: [
                                     .init(color: .white, location: 0.0),
-                                    .init(color: .white, location: 0.42),
+                                    .init(color: .white.opacity(0.96), location: 0.52),
+                                    .init(color: .white.opacity(0.45), location: 0.78),
                                     .init(color: .clear, location: 1.0)
                                 ],
                                 startPoint: .top,
                                 endPoint: .bottom
                             )
                         )
-                        .overlay(
-                            LinearGradient(
-                                stops: [
-                                    .init(color: Color.black.opacity(0.10), location: 0.0),
-                                    .init(color: .clear, location: 0.7)
-                                ],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            )
-                        )
-                        .ignoresSafeArea(edges: .top)
-                        .modifier(SurfaceBackdropFadeModifier(morph: morphModel, hideForLyrics: showLyrics))
-                        .animation(.easeOut(duration: 0.30), value: showLyrics)
-                        .allowsHitTesting(false)
 
-                        // 沉浸氛围铺顶层：轻度柔化模糊并配合渐变遮罩，作为前景圆角封面的氛围衬底跟随展开平滑淡入，
-                        // 避免与前景清晰圆角卡片产生双图重影。
-                        ClioRemoteImage(urlString: song.artworkURL, contentMode: .fill) {
-                            Color.clear
-                        }
-                        .frame(width: geo.size.width, height: coverH)
-                        .scaleEffect(1.06)
-                        .blur(radius: 22)
-                        .clipped()
-                        .opacity(0.78)
-                        .mask(
-                            LinearGradient(
-                                stops: [
-                                    .init(color: .clear, location: 0.0),
-                                    .init(color: .white, location: 0.16),
-                                    .init(color: .white, location: 0.52),
-                                    .init(color: .clear, location: 1.0)
-                                ],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            )
+                        // 状态栏顶部轻柔对比度压暗，保持时间/电量清晰可读且无硬边。
+                        LinearGradient(
+                            stops: [
+                                .init(color: Color.black.opacity(0.18), location: 0.0),
+                                .init(color: Color.black.opacity(0.06), location: 0.45),
+                                .init(color: .clear, location: 1.0)
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
                         )
-                        .padding(.top, 8)
-                        .modifier(SurfaceBackdropFadeModifier(morph: morphModel, hideForLyrics: showLyrics))
-                        .animation(.easeOut(duration: 0.30), value: showLyrics)
-                        .allowsHitTesting(false)
+                        .frame(width: geo.size.width, height: safeTop + 56)
                     }
+                    .ignoresSafeArea(edges: .top)
+                    .modifier(SurfaceBackdropFadeModifier(morph: morphModel, hideForLyrics: showLyrics))
+                    .animation(.easeOut(duration: 0.30), value: showLyrics)
+                    .allowsHitTesting(false)
                 }
 
                 VStack(spacing: isLandscape ? 6 : 8) {
@@ -285,7 +265,7 @@ private struct PlayerContentStage: View {
             case .queue:
                 queueSheet
             case .actions:
-                PlayerActionsSheet(song: song, onOpenLyricShare: {
+                PlayerActionsSheet(song: song, audio: audio, onOpenLyricShare: {
                     activeSheet = nil
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
                         activeSheet = .lyricShare
@@ -443,9 +423,17 @@ private struct PlayerContentStage: View {
                     : (immersiveBackdrop
                         ? max(12, min(18, CGFloat(settings.coverCornerRadius)))
                         : max(12, CGFloat(settings.coverCornerRadius)))
+                // 首帧在 surfaceRestingAnchor 上报前即用精确排版公式兜底，杜绝第 0→1 帧 69pt 纵跳。
+                let estimatedStageOrigin = CGRect(
+                    x: (geo.size.width - colW) / 2,
+                    y: controlsHiddenByImmerse ? 0 : 69,
+                    width: colW,
+                    height: stageH
+                )
+                let resolvedStageOrigin = stageOriginInSurface.width > 1 ? stageOriginInSurface : estimatedStageOrigin
                 let restingHeroRect = CGRect(
-                    x: stageOriginInSurface.minX + bigX,
-                    y: stageOriginInSurface.minY + bigY,
+                    x: resolvedStageOrigin.minX + bigX,
+                    y: resolvedStageOrigin.minY + bigY,
                     width: bigSize,
                     height: bigSize
                 )
@@ -453,21 +441,19 @@ private struct PlayerContentStage: View {
                 CoverArtworkView(
                     urlString: song.artworkURL,
                     size: bigSize,
-                    cornerRadius: 0
+                    cornerRadius: 0,
+                    showsBorder: false
                 )
                 .modifier(SurfaceMorphCoverModifier(
                     morph: morph,
                     restingFrame: restingHeroRect,
                     cornerRadius: heroTargetCorner,
                     fadeAtFullSize: settings.playerBackground == .fullscreen,
+                    isPausedInCover: !showLyrics && !audio.isPlaying,
                     shadowOpacity: showLyrics ? 0.28 : (audio.isPlaying ? 0.36 : 0.22),
-                    shadowRadius: showLyrics ? 10 : (audio.isPlaying ? 24 : 12),
+                    shadowRadius: showLyrics ? 10 : 20,
                     shadowY: showLyrics ? 6 : 12
                 ))
-                .scaleEffect(
-                    (!showLyrics && !audio.isPlaying) ? 0.94 : 1.0,
-                    anchor: .center
-                )
                 .scaleEffect(
                     showLyrics ? compactScale : 1.0,
                     anchor: .topLeading
@@ -479,7 +465,6 @@ private struct PlayerContentStage: View {
                 .opacity(showHeroCover ? 1.0 : 0.0)
                 .contentShape(Rectangle())
                 .animation(springAnim, value: showLyrics)
-                .animation(ClioSpring.bouncy, value: audio.isPlaying)
                 .onTapGesture {
                     withAnimation(springAnim) {
                         showLyrics.toggle()
@@ -713,11 +698,7 @@ private struct PlayerContentStage: View {
                             .font(.caption2.weight(.semibold))
                             .foregroundStyle(.white.opacity(0.75))
                     }
-                    if appState.sleepRemainingSeconds > 0 {
-                        Text("· \(appState.sleepRemainingSeconds / 60)m")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(.white.opacity(0.75))
-                    }
+                    SleepTimerTopPill(sleepTimer: appState.sleepTimer)
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 5)
@@ -738,6 +719,7 @@ private struct PlayerContentStage: View {
             }
             .padding(.horizontal, 22)
         }
+        .frame(height: isWide ? 54 : 61, alignment: .top)
     }
 
     // MARK: - 方形封面连续轮播舞台（零闪烁物理弹簧滑切 + 预加载邻曲封面 + 纵向直通下滑收起）
@@ -1161,7 +1143,7 @@ private struct PlayerContentStage: View {
             } else {
                 ScrollView {
                     LazyVStack(spacing: 8) {
-                        ForEach(Array(appState.queue.enumerated()), id: \.element.id) { idx, item in
+                        ForEach(Array(appState.queue.enumerated()), id: \.offset) { idx, item in
                             let isCurrent = idx == appState.currentIndex
                             HStack(spacing: 12) {
                                 Button {
@@ -1238,40 +1220,71 @@ private struct PlayerContentStage: View {
                 FluidArtworkBackground(
                     artworkURL: song.artworkURL,
                     blurScale: blurAmount,
-                    showArtworkBlurBase: false
+                    showArtworkBlurBase: false,
+                    isPaused: !audio.isPlaying
                 )
             case .fluidBlur:
                 FluidArtworkBackground(
                     artworkURL: song.artworkURL,
                     blurScale: blurAmount,
-                    showArtworkBlurBase: true
+                    showArtworkBlurBase: true,
+                    isPaused: !audio.isPlaying
                 )
-            case .blur, .fullscreen:
+            case .blur:
+                ZStack {
+                    Color(red: 0.06, green: 0.07, blue: 0.10)
+                    if !song.artworkURL.isEmpty {
+                        ClioBlurredImageView(
+                            urlString: song.artworkURL,
+                            blurRadius: 18 * max(0.4, blurAmount),
+                            saturation: 1.30
+                        )
+                        .scaleEffect(1.18)
+                        .opacity(0.86)
+                    }
+                    LinearGradient(
+                        colors: [
+                            Color.black.opacity(0.20),
+                            Color.black.opacity(0.32),
+                            Color.black.opacity(0.52)
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                }
+                .ignoresSafeArea()
+            case .fullscreen:
                 GeometryReader { bgGeo in
                     ZStack {
                         Color(red: 0.06, green: 0.07, blue: 0.10)
-                        if let url = URL(string: song.artworkURL), !song.artworkURL.isEmpty {
-                            AsyncImage(url: url, transaction: Transaction(animation: .easeInOut(duration: 0.5))) { phase in
-                                if case .success(let img) = phase {
-                                    img.resizable()
-                                        .scaledToFill()
-                                        .frame(width: bgGeo.size.width, height: bgGeo.size.height)
-                                        .scaleEffect(style == .fullscreen ? (showLyrics ? 1.12 : 1.02) : 1.38)
-                                        .blur(radius: style == .fullscreen ? (showLyrics ? 26 * blurAmount : 0) : 68 * blurAmount)
-                                        .saturation(style == .fullscreen ? 1.06 : 1.30)
-                                        .opacity(style == .fullscreen ? 0.96 : 0.84)
-                                        .animation(.easeInOut(duration: 0.36), value: showLyrics)
-                                        .clipped()
-                                }
+                        if !song.artworkURL.isEmpty {
+                            ClioRemoteImage(urlString: song.artworkURL, contentMode: .fill, tier: .hero) {
+                                Color.clear
                             }
                             .frame(width: bgGeo.size.width, height: bgGeo.size.height)
+                            .scaleEffect(1.02)
+                            .saturation(1.06)
+                            .opacity(showLyrics ? 0.0 : 0.96)
                             .clipped()
+
+                            // 切到歌词态时直接淡入预渲染模糊层，避免全屏大图实时 .blur(radius: 26) 掉帧。
+                            if showLyrics {
+                                ClioBlurredImageView(
+                                    urlString: song.artworkURL,
+                                    blurRadius: 12 * max(0.4, blurAmount),
+                                    saturation: 1.08
+                                )
+                                .frame(width: bgGeo.size.width, height: bgGeo.size.height)
+                                .scaleEffect(1.10)
+                                .opacity(0.94)
+                                .transition(.opacity)
+                            }
                         }
                         LinearGradient(
                             colors: [
-                                Color.black.opacity(style == .fullscreen ? 0.32 : 0.20),
-                                Color.black.opacity(style == .fullscreen ? 0.42 : 0.32),
-                                Color.black.opacity(style == .fullscreen ? 0.64 : 0.52)
+                                Color.black.opacity(0.32),
+                                Color.black.opacity(0.42),
+                                Color.black.opacity(0.64)
                             ],
                             startPoint: .top,
                             endPoint: .bottom
@@ -1279,6 +1292,7 @@ private struct PlayerContentStage: View {
                     }
                     .frame(width: bgGeo.size.width, height: bgGeo.size.height)
                     .clipped()
+                    .animation(.easeInOut(duration: 0.30), value: showLyrics)
                 }
                 .ignoresSafeArea()
             case .solid:
@@ -1342,10 +1356,64 @@ struct TokyoSkylineSilhouette: View {
     }
 }
 
-/// 星海闪烁背景粒子
+/// 顶部状态胶囊内的独立定时关闭叶子视图（避免每秒倒计时触发整个播放页重绘）。
+private struct SleepTimerTopPill: View {
+    @ObservedObject var sleepTimer: SleepTimerState
+
+    var body: some View {
+        if sleepTimer.remainingSeconds > 0 {
+            Text("· \(sleepTimer.remainingSeconds / 60)m")
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(.white.opacity(0.75))
+        }
+    }
+}
+
+/// 播放操作菜单内的独立定时关闭行（隔离每秒倒计时刷新）。
+private struct PlayerActionsSleepRow: View {
+    @ObservedObject var sleepTimer: SleepTimerState
+    let accent: Color
+    let onSelectMinutes: (Int) -> Void
+
+    var body: some View {
+        Menu {
+            Button("取消定时关闭") { onSelectMinutes(0) }
+            ForEach([5, 10, 15, 30, 45, 60, 90, 120], id: \.self) { m in
+                Button("\(m) 分钟") {
+                    ClioHaptics.light()
+                    onSelectMinutes(m)
+                }
+            }
+        } label: {
+            let sleepText: String = {
+                if sleepTimer.remainingSeconds > 0 {
+                    let m = sleepTimer.remainingSeconds / 60
+                    let s = sleepTimer.remainingSeconds % 60
+                    return String(format: "%d:%02d", m, s)
+                }
+                return "未开启"
+            }()
+            ClioSheetActionRow(
+                icon: "timer",
+                title: "定时关闭",
+                tint: accent,
+                showChevron: true,
+                trailing: {
+                    ClioValuePill(
+                        text: sleepText,
+                        tint: sleepTimer.remainingSeconds > 0 ? accent : .secondary
+                    )
+                }
+            )
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// 星海闪烁背景粒子（24fps 节流）
 struct StarfieldOverlay: View {
     var body: some View {
-        TimelineView(.animation) { timeline in
+        TimelineView(.animation(minimumInterval: 1.0 / 24.0)) { timeline in
             Canvas { ctx, size in
                 let t = timeline.date.timeIntervalSinceReferenceDate
                 for i in 0..<38 {
@@ -1361,7 +1429,6 @@ struct StarfieldOverlay: View {
     }
 }
 
-/// 60fps 降雪 / 降雨粒子特效层
 struct AirPlayRoutePickerButton: UIViewRepresentable {
     func makeUIView(context: Context) -> AVRoutePickerView {
         let picker = AVRoutePickerView()
@@ -1374,11 +1441,12 @@ struct AirPlayRoutePickerButton: UIViewRepresentable {
     func updateUIView(_ uiView: AVRoutePickerView, context: Context) {}
 }
 
+/// 30fps 降雪 / 降雨粒子特效层（降低 ProMotion 设备全屏 Canvas 过绘开销）
 struct WeatherParticleOverlay: View {
     let effect: PlayerEffectStyle
 
     var body: some View {
-        TimelineView(.animation) { timeline in
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { timeline in
             Canvas { context, size in
                 let t = timeline.date.timeIntervalSinceReferenceDate
                 let count = effect == .snow ? 42 : 55
@@ -1486,7 +1554,7 @@ struct LyricShareSheet: View {
                 .padding(.horizontal, 16)
 
                 ScrollView {
-                    ClioSheetCardGroup {
+                    LazyVStack(spacing: 0) {
                         ForEach(Array(lyrics.enumerated()), id: \.element.id) { idx, line in
                             if idx > 0 { ClioSheetDivider() }
                             let checked = selectedIds.contains(line.id)
@@ -1511,6 +1579,15 @@ struct LyricShareSheet: View {
                             .buttonStyle(.plain)
                         }
                     }
+                    .background(
+                        RoundedRectangle(cornerRadius: 22, style: .continuous)
+                            .fill(Color.white.opacity(0.08))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 22, style: .continuous)
+                            .strokeBorder(Color.white.opacity(0.12), lineWidth: 0.6)
+                    )
+                    .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
                     .padding(.horizontal, 16)
                     .padding(.bottom, 24)
                 }
@@ -1533,6 +1610,7 @@ struct PlayerActionsSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.clioLandscapeWide) private var isLandscapeWide
     let song: Song
+    @ObservedObject var audio: AudioPlayerManager
     var onOpenLyricShare: (() -> Void)? = nil
 
     @State private var showPlaylistPicker = false
@@ -1552,7 +1630,7 @@ struct PlayerActionsSheet: View {
 
     private var activeBadgeText: String {
         let source = appState.activeSourceLabel.isEmpty ? "" : "\(appState.activeSourceLabel) · "
-        return "\(source)\(appState.audio.activeQuality.badgeText)"
+        return "\(source)\(audio.activeQuality.badgeText)"
     }
 
     var body: some View {
@@ -1605,7 +1683,7 @@ struct PlayerActionsSheet: View {
                 .environmentObject(appState)
         }
         .sheet(isPresented: $showAudioInfo) {
-            AudioInfoSheet(song: song)
+            AudioInfoSheet(song: song, audio: audio)
                 .environmentObject(appState)
         }
         .sheet(item: $collectionTarget) { target in
@@ -1862,37 +1940,11 @@ struct PlayerActionsSheet: View {
 
             ClioSheetDivider()
 
-            Menu {
-                Button("取消定时关闭") { appState.setSleepTimer(minutes: 0) }
-                ForEach([5, 10, 15, 30, 45, 60, 90, 120], id: \.self) { m in
-                    Button("\(m) 分钟") {
-                        ClioHaptics.light()
-                        appState.setSleepTimer(minutes: m)
-                    }
-                }
-            } label: {
-                let sleepText: String = {
-                    if appState.sleepRemainingSeconds > 0 {
-                        let m = appState.sleepRemainingSeconds / 60
-                        let s = appState.sleepRemainingSeconds % 60
-                        return String(format: "%d:%02d", m, s)
-                    }
-                    return "未开启"
-                }()
-                ClioSheetActionRow(
-                    icon: "timer",
-                    title: "定时关闭",
-                    tint: accent,
-                    showChevron: true,
-                    trailing: {
-                        ClioValuePill(
-                            text: sleepText,
-                            tint: appState.sleepRemainingSeconds > 0 ? accent : .secondary
-                        )
-                    }
-                )
-            }
-            .buttonStyle(.plain)
+            PlayerActionsSleepRow(
+                sleepTimer: appState.sleepTimer,
+                accent: accent,
+                onSelectMinutes: { m in appState.setSleepTimer(minutes: m) }
+            )
 
             ClioSheetDivider()
 
@@ -2078,9 +2130,23 @@ struct ImmersiveLyricsView: View {
     /// 暂停 / 不可见时用于静态渲染的时间点，避免 TimelineView 空转。
     @State private var pausedNowMs: Int64 = 0
 
+    /// 二分查找当前时间对应的歌词行索引，O(log N) 避免每 tick 全量线性扫描。
     private func resolvedActiveIndex() -> Int {
+        guard !lyrics.isEmpty else { return 0 }
         let t = max(0, clock.timeMs + lyricOffsetMs)
-        return lyrics.lastIndex(where: { $0.timeMs <= t }) ?? 0
+        var lo = 0
+        var hi = lyrics.count - 1
+        var ans = 0
+        while lo <= hi {
+            let mid = (lo + hi) >> 1
+            if lyrics[mid].timeMs <= t {
+                ans = mid
+                lo = mid + 1
+            } else {
+                hi = mid - 1
+            }
+        }
+        return ans
     }
 
     private var spec: LyricThemeSpec {
@@ -2088,7 +2154,12 @@ struct ImmersiveLyricsView: View {
     }
 
     var body: some View {
-        if lyrics.isEmpty {
+        if !isVisible {
+            // 封面态不挂载歌词长列表与数十个 .blur() 离屏节点，
+            // 彻底消除打开播放页第 0 帧批量布局/模糊 80+ 行歌词导致的卡顿。
+            Color.clear
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if lyrics.isEmpty {
             VStack {
                 Spacer()
                 Text("暂无歌词")
@@ -2100,15 +2171,15 @@ struct ImmersiveLyricsView: View {
         } else {
             ScrollViewReader { proxy in
                 ScrollView(showsIndicators: false) {
-                    VStack(alignment: .leading, spacing: 22) {
+                    LazyVStack(alignment: .leading, spacing: 22) {
                         ForEach(Array(lyrics.enumerated()), id: \.element.id) { idx, line in
                             let isActive = idx == activeIndex
                             let distance = abs(idx - activeIndex)
                             VStack(alignment: .leading, spacing: 5) {
                                 if isActive {
-                                    // 始终用同一 TimelineView 结构，避免播放/暂停切换时
-                                    // ClioWordLyricRowView 的布局缓存被重建；暂停或不可见时时钟不空转。
-                                    TimelineView(.animation(paused: !(isPlaying && isVisible))) { timeline in
+                                    // 始终用同一 TimelineView 结构（60fps 节流兼顾丝滑逐字与低 CPU 占比），
+                                    // 暂停或不可见时时钟自动停转。
+                                    TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: !(isPlaying && isVisible))) { timeline in
                                         let nowMs = (isPlaying && isVisible) ? liveTimeMs() : pausedNowMs
                                         let phase = timeline.date.timeIntervalSinceReferenceDate
                                         activeLineView(line: line, nowMs: nowMs)
@@ -2138,7 +2209,7 @@ struct ImmersiveLyricsView: View {
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .scaleEffect(isActive ? min(1.10, spec.heroScale) : 0.96, anchor: .leading)
-                            .blur(radius: (!immersiveBlur || isActive) ? 0 : min(2.2, Double(distance) * 0.65))
+                            .blur(radius: (!immersiveBlur || isActive) ? 0 : min(2.0, Double(min(distance, 4)) * 0.55))
                             .animation(ClioSpring.snappy, value: activeIndex)
                             .id(idx)
                             .contentShape(Rectangle())
@@ -2381,10 +2452,15 @@ private struct ClioWordLyricRowView: View {
             .fixedSize(horizontal: true, vertical: false)
 
         if sung >= re {
-            // 该视觉行已全部唱完
-            baseText
-                .foregroundStyle(highlightColor)
-                .shadow(color: glowShadow, radius: max(2, spec.glowRadius * 0.7))
+            // 该视觉行已全部唱完（仅在主题真正带发光半径时才启用离屏阴影，避免默认模糊主题白白多一次 GPU pass）
+            if spec.glowRadius > 0.1 {
+                baseText
+                    .foregroundStyle(highlightColor)
+                    .shadow(color: glowShadow, radius: max(2, spec.glowRadius * 0.7))
+            } else {
+                baseText
+                    .foregroundStyle(highlightColor)
+            }
         } else if sung <= rs {
             // 该视觉行尚未唱到（绝不提前亮，彻底解决两行同时读字！）
             baseText
@@ -2405,21 +2481,28 @@ private struct ClioWordLyricRowView: View {
             baseText
                 .foregroundStyle(spec.ink.opacity(0.38))
                 .overlay(alignment: .leading) {
-                    baseText
-                        .foregroundStyle(highlightColor)
-                        .shadow(color: glowShadow, radius: max(2, spec.glowRadius * 0.7))
-                        .mask(
-                            LinearGradient(
-                                stops: [
-                                    .init(color: .white, location: 0.0),
-                                    .init(color: .white, location: lead),
-                                    .init(color: .clear, location: tail),
-                                    .init(color: .clear, location: 1.0)
-                                ],
-                                startPoint: .leading,
-                                endPoint: .trailing
-                            )
+                    Group {
+                        if spec.glowRadius > 0.1 {
+                            baseText
+                                .foregroundStyle(highlightColor)
+                                .shadow(color: glowShadow, radius: max(2, spec.glowRadius * 0.7))
+                        } else {
+                            baseText
+                                .foregroundStyle(highlightColor)
+                        }
+                    }
+                    .mask(
+                        LinearGradient(
+                            stops: [
+                                .init(color: .white, location: 0.0),
+                                .init(color: .white, location: lead),
+                                .init(color: .clear, location: tail),
+                                .init(color: .clear, location: 1.0)
+                            ],
+                            startPoint: .leading,
+                            endPoint: .trailing
                         )
+                    )
                 }
         }
     }
@@ -2770,7 +2853,7 @@ private struct SquareCoverCarouselView: View {
         guard !queue.isEmpty else { return }
         let lo = max(0, idx - 2)
         let hi = min(queue.count - 1, idx + 2)
-        ClioImageCache.shared.prefetch(queue[lo...hi].map(\.artworkURL))
+        ClioImageCache.shared.prefetch(queue[lo...hi].map(\.artworkURL), tier: .hero)
     }
 }
 
@@ -2926,7 +3009,7 @@ private struct CoverflowCarouselView: View {
         guard !queue.isEmpty else { return }
         let lo = max(0, idx - 2)
         let hi = min(queue.count - 1, idx + 2)
-        ClioImageCache.shared.prefetch(queue[lo...hi].map(\.artworkURL))
+        ClioImageCache.shared.prefetch(queue[lo...hi].map(\.artworkURL), tier: .hero)
     }
 }
 
@@ -2941,49 +3024,55 @@ enum PlayerSurfaceGeometry {
     /// 迷你封面在迷你条（= 卡片起点）内的偏移 rect。
     static var miniCoverInCard: CGRect = CGRect(x: 12, y: 8, width: 46, height: 46)
     static var miniCoverCornerRadius: CGFloat = 12
+    /// morph 缺省时的恒全屏进度状态。
+    static let fullProgressState = MorphProgressState(initial: 1)
 }
 
 /// 全屏内容分段淡入：progress < 0.34 时完全不显示（迷你条内容接管），
 /// 0.34 → 0.55 之间淡入。对齐 Android 的 showMiniControls 阈值。
-/// 只订阅进度、只输出 opacity；下挂的视图树不会随 progress 重建。
+/// 直接订阅 `MorphProgressState`，与宿主卡片严格同帧同步、零 Combine 延迟。
 struct SurfaceContentRevealModifier: ViewModifier {
-    @ObservedObject var tracker: MorphProgressTracker
+    @ObservedObject var progressState: MorphProgressState
 
     init(morph: PlayerMorphModel?) {
-        _tracker = ObservedObject(wrappedValue: MorphProgressTracker.shared(for: morph))
+        _progressState = ObservedObject(wrappedValue: morph?.progressState ?? PlayerSurfaceGeometry.fullProgressState)
     }
 
     func body(content: Content) -> some View {
-        content.opacity(Double(clioSurfaceContentAlpha(tracker.progress)))
+        content.opacity(Double(clioSurfaceContentAlpha(progressState.progress)))
     }
 }
 
 /// 背景淡入叶子：单一表面的背景（含沉浸画布）整体 alpha 跟随 progress 平滑淡入。
+/// 在 progress = 0.90 处即以零斜率收尾，避免最后 10% 行程出现背景突然闪现。
 struct SurfaceBackdropFadeModifier: ViewModifier {
-    @ObservedObject var tracker: MorphProgressTracker
+    @ObservedObject var progressState: MorphProgressState
     let hideForLyrics: Bool
 
     init(morph: PlayerMorphModel?, hideForLyrics: Bool) {
-        _tracker = ObservedObject(wrappedValue: MorphProgressTracker.shared(for: morph))
+        _progressState = ObservedObject(wrappedValue: morph?.progressState ?? PlayerSurfaceGeometry.fullProgressState)
         self.hideForLyrics = hideForLyrics
     }
 
     func body(content: Content) -> some View {
-        let alpha = clioSmoothstep(0.04, 0.86, tracker.progress)
+        let alpha = clioSmoothstep(0.02, 0.90, progressState.progress)
         content.opacity(Double(alpha) * (hideForLyrics ? 0 : 1))
     }
 }
 
-/// 形变封面叶子：位置 / 尺寸 / 圆角 / 投影 / 透明度全部由 progress 连续插值，
-/// 只输出 clipShape / shadow / scaleEffect / offset / opacity 五类 GPU 变换。
+/// 形变封面叶子：位置 / 尺寸 / 圆角 / 暂停缩放 / 投影 / 透明度全部由 progress 连续插值，
+/// 与外层卡片共享同一 `MorphProgressState` 实现 100% 同帧步进；
+/// 阴影采用固定半径 + 透明度渐显，避免 120fps 逐帧重算动态半径离屏模糊阴影。
 struct SurfaceMorphCoverModifier: ViewModifier {
-    @ObservedObject var tracker: MorphProgressTracker
+    @ObservedObject var progressState: MorphProgressState
     /// 静止态 Hero 在命名空间中的 frame。
     let restingFrame: CGRect
     /// 静止态 Hero 圆角（Apple Music 式圆角卡片，不收成 0 直角）。
     let cornerRadius: CGFloat
     /// 到位后是否需要淡出交给底层呈现（仅全屏封面背景）。
     let fadeAtFullSize: Bool
+    /// 是否处于封面态暂停（仅在展开到全屏附近平滑微缩至 0.94，保证 p=0 严格贴合迷你封面）。
+    let isPausedInCover: Bool
     let shadowOpacity: Double
     let shadowRadius: CGFloat
     let shadowY: CGFloat
@@ -2993,35 +3082,39 @@ struct SurfaceMorphCoverModifier: ViewModifier {
         restingFrame: CGRect,
         cornerRadius: CGFloat,
         fadeAtFullSize: Bool,
+        isPausedInCover: Bool,
         shadowOpacity: Double,
         shadowRadius: CGFloat,
         shadowY: CGFloat
     ) {
-        _tracker = ObservedObject(wrappedValue: MorphProgressTracker.shared(for: morph))
+        _progressState = ObservedObject(wrappedValue: morph?.progressState ?? PlayerSurfaceGeometry.fullProgressState)
         self.restingFrame = restingFrame
         self.cornerRadius = cornerRadius
         self.fadeAtFullSize = fadeAtFullSize
+        self.isPausedInCover = isPausedInCover
         self.shadowOpacity = shadowOpacity
         self.shadowRadius = shadowRadius
         self.shadowY = shadowY
     }
 
     func body(content: Content) -> some View {
-        let progress = clioClamp01(tracker.progress)
+        let progress = clioClamp01(progressState.progress)
         let resting = restingFrame.width > 1 ? restingFrame : CGRect(origin: .zero, size: CGSize(width: 280, height: 280))
         let mini = miniFrame
         // 位置 / 尺寸：从迷你条封面连续插值到静止 Hero。
         let morphFrame = clioLerpRect(mini, resting, progress)
         let scale = max(0.01, morphFrame.width / max(1, resting.width))
-        // 圆角：从迷你封面小圆角平滑插值到全屏封面圆角，反算未缩放坐标系圆角并在 scaleEffect 之前裁切，
-        // 既保证视觉圆角精确平滑插值，又避免 offset 移动后被外层 bounds 误裁。
+        // 暂停态 0.94 微缩按展开进度权重混入，杜绝暂停时 p=0 偏移错位。
+        let pauseWeight = clioSmoothstep(0.25, 0.95, progress)
+        let pauseScale: CGFloat = isPausedInCover ? (1.0 - 0.06 * pauseWeight) : 1.0
+        // 圆角：从迷你封面小圆角全程平滑插值到全屏封面圆角，反算未缩放坐标系圆角并在 scaleEffect 之前裁切。
         let miniRadius = max(0, PlayerSurfaceGeometry.miniCoverCornerRadius)
         let restRadius = max(8, cornerRadius)
         let morphRadius = clioCoverCornerRadius(mini: miniRadius, resting: restRadius, progress: progress)
         let unscaledRadius = morphRadius / scale
-        // 全屏封面背景模式下，最后行程交叉淡出交给底层同图呈现；普通与沉浸主题全程保持 1.0。
-        let fadeOut = fadeAtFullSize ? 1 - clioSmoothstep(0.88, 0.98, progress) : 1
-        let shadowFactor = Double(clioSmoothstep(0.15, 0.90, progress))
+        // 全屏封面背景模式下提前且平缓地交叉淡出（0.55→0.94），避免末段 10% 突然消失。
+        let fadeOut = fadeAtFullSize ? 1 - clioSmoothstep(0.55, 0.94, progress) : 1
+        let shadowFactor = Double(clioSmoothstep(0.08, 0.92, progress))
 
         return content
             .clipShape(
@@ -3031,10 +3124,12 @@ struct SurfaceMorphCoverModifier: ViewModifier {
                 RoundedRectangle(cornerRadius: unscaledRadius, style: .continuous)
                     .strokeBorder(Color.white.opacity(0.12 * shadowFactor), lineWidth: 0.6 / scale)
             )
+            .scaleEffect(pauseScale, anchor: .center)
+            .animation(ClioSpring.bouncy, value: isPausedInCover)
             .shadow(
                 color: .black.opacity(shadowOpacity * shadowFactor),
-                radius: shadowRadius * CGFloat(0.25 + 0.75 * shadowFactor),
-                y: shadowY * CGFloat(shadowFactor)
+                radius: shadowRadius,
+                y: shadowY
             )
             .scaleEffect(scale, anchor: .topLeading)
             .offset(
@@ -3047,40 +3142,6 @@ struct SurfaceMorphCoverModifier: ViewModifier {
     /// 迷你封面在卡片（命名空间）坐标中的起点：封面在迷你条内的偏移。
     private var miniFrame: CGRect {
         PlayerSurfaceGeometry.miniCoverInCard
-    }
-}
-
-/// 轻量进度观察者：morph 缺省时报告恒 1（静止全屏），存在时逐帧跟随。
-/// 按模型缓存（每份模型一个 tracker），modifier 结构体重建时复用同一实例，
-/// 避免每帧新建订阅对象。
-final class MorphProgressTracker: ObservableObject {
-    @Published private(set) var progress: CGFloat = 1
-    private var cancellable: AnyCancellable?
-
-    private static let lock = NSLock()
-    private static var cache: [ObjectIdentifier: MorphProgressTracker] = [:]
-
-    static func shared(for model: PlayerMorphModel?) -> MorphProgressTracker {
-        guard let model else { return MorphProgressTracker() }
-        lock.lock()
-        defer { lock.unlock() }
-        let key = ObjectIdentifier(model)
-        if let hit = cache[key] { return hit }
-        let tracker = MorphProgressTracker()
-        tracker.bind(model)
-        cache[key] = tracker
-        return tracker
-    }
-
-    private init() {}
-
-    private func bind(_ model: PlayerMorphModel) {
-        progress = model.progress
-        cancellable = model.$progress
-            .removeDuplicates(by: { prev, next in
-                next != 0 && next != 1 && abs(prev - next) < 0.002
-            })
-            .assign(to: \.progress, on: self)
     }
 }
 

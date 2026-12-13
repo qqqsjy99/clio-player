@@ -32,6 +32,7 @@ final class ClioWidgetBridge {
     private var lastReloadDate = Date.distantPast
     private var coverSongId = ""
     private var coverTaskSongId = ""
+    private let ioQueue = DispatchQueue(label: "clio.widget.bridge.io", qos: .utility)
 
     private init() {}
 
@@ -98,7 +99,7 @@ final class ClioWidgetBridge {
             updateCoverIfNeeded(for: song)
         } else {
             coverSongId = ""
-            ClioWidgetStore.saveCover(nil)
+            ioQueue.async { ClioWidgetStore.saveCover(nil) }
         }
         writeSnapshot(reload: true)
     }
@@ -180,10 +181,16 @@ final class ClioWidgetBridge {
         let now = Date()
         guard let song = appState.currentSong else {
             let empty = ClioWidgetSnapshot.empty
-            ClioWidgetStore.save(empty)
             lastIsPlaying = false
             lastWriteDate = now
-            if reload { reloadWidgets(at: now) }
+            ioQueue.async {
+                ClioWidgetStore.save(empty)
+                if reload {
+                    Task { @MainActor [weak self] in
+                        self?.reloadWidgets(at: now)
+                    }
+                }
+            }
             return
         }
 
@@ -211,15 +218,24 @@ final class ClioWidgetBridge {
             updateCoverIfNeeded(for: song)
         }
 
-        ClioWidgetStore.save(snapshot)
+        // 快照 JSON 编码与落盘移至后台串行队列，避免切歌 / 播控 / 锚点写入卡顿主线程。
+        let snapshotCopy = snapshot
         lastAnchorDate = now
         lastAnchorTime = playhead
         lastIsPlaying = appState.audio.isPlaying
         lastRate = max(0.5, min(2.0, appState.settings.playbackSpeed))
         lastWriteDate = now
-
         if reload {
-            reloadWidgets(at: now)
+            lastReloadDate = now
+        }
+
+        ioQueue.async {
+            ClioWidgetStore.save(snapshotCopy)
+            if reload {
+                Task { @MainActor [weak self] in
+                    self?.reloadWidgets(at: now)
+                }
+            }
         }
     }
 
@@ -266,34 +282,49 @@ final class ClioWidgetBridge {
     private func updateCoverIfNeeded(for song: Song) {
         guard song.id != coverSongId, song.id != coverTaskSongId else { return }
         guard !song.artworkURL.isEmpty else {
-            ClioWidgetStore.saveCover(nil)
-            return
-        }
-        // 命中内存缓存时立即落盘，后台任务被挂起也不会丢掉封面。
-        if let cached = ClioImageCache.shared.image(for: song.artworkURL),
-           let data = Self.widgetCoverJPEG(from: cached) {
-            ClioWidgetStore.saveCover(data)
-            coverSongId = song.id
+            ioQueue.async { ClioWidgetStore.saveCover(nil) }
             return
         }
         let artworkURL = song.artworkURL
-        coverTaskSongId = song.id
-        Task { [weak self] in
-            let image = await ClioImageCache.shared.load(artworkURL)
+        let songId = song.id
+        // 命中内存缓存时也在后台线程完成缩放 + JPEG 压缩 + 落盘，彻底避免主线程切歌卡顿。
+        if let cached = ClioImageCache.shared.bestCachedImage(for: artworkURL, preferredTier: .card) {
+            coverTaskSongId = songId
+            ioQueue.async {
+                let data = Self.widgetCoverJPEG(from: cached)
+                if let data {
+                    ClioWidgetStore.saveCover(data)
+                }
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    if self.coverTaskSongId == songId { self.coverTaskSongId = "" }
+                    guard data != nil else { return }
+                    self.coverSongId = songId
+                    guard self.lastSongId == songId else { return }
+                    self.writeSnapshot(reload: true)
+                }
+            }
+            return
+        }
+        coverTaskSongId = songId
+        Task.detached(priority: .utility) { [weak self] in
+            let image = await ClioImageCache.shared.load(artworkURL, tier: .card)
             let data = image.flatMap(Self.widgetCoverJPEG)
+            if let data {
+                ClioWidgetStore.saveCover(data)
+            }
             await MainActor.run {
                 guard let self else { return }
-                if self.coverTaskSongId == song.id { self.coverTaskSongId = "" }
-                guard let data else { return } // 失败后允许下一次快照写入继续重试。
-                ClioWidgetStore.saveCover(data)
-                self.coverSongId = song.id
-                guard self.lastSongId == song.id else { return }
+                if self.coverTaskSongId == songId { self.coverTaskSongId = "" }
+                guard data != nil else { return } // 失败后允许下一次快照写入继续重试。
+                self.coverSongId = songId
+                guard self.lastSongId == songId else { return }
                 self.writeSnapshot(reload: true)
             }
         }
     }
 
-    private static func widgetCoverJPEG(from image: UIImage) -> Data? {
+    private nonisolated static func widgetCoverJPEG(from image: UIImage) -> Data? {
         // 按像素而非 point 计算：UIGraphicsImageRenderer 默认使用屏幕 scale(3x)，
         // 360pt 的图会落成 1080px，超出 WidgetKit systemSmall 的归档上限
         // (约 1073×976)，导致 2x2 timeline 归档失败并停留在旧空态。

@@ -11,9 +11,10 @@ struct AudioTrackDetails {
     let fileSizeText: String
 }
 
-/// 独立的 20Hz 播放位置时钟。
-/// 逐字歌词与进度条只订阅此对象，避免 `currentTimeMs` 每 50ms 变化时
-/// 让整棵 PlayerContentStage 重型视图树（封面轮播、背景、工具栏…）跟着重建。
+/// 独立的 10Hz 播放位置时钟。
+/// 逐字歌词与进度条只订阅此对象，避免 `currentTimeMs` 周期变化时
+/// 让整棵 PlayerContentStage 重型视图树（封面轮播、背景、工具栏…）跟着重建；
+/// 逐字歌词扫光则由 60fps TimelineView 直接采样 `livePlaybackTimeMs()`。
 @MainActor
 final class PlaybackClock: ObservableObject {
     @Published var timeMs: Int64 = 0
@@ -378,10 +379,10 @@ final class AudioPlayerManager: ObservableObject {
         ]
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
 
-        if let url = URL(string: song.artworkURL), !song.artworkURL.isEmpty {
-            Task.detached {
-                if let (data, _) = try? await URLSession.shared.data(from: url),
-                   let image = UIImage(data: data) {
+        if !song.artworkURL.isEmpty {
+            let artURL = song.artworkURL
+            Task.detached(priority: .utility) {
+                if let image = await ClioImageCache.shared.load(artURL, tier: .card) {
                     let artwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
                     await MainActor.run {
                         var current = MPNowPlayingInfoCenter.default().nowPlayingInfo ?? info
@@ -441,17 +442,21 @@ final class AudioPlayerManager: ObservableObject {
     }
 
     private func observePlayer() {
-        let interval = CMTime(seconds: 0.05, preferredTimescale: 1000)
+        // 10Hz 周期采样：足够驱动进度条与歌词切行；逐字歌词 60fps 由 TimelineView 直接采样 AVPlayer。
+        // 仅在毫秒位置实际变化时广播，暂停状态下 0 广播、0 重绘。
+        let interval = CMTime(seconds: 0.10, preferredTimescale: 1000)
         timeObserver = player.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self] time in
-            guard let self else { return }
-            Task { @MainActor in
+            MainActor.assumeIsolated {
+                guard let self else { return }
                 let ms = Int64(max(0, time.seconds * 1000))
-                self.currentTimeMs = ms
-                // 高频位置走独立 clock，避免触发 AudioPlayerManager 全量 objectWillChange
-                self.clock.timeMs = ms
+                if ms != self.currentTimeMs {
+                    self.currentTimeMs = ms
+                    // 高频位置走独立 clock，避免触发 AudioPlayerManager 全量 objectWillChange
+                    self.clock.timeMs = ms
+                }
                 if let dur = self.player.currentItem?.duration.seconds, dur.isFinite, dur > 0 {
                     let durMs = Int64(dur * 1000)
-                    // 仅在时长真正变化时写入 @Published，避免每 50ms 无谓刷新整页
+                    // 仅在时长真正变化时写入 @Published，避免无谓刷新整页
                     if durMs != self.durationMs {
                         self.durationMs = durMs
                     }
@@ -464,13 +469,15 @@ final class AudioPlayerManager: ObservableObject {
                 guard let self else { return }
                 switch player.timeControlStatus {
                 case .playing:
-                    self.isPlaying = true
+                    if !self.isPlaying { self.isPlaying = true }
                     self.desiredPlayState = true
                 case .paused:
-                    self.isPlaying = false
+                    if self.isPlaying { self.isPlaying = false }
                     self.desiredPlayState = false
                 case .waitingToPlayAtSpecifiedRate:
-                    self.isPlaying = self.desiredPlayState
+                    if self.isPlaying != self.desiredPlayState {
+                        self.isPlaying = self.desiredPlayState
+                    }
                 @unknown default:
                     break
                 }
