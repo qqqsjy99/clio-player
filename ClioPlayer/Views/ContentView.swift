@@ -678,8 +678,9 @@ private struct MorphingCoverView: View {
                 )
         )
         .mask {
-            // 收尾时把遮罩收敛到沉浸封面「完全不透明」的中段（13% ~ 54%），
-            // 上下渐变区完全交给下面那层原生沉浸封面。
+            // 收尾时把遮罩收敛到沉浸封面「完全不透明」的中段（16% ~ 53%），
+            // 上下渐变区完全交给下面那层原生沉浸封面。上边界留一点余量，
+            // 避免盖住顶部工具栏/状态栏模糊条。
             //
             // 不能在末帧保留与原生层相同的半透明渐变：两层同图叠乘会让渐变区
             // 变亮/变浓，撤掉上层时就会闪一道割裂色带。用 1 / 0 二元遮罩时，
@@ -687,10 +688,10 @@ private struct MorphingCoverView: View {
             LinearGradient(
                 stops: [
                     .init(color: .white.opacity(1 - immersiveFade), location: 0.0),
-                    .init(color: .white.opacity(1 - immersiveFade), location: 0.129),
-                    .init(color: .white, location: 0.131),
-                    .init(color: .white, location: 0.539),
-                    .init(color: .white.opacity(1 - immersiveFade), location: 0.541),
+                    .init(color: .white.opacity(1 - immersiveFade), location: 0.159),
+                    .init(color: .white, location: 0.161),
+                    .init(color: .white, location: 0.529),
+                    .init(color: .white.opacity(1 - immersiveFade), location: 0.531),
                     .init(color: .white.opacity(1 - immersiveFade), location: 1.0)
                 ],
                 startPoint: .top,
