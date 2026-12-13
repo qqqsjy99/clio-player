@@ -9,13 +9,11 @@ struct PlayerView: View {
     var onDismiss: (() -> Void)? = nil
     var onDragChanged: ((CGFloat) -> Void)? = nil
     var onDragEnded: ((CGFloat, CGFloat) -> Void)? = nil
-    /// 迷你播放器 → 全屏页连续形变期间隐藏页面自带的 Hero 封面，
-    /// 避免与形变封面重叠出现双影。
-    var hideHeroCover: Bool = false
-    /// 宿主在静止态下的全局原点；配合内部命名坐标空间得到封面静止态全局 frame。
-    var coordinateSpaceOrigin: CGPoint = .zero
-    /// 实时上报 Hero 封面的静止态全局 frame 与圆角，供形变插值使用。
-    var onCoverFrameChange: ((CGRect, CGFloat, Bool) -> Void)? = nil
+    /// 单一形变表面状态：封面从迷你位置连续长大、内容按 progress 分段淡入。
+    var morph: PlayerMorphModel? = nil
+    /// 由表面宿主根据整块窗口决定的布局方向，避免展开途中卡片尺寸跨过横屏阈值时
+    /// 内容在竖屏 / 双栏之间来回切换。
+    var forcedLandscape: Bool? = nil
 
     var body: some View {
         if let song = appState.currentSong {
@@ -39,13 +37,19 @@ struct PlayerView: View {
                         if let onDismiss { onDismiss() } else { dismiss() }
                     }
                 },
-                hideHeroCover: hideHeroCover,
-                coordinateSpaceOrigin: coordinateSpaceOrigin,
-                onCoverFrameChange: onCoverFrameChange
+                morph: morph,
+                forcedLandscape: forcedLandscape
             )
             .environmentObject(appState)
         }
     }
+}
+
+/// 播放页内部命名坐标空间。
+/// 封面静止态 frame 在这里测量：外层的卡片位移 / 裁切不会改变测量结果，
+/// 从而保证展开动画期间锚点稳定、不会每帧触发播放页重算。
+enum ClioPlayerSurfaceSpace {
+    static let name = "clioPlayerSurfaceRoot"
 }
 
 /// 直接观察 AudioPlayerManager，确保 50ms 逐字进度与 isPlaying 状态 100% 实时响应
@@ -56,9 +60,8 @@ private struct PlayerContentStage: View {
     let dismissAction: () -> Void
     let onDragChanged: (CGFloat) -> Void
     let onDragEnded: (CGFloat, CGFloat) -> Void
-    let hideHeroCover: Bool
-    let coordinateSpaceOrigin: CGPoint
-    let onCoverFrameChange: ((CGRect, CGFloat, Bool) -> Void)?
+    let morph: PlayerMorphModel?
+    let forcedLandscape: Bool?
 
     @State private var showLyrics = false
     @State private var activeSheet: PlayerSheet?
@@ -70,7 +73,16 @@ private struct PlayerContentStage: View {
     @State private var controlsHiddenByImmerse = false
     @State private var autoImmerseTask: Task<Void, Never>?
     @State private var lyricOffsetMs: Int64 = 0
+    /// 静止态 Hero 封面在播放页命名坐标空间中的 frame（供形变封面连续插值）。
+    @State private var restingCoverFrame: CGRect = .zero
     @Namespace private var lyricTransitionNS
+
+    /// morph 缺省时的恒全屏模型（正常路径不会用到）。
+    private static let fullMorphProgress: PlayerMorphModel = {
+        let model = PlayerMorphModel()
+        model.setProgress(1)
+        return model
+    }()
 
     /// 播放器同一时间只挂一个 sheet。之前并列 4 个 `.sheet` 时，
     /// iOS 只会响应其中一部分，导致「歌词设置」点击后没有反应。
@@ -84,8 +96,13 @@ private struct PlayerContentStage: View {
 
         // 前景 GeometryReader 严格占据可见安全区，绝不被背景大图撑爆溢出屏幕！
         GeometryReader { geo in
-            // 1:1 对齐 Android PlayerLayoutGeometry.isLandscapePlayerLayout：仅真正横屏宽屏才走双栏
-            let isLandscape = geo.size.width > geo.size.height && geo.size.width >= 600
+            // 形变表面始终在场；没有传入时用一份恒为全屏的模型，行为等同原静止态。
+            // 注意：这里绝不读取 morph.progress——进度只允许在叶子 modifier 内订阅，
+            // 否则会让 Equatable 播放页子树逐帧重建（歌词 TimelineView 跟着重建）。
+            let morphModel = morph ?? Self.fullMorphProgress
+            // 1:1 对齐 Android PlayerLayoutGeometry.isLandscapePlayerLayout：仅真正横屏宽屏才走双栏。
+            // 展开途中卡片尺寸会跨过横屏阈值，方向由宿主按最终窗口决定，避免中途换布局。
+            let isLandscape = forcedLandscape ?? (geo.size.width > geo.size.height && geo.size.width >= 600)
             let effectiveCoverTheme: CoverThemeStyle = {
                 if settings.coverTheme == .square && !settings.immersiveCover && isLandscape && settings.landscapeAutoCoverflow {
                     return .coverflow
@@ -94,6 +111,11 @@ private struct PlayerContentStage: View {
             }()
             // 沉浸式大封面仅在未选“全屏封面”背景且开启沉浸式大封面时铺顶，避免与全屏背景双重叠加
             let showImmersiveBackdrop = settings.immersiveCover && settings.playerBackground != .fullscreen && !isLandscape && effectiveCoverTheme == .square
+            // 沉浸画布在命名空间中的 frame（形变封面的收尾目标，与沉浸层像素对齐）。
+            let immersiveCanvas: CGRect? = showImmersiveBackdrop ? CGRect(
+                x: 0, y: 8, width: geo.size.width,
+                height: min(geo.size.height * 0.62, max(geo.size.width, geo.size.height * 0.52))
+            ) : nil
 
             ZStack(alignment: .top) {
                 if showImmersiveBackdrop {
@@ -131,7 +153,7 @@ private struct PlayerContentStage: View {
                             )
                         )
                         .ignoresSafeArea(edges: .top)
-                        .opacity(showLyrics ? 0.0 : 1.0)
+                        .modifier(SurfaceBackdropFadeModifier(morph: morphModel, hideForLyrics: showLyrics))
                         .animation(.easeOut(duration: 0.30), value: showLyrics)
                         .allowsHitTesting(false)
 
@@ -140,16 +162,6 @@ private struct PlayerContentStage: View {
                             Color.clear
                         }
                         .frame(width: geo.size.width, height: coverH)
-                        // 沉浸式封面的真实铺满几何（含上下渐变前的完整画布）。
-                        // 形变封面据此生长并在末帧接管为同一套遮罩，交接零跳变。
-                        .reportCoverFrame(
-                            cornerRadius: 0,
-                            spaceOrigin: coordinateSpaceOrigin,
-                            isEnabled: !showLyrics,
-                            isImmersive: true
-                        ) { rect, radius, immersive in
-                            onCoverFrameChange?(rect, radius, immersive)
-                        }
                         .clipped()
                         .mask(
                             LinearGradient(
@@ -164,7 +176,7 @@ private struct PlayerContentStage: View {
                             )
                         )
                         .padding(.top, 8)
-                        .opacity(showLyrics ? 0.0 : 1.0)
+                        .modifier(SurfaceBackdropFadeModifier(morph: morphModel, hideForLyrics: showLyrics))
                         .animation(.easeOut(duration: 0.30), value: showLyrics)
                         .allowsHitTesting(false)
                     }
@@ -191,14 +203,7 @@ private struct PlayerContentStage: View {
                                     size: coverSize,
                                     isWide: true
                                 )
-                                .opacity(hideHeroCover ? 0 : 1)
-                                .reportCoverFrame(
-                                    cornerRadius: CGFloat(settings.coverCornerRadius),
-                                    squareSize: coverSize,
-                                    spaceOrigin: coordinateSpaceOrigin
-                                ) { rect, radius, _ in
-                                    onCoverFrameChange?(rect, radius, false)
-                                }
+                                .modifier(SurfaceContentRevealModifier(morph: morphModel))
                                 titleRow(song: song)
                                     .contentShape(Rectangle())
                                     .highPriorityGesture(headerDismissGesture)
@@ -221,7 +226,9 @@ private struct PlayerContentStage: View {
                         portraitContinuousStage(
                             geo: geo,
                             settings: settings,
-                            effectiveCoverTheme: effectiveCoverTheme
+                            effectiveCoverTheme: effectiveCoverTheme,
+                            morph: morphModel,
+                            immersiveCanvas: immersiveCanvas
                         )
                     }
                 }
@@ -251,6 +258,8 @@ private struct PlayerContentStage: View {
                         .allowsHitTesting(false)
                 }
             }
+            // 单一形变表面：背景透明度跟随 progress（叶子 modifier 订阅，不重建内容）。
+            .modifier(SurfaceBackdropFadeModifier(morph: morphModel, hideForLyrics: false))
             .ignoresSafeArea()
         }
         .statusBarHidden(false)
@@ -305,8 +314,8 @@ private struct PlayerContentStage: View {
         } message: {
             Text(copiedLyricTip ?? "")
         }
-        // 形变封面专用坐标空间：位于外层展开位移内部，测量结果不受拖拽 / 弹簧位移影响。
-        .coordinateSpace(name: ClioPlayerMorphSpace.name)
+        // 单一形变表面专用坐标空间：位于外层卡片位移内部，测量结果不受裁切 / 弹簧位移影响。
+        .coordinateSpace(name: ClioPlayerSurfaceSpace.name)
     }
 
     private func triggerSafeDismiss() {
@@ -361,7 +370,9 @@ private struct PlayerContentStage: View {
     private func portraitContinuousStage(
         geo: GeometryProxy,
         settings: AuraSettings,
-        effectiveCoverTheme: CoverThemeStyle
+        effectiveCoverTheme: CoverThemeStyle,
+        morph: PlayerMorphModel,
+        immersiveCanvas: CGRect?
     ) -> some View {
         let colW = min(geo.size.width, 560)
         let stageH = max(420, geo.size.height - (controlsHiddenByImmerse ? 12 : 68))
@@ -412,14 +423,7 @@ private struct PlayerContentStage: View {
                     size: bigSize,
                     isWide: false
                 )
-                .reportCoverFrame(
-                    cornerRadius: CGFloat(settings.coverCornerRadius),
-                    squareSize: bigSize,
-                    spaceOrigin: coordinateSpaceOrigin
-                ) { rect, radius, _ in
-                    onCoverFrameChange?(rect, radius, false)
-                }
-                .opacity(hideHeroCover ? 0 : 1)
+                .modifier(SurfaceContentRevealModifier(morph: morph))
                 .frame(width: colW, height: bigSize + 24)
                 .offset(x: 0, y: bigY - 12 - (showLyrics ? 80 : 0))
                 .scaleEffect(showLyrics ? 0.84 : 1.0)
@@ -428,28 +432,35 @@ private struct PlayerContentStage: View {
                 .animation(springAnim, value: showLyrics)
             }
 
-            // 3. 常驻唯一 Hero 封面：
-            // 普通方形主题下始终 opacity=1；若开启「沉浸式大封面」或「全屏封面」背景，未切歌词时隐藏居中方图，彻底杜绝大小封面重叠！
+            // 3. 常驻唯一 Hero 封面（单一形变表面的形变封面）：
+            // 位置 / 尺寸 / 圆角从迷你条封面连续插值到静止态 Hero，
+            // 由 morph progress 直接驱动；进入歌词页后沿用原来的上推缩小逻辑。
+            // 沉浸式封面 / 全屏封面背景未开歌词时仍隐藏居中方图，由铺顶沉浸层呈现。
             if !controlsHiddenByImmerse {
                 let hideBigSquareCover = settings.immersiveCover || settings.playerBackground == .fullscreen
-                let showHeroCover = showLyrics || (isSquareHero && !hideBigSquareCover)
+                // 形变期间封面必须可见（它就是从迷你条长出来的那张）；
+                // 到位后按原规则决定是否交给沉浸层 / 全屏背景呈现。
+                let atRest = MorphProgressReader.value(of: morph) > 0.995
+                let showHeroCover = showLyrics || (isSquareHero && (!hideBigSquareCover || !atRest))
 
                 CoverArtworkView(
                     urlString: song.artworkURL,
                     size: bigSize,
                     cornerRadius: CGFloat(settings.coverCornerRadius)
                 )
-                // 锚点上报必须放在 scale / offset 之前：GeometryReader 位于这些变换内部，
-                // frame(in: .global) 才能拿到封面真实渲染位置。
-                // 开启沉浸式封面且未切歌词时，可见封面是铺满画布的沉浸层，
-                // 这里隐藏的方形 Hero 不能再上报，否则会把形变锚点抢回方形。
-                .reportCoverFrame(
+                // 静止态锚点：GeometryReader 位于 scale / offset 之前，测得的是布局 frame，
+                // 不随动画变换漂移；歌词页模式下的上推缩小不计入锚点。
+                .surfaceRestingAnchor(
+                    spaceName: ClioPlayerSurfaceSpace.name,
+                    frame: $restingCoverFrame,
+                    isEnabled: showLyrics || !immersiveBackdrop
+                )
+                .modifier(SurfaceMorphCoverModifier(
+                    morph: morph,
+                    restingFrame: restingCoverFrame,
                     cornerRadius: CGFloat(settings.coverCornerRadius),
-                    spaceOrigin: coordinateSpaceOrigin,
-                    isEnabled: !immersiveBackdrop || showLyrics
-                ) { rect, radius, _ in
-                    onCoverFrameChange?(rect, radius, false)
-                }
+                    immersiveCanvas: immersiveCanvas
+                ))
                 .shadow(
                     color: .black.opacity(showLyrics ? 0.28 : (audio.isPlaying ? 0.38 : 0.22)),
                     radius: showLyrics ? 10 : (audio.isPlaying ? 26 : 12),
@@ -467,7 +478,7 @@ private struct PlayerContentStage: View {
                     x: (showLyrics ? smallX : bigX) + (showLyrics ? 0 : coverDragX * 0.65),
                     y: showLyrics ? smallY : bigY
                 )
-                .opacity((showHeroCover && !hideHeroCover) ? 1.0 : 0.0)
+                .opacity(showHeroCover ? 1.0 : 0.0)
                 .contentShape(Rectangle())
                 .animation(springAnim, value: showLyrics)
                 .animation(ClioSpring.bouncy, value: audio.isPlaying)
@@ -572,6 +583,7 @@ private struct PlayerContentStage: View {
                     x: showLyrics ? compactTitleX : expandedTitleX,
                     y: showLyrics ? compactTitleY : expandedTitleY
                 )
+                .modifier(SurfaceContentRevealModifier(morph: morph))
                 .animation(springAnim, value: showLyrics)
                 .onTapGesture {
                     if showLyrics {
@@ -593,6 +605,7 @@ private struct PlayerContentStage: View {
                 }
                 .frame(width: colW)
                 .frame(maxHeight: .infinity, alignment: .bottom)
+                .modifier(SurfaceContentRevealModifier(morph: morph))
             }
         }
         .frame(width: colW, height: stageH)
@@ -2911,5 +2924,240 @@ private struct CoverflowCarouselView: View {
         let lo = max(0, idx - 2)
         let hi = min(queue.count - 1, idx + 2)
         ClioImageCache.shared.prefetch(queue[lo...hi].map(\.artworkURL))
+    }
+}
+
+// MARK: - 单一形变表面（surface morph）辅助
+
+/// 迷你封面在播放页命名空间中的几何，由 PlayerSurfaceHost 写入、PlayerView 读取。
+/// 全局可变量：形变封面只在展开动画里读它，宿主在 onAppear 时一次性写入，
+/// 避免把几何上报变成 @Published 触发播放页重建。
+enum PlayerSurfaceGeometry {
+    static var miniCoverOrigin: CGPoint = .zero
+    static var miniCoverSize: CGSize = CGSize(width: 46, height: 46)
+}
+
+/// 全屏内容分段淡入：progress < 0.34 时完全不显示（迷你条内容接管），
+/// 0.34 → 0.55 之间淡入。对齐 Android 的 showMiniControls 阈值。
+/// 只订阅进度、只输出 opacity；下挂的视图树不会随 progress 重建。
+struct SurfaceContentRevealModifier: ViewModifier {
+    @ObservedObject var tracker: MorphProgressTracker
+
+    init(morph: PlayerMorphModel?) {
+        _tracker = ObservedObject(wrappedValue: MorphProgressTracker(model: morph))
+    }
+
+    func body(content: Content) -> some View {
+        content.opacity(Double(clioSurfaceContentAlpha(tracker.progress)))
+    }
+}
+
+/// 背景淡入叶子：单一表面的背景（含沉浸画布）整体 alpha 跟随 progress。
+struct SurfaceBackdropFadeModifier: ViewModifier {
+    @ObservedObject var tracker: MorphProgressTracker
+    let hideForLyrics: Bool
+
+    init(morph: PlayerMorphModel?, hideForLyrics: Bool) {
+        _tracker = ObservedObject(wrappedValue: MorphProgressTracker(model: morph))
+        self.hideForLyrics = hideForLyrics
+    }
+
+    func body(content: Content) -> some View {
+        content.opacity(Double(tracker.progress) * (hideForLyrics ? 0 : 1))
+    }
+}
+
+/// 形变封面叶子：位置 / 尺寸 / 圆角全部由 progress 插值，
+/// 只输出 scaleEffect / offset / clipShape 三类 GPU 变换。
+struct SurfaceMorphCoverModifier: ViewModifier {
+    @ObservedObject var tracker: MorphProgressTracker
+    let restingFrame: CGRect
+    let cornerRadius: CGFloat
+    let immersiveCanvas: CGRect?
+
+    init(
+        morph: PlayerMorphModel?,
+        restingFrame: CGRect,
+        cornerRadius: CGFloat,
+        immersiveCanvas: CGRect?
+    ) {
+        _tracker = ObservedObject(wrappedValue: MorphProgressTracker(model: morph))
+        self.restingFrame = restingFrame
+        self.cornerRadius = cornerRadius
+        self.immersiveCanvas = immersiveCanvas
+    }
+
+    func body(content: Content) -> some View {
+        let progress = tracker.progress
+        let resting = effectiveResting
+        let mini = miniFrame
+        // 位置 / 尺寸：从迷你条封面线性插值到收尾目标（沉浸画布或静止 Hero）。
+        let morphFrame = clioLerpRect(mini, resting, progress)
+        // 圆角：迷你圆角 → Hero 圆角随同一条 progress 收敛，无末端 snap。
+        let restRadius = max(0, cornerRadius)
+        let miniRadius = max(0, mini.height / 2)
+        let morphRadius = clioLerp(miniRadius, restRadius, clioSmoothstep(0.35, 0.92, progress))
+
+        return content
+            .scaleEffect(
+                morphFrame.width / max(1, resting.width),
+                anchor: .topLeading
+            )
+            .offset(
+                x: morphFrame.minX - resting.minX,
+                y: morphFrame.minY - resting.minY
+            )
+            .clipShape(
+                RoundedRectangle(cornerRadius: morphRadius, style: .continuous)
+            )
+    }
+
+    /// 收尾目标：沉浸封面模式用铺满画布（与沉浸层末帧像素对齐），
+    /// 其余用静止态 Hero。
+    private var effectiveResting: CGRect {
+        if let canvas = immersiveCanvas, canvas.width > 1 {
+            return canvas
+        }
+        return restingFrame
+    }
+
+    /// 迷你条封面在播放页命名空间中的等效 frame。
+    /// 播放页以全屏尺寸排版、只被外层容器裁切，所以封面当前在屏幕上的位置
+    /// 等于「迷你条全局封面 − 播放页命名空间原点」（宿主 onAppear 一次性写入）。
+    private var miniFrame: CGRect {
+        CGRect(
+            origin: PlayerSurfaceGeometry.miniCoverOrigin,
+            size: PlayerSurfaceGeometry.miniCoverSize
+        )
+    }
+}
+
+/// 非订阅式读取 progress：用于视图体内部的纯布尔判断（不影响视图树结构）。
+enum MorphProgressReader {
+    static func value(of model: PlayerMorphModel) -> CGFloat {
+        model.progress
+    }
+}
+
+/// 轻量进度观察者：morph 缺省时报告恒 1（静止全屏），存在时逐帧跟随。
+final class MorphProgressTracker: ObservableObject {
+    @Published private(set) var progress: CGFloat = 1
+    private var cancellable: AnyCancellable?
+
+    init(model: PlayerMorphModel?) {
+        guard let model else { return }
+        progress = model.progress
+        cancellable = model.$progress
+            .removeDuplicates(by: { abs($0 - $1) < 0.004 })
+            .assign(to: \.progress, on: self)
+    }
+}
+
+/// 静止态封面锚点：把 GeometryReader 测到的命名空间 frame 写给 @State。
+/// 放在 scale / offset 之前，测得的是布局 frame，不会随形变位移漂移。
+private struct SurfaceRestingAnchorModifier: ViewModifier {
+    let spaceName: String
+    @Binding var frame: CGRect
+    let isEnabled: Bool
+
+    func body(content: Content) -> some View {
+        content.background(
+            GeometryReader { proxy in
+                let rect = proxy.frame(in: .named(spaceName))
+                Color.clear
+                    .onAppear {
+                        if isEnabled { frame = rect }
+                    }
+                    .onChange(of: rect) { newRect in
+                        if isEnabled { frame = newRect }
+                    }
+                    .onChange(of: isEnabled) { enabled in
+                        if enabled { frame = rect }
+                    }
+            }
+        )
+    }
+}
+
+extension View {
+    func surfaceRestingAnchor(
+        spaceName: String,
+        frame: Binding<CGRect>,
+        isEnabled: Bool
+    ) -> some View {
+        modifier(SurfaceRestingAnchorModifier(
+            spaceName: spaceName,
+            frame: frame,
+            isEnabled: isEnabled
+        ))
+    }
+}
+
+/// 形变封面：在播放页坐标系里从迷你条封面位置 / 尺寸连续插值到静止态 Hero。
+/// 只输出 scaleEffect / offset / clipShape 三类 GPU 变换；位置与尺寸由同一条
+/// progress 插值，圆角平滑收敛到 Hero 圆角（无末端 snap 直角）。
+struct SurfaceMorphCoverModifier: ViewModifier {
+    let morph: PlayerMorphModel?
+    let restingFrame: CGRect
+    let cornerRadius: CGFloat
+    let immersiveCanvas: CGRect?
+    @State private var p: CGFloat = 1
+
+    func body(content: Content) -> some View {
+        let progress = p
+        let resting = effectiveResting
+        let mini = miniFrame
+        // 位置 / 尺寸：从迷你条封面线性插值到收尾目标（沉浸画布或静止 Hero）。
+        let morphFrame = clioLerpRect(mini, resting, progress)
+        // 圆角：迷你圆角 → Hero 圆角随同一条 progress 收敛，无末端 snap。
+        let restRadius = max(0, cornerRadius)
+        let miniRadius = max(0, mini.height / 2)
+        let morphRadius = clioLerp(miniRadius, restRadius, clioSmoothstep(0.35, 0.92, progress))
+
+        return content
+            .scaleEffect(
+                morphFrame.width / max(1, resting.width),
+                anchor: .topLeading
+            )
+            .offset(
+                x: morphFrame.minX - resting.minX,
+                y: morphFrame.minY - resting.minY
+            )
+            .clipShape(
+                RoundedRectangle(cornerRadius: morphRadius, style: .continuous)
+            )
+            .onReceive(morph?.$progress.removeDuplicates().threshold(0.004) ?? Just(1).eraseToAnyPublisher()) { value in
+                if abs(value - p) > 0.002 { p = value }
+            }
+            .onAppear { p = MorphProgressReader.value(of: morph) }
+    }
+
+    /// 收尾目标：沉浸封面模式用铺满画布（与沉浸层末帧像素对齐），
+    /// 其余用静止态 Hero。
+    private var effectiveResting: CGRect {
+        if let canvas = immersiveCanvas, canvas.width > 1 {
+            return canvas
+        }
+        return restingFrame
+    }
+
+    /// 迷你条封面在播放页命名空间中的等效 frame。
+    /// 播放页以全屏尺寸排版、只被外层容器裁切，所以封面当前在屏幕上的位置
+    /// 等于「迷你条全局封面 − 播放页命名空间原点」（宿主 onAppear 一次性写入）。
+    private var miniFrame: CGRect {
+        CGRect(
+            origin: PlayerSurfaceGeometry.miniCoverOrigin,
+            size: PlayerSurfaceGeometry.miniCoverSize
+        )
+    }
+}
+
+private extension Publisher where Output == CGFloat, Failure == Never {
+    func threshold(_ delta: CGFloat) -> AnyPublisher<CGFloat, Never> {
+        self.scan(CGFloat(-1)) { last, next in
+            last < 0 || abs(next - last) >= delta ? next : last
+        }
+        .removeDuplicates()
+        .eraseToAnyPublisher()
     }
 }
