@@ -187,10 +187,6 @@ private struct ClioSmallWidgetView: View {
         }
     }
 
-    private var blurCover: Bool {
-        entry.snapshot.themeRaw == "模糊"
-    }
-
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             if entry.snapshot.isEmpty {
@@ -202,9 +198,9 @@ private struct ClioSmallWidgetView: View {
                         .foregroundStyle(Color(hex: palette.ink))
                         .lineLimit(1)
                     Spacer(minLength: 2)
-                    Image(systemName: entry.snapshot.isPlaying ? "waveform" : "pause.fill")
-                        .font(.system(size: 9, weight: .bold))
-                        .foregroundStyle(Color(hex: palette.accent).opacity(0.9))
+                    ClioWidgetControls(isPlaying: entry.snapshot.isPlaying,
+                                       palette: palette,
+                                       compact: true)
                 }
                 Text(entry.snapshot.artist)
                     .font(.system(size: 9.5, weight: .medium))
@@ -240,7 +236,7 @@ private struct ClioSmallWidgetView: View {
         }
         .padding(.horizontal, 2)
         .padding(.vertical, 1)
-        .modifier(ClioWidgetChrome(palette: palette, blurCover: blurCover))
+        .modifier(ClioWidgetChrome(palette: palette))
     }
 
     private var emptyState: some View {
@@ -300,10 +296,6 @@ private struct ClioMediumWidgetView: View {
         }
     }
 
-    private var blurCover: Bool {
-        entry.snapshot.themeRaw == "模糊"
-    }
-
     private var nextLine: ClioWidgetLyricLine? {
         guard let idx = entry.snapshot.activeLineIndex(at: entry.playheadMs),
               entry.snapshot.lines.indices.contains(idx + 1) else { return nil }
@@ -324,9 +316,9 @@ private struct ClioMediumWidgetView: View {
                                 .foregroundStyle(Color(hex: palette.ink))
                                 .lineLimit(1)
                             Spacer(minLength: 2)
-                            Image(systemName: entry.snapshot.isPlaying ? "waveform" : "pause.fill")
-                                .font(.system(size: 10, weight: .bold))
-                                .foregroundStyle(Color(hex: palette.accent).opacity(0.9))
+                            ClioWidgetControls(isPlaying: entry.snapshot.isPlaying,
+                                               palette: palette,
+                                               compact: false)
                         }
                         Text(entry.snapshot.artist)
                             .font(.system(size: 10, weight: .medium))
@@ -369,7 +361,7 @@ private struct ClioMediumWidgetView: View {
                 }
             }
         }
-        .modifier(ClioWidgetChrome(palette: palette, blurCover: blurCover))
+        .modifier(ClioWidgetChrome(palette: palette))
     }
 
     private var cover: some View {
@@ -501,6 +493,55 @@ enum ClioKaraokeText {
 
 // MARK: - Chrome
 
+/// 桌面小组件上的播放控制。iOS 17+ 用 AppIntent 按钮直接控制 App 播放；
+/// iOS 16 只展示状态图标。
+private struct ClioWidgetControls: View {
+    let isPlaying: Bool
+    let palette: ClioWidgetPalette
+    var compact: Bool = false
+
+    private var iconSize: CGFloat { compact ? 9.5 : 10.5 }
+    private var buttonSize: CGFloat { compact ? 21 : 24 }
+    private var spacing: CGFloat { compact ? 5 : 6 }
+
+    var body: some View {
+        HStack(spacing: spacing) {
+            if #available(iOS 17.0, *) {
+                if !compact {
+                    Button(intent: ClioPreviousTrackIntent()) {
+                        button("backward.end.fill")
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("上一首")
+                }
+                Button(intent: ClioTogglePlaybackIntent()) {
+                    button(isPlaying ? "pause.fill" : "play.fill")
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(isPlaying ? "暂停" : "播放")
+                Button(intent: ClioNextTrackIntent()) {
+                    button("forward.end.fill")
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("下一首")
+            } else {
+                Image(systemName: isPlaying ? "waveform" : "pause.fill")
+                    .font(.system(size: iconSize, weight: .bold))
+                    .foregroundStyle(Color(hex: palette.accent).opacity(0.9))
+            }
+        }
+    }
+
+    private func button(_ name: String) -> some View {
+        Image(systemName: name)
+            .font(.system(size: iconSize, weight: .bold))
+            .foregroundStyle(Color(hex: palette.ink).opacity(0.92))
+            .frame(width: buttonSize, height: buttonSize)
+            .background(Color.white.opacity(0.14), in: Circle())
+            .overlay(Circle().strokeBorder(Color.white.opacity(0.18), lineWidth: 0.5))
+    }
+}
+
 private struct ClioWidgetProgressBar: View {
     let playheadMs: Int64
     let durationMs: Int64
@@ -547,18 +588,17 @@ private struct ClioWidgetProgressBar: View {
 
 private struct ClioWidgetChrome: ViewModifier {
     let palette: ClioWidgetPalette
-    var blurCover: Bool = false
 
     func body(content: Content) -> some View {
         if #available(iOS 17.0, *) {
             content
                 .containerBackground(for: .widget) {
-                    ClioWidgetThemeBackground(palette: palette, blurCover: blurCover)
+                    ClioWidgetThemeBackground(palette: palette)
                 }
         } else {
             content
                 .padding(12)
-                .background(ClioWidgetThemeBackground(palette: palette, blurCover: blurCover))
+                .background(ClioWidgetThemeBackground(palette: palette))
         }
     }
 }
@@ -567,40 +607,42 @@ private struct ClioWidgetChrome: ViewModifier {
 
 struct ClioWidgetThemeBackground: View {
     let palette: ClioWidgetPalette
-    var blurCover: Bool = false
 
     var body: some View {
         GeometryReader { geo in
+            let coverImage = ClioWidgetStore.loadCoverData().flatMap { UIImage(data: $0) }
             ZStack {
-                if blurCover,
-                   let data = ClioWidgetStore.loadCoverData(),
-                   let image = UIImage(data: data) {
-                    Image(uiImage: image)
+                if let coverImage {
+                    // 与 App 播放器一致：封面高斯模糊铺底，歌词主题只决定文字与高亮色。
+                    Image(uiImage: coverImage)
                         .resizable()
                         .scaledToFill()
                         .frame(width: geo.size.width, height: geo.size.height)
                         .clipped()
-                        .blur(radius: 28)
-                        .overlay(Color.black.opacity(0.44))
+                        .blur(radius: 32)
+                    LinearGradient(colors: [
+                        Color.black.opacity(0.30),
+                        Color.black.opacity(0.56)
+                    ], startPoint: .top, endPoint: .bottom)
                 } else {
                     LinearGradient(colors: [
                         Color(hex: palette.backgroundTop),
                         Color(hex: palette.backgroundBottom)
                     ], startPoint: .topLeading, endPoint: .bottomTrailing)
-                }
 
-                Canvas { context, size in
-                    drawEffect(context: &context, size: size)
-                }
+                    Canvas { context, size in
+                        drawEffect(context: &context, size: size)
+                    }
 
-                if !palette.watermark.isEmpty {
-                    Text(palette.watermark)
-                        .font(.system(size: min(geo.size.width, geo.size.height) * 0.52,
-                                      weight: .black, design: .serif))
-                        .foregroundStyle(Color(hex: palette.ink).opacity(0.055))
-                        .rotationEffect(.degrees(-8))
-                        .offset(x: geo.size.width * 0.18, y: geo.size.height * 0.24)
-                        .clipped()
+                    if !palette.watermark.isEmpty {
+                        Text(palette.watermark)
+                            .font(.system(size: min(geo.size.width, geo.size.height) * 0.52,
+                                          weight: .black, design: .serif))
+                            .foregroundStyle(Color(hex: palette.ink).opacity(0.055))
+                            .rotationEffect(.degrees(-8))
+                            .offset(x: geo.size.width * 0.18, y: geo.size.height * 0.24)
+                            .clipped()
+                    }
                 }
 
                 RadialGradient(colors: [.clear, Color.black.opacity(0.34)],

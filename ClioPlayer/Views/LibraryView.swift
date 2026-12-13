@@ -190,48 +190,30 @@ struct LibraryView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    HStack(spacing: 12) {
-                        Menu {
-                            ForEach(LocalSortOrder.allCases) { order in
-                                Button {
-                                    sortOrder = order
-                                } label: {
-                                    HStack {
-                                        Text(order.rawValue)
-                                        if sortOrder == order { Image(systemName: "checkmark") }
-                                    }
-                                }
-                            }
-                        } label: {
-                            Image(systemName: "arrow.up.arrow.down")
-                        }
-
-                        if !sortedSongs.isEmpty {
+                    Menu {
+                        ForEach(LocalSortOrder.allCases) { order in
                             Button {
-                                withAnimation(ClioSpring.snappy) {
-                                    isMultiSelect.toggle()
-                                    selectedSongIds.removeAll()
-                                }
+                                sortOrder = order
                             } label: {
-                                Image(systemName: isMultiSelect ? "checkmark.circle.fill" : "checkmark.circle")
+                                HStack {
+                                    Text(order.rawValue)
+                                    if sortOrder == order { Image(systemName: "checkmark") }
+                                }
                             }
                         }
+                    } label: {
+                        Image(systemName: "arrow.up.arrow.down")
                     }
+                    .accessibilityLabel("排序")
                 }
 
                 ToolbarItem(placement: .topBarTrailing) {
-                    HStack(spacing: 12) {
-                        Button {
-                            showNewPlaylistAlert = true
-                        } label: {
-                            Image(systemName: "folder.badge.plus")
-                        }
-                        Button {
-                            showImporter = true
-                        } label: {
-                            Image(systemName: "plus")
-                        }
+                    Button {
+                        showImporter = true
+                    } label: {
+                        Image(systemName: "plus")
                     }
+                    .accessibilityLabel("导入本地音乐")
                 }
             }
             .fileImporter(
@@ -359,25 +341,49 @@ struct LibraryView: View {
                                     }
                                     .buttonStyle(.bordered)
                                     .disabled(selectedSongIds.isEmpty)
+                                    Button("完成") {
+                                        withAnimation(ClioSpring.snappy) {
+                                            isMultiSelect = false
+                                            selectedSongIds.removeAll()
+                                        }
+                                    }
+                                    .buttonStyle(.bordered)
                                 }
                                 .padding(.horizontal, 18)
                             } else {
-                                HStack(spacing: 12) {
+                                HStack(spacing: 10) {
                                     Button {
                                         appState.play(songs: sortedSongs, startIndex: 0)
                                     } label: {
                                         Label("全部播放 (\(sortedSongs.count))", systemImage: "play.fill")
-                                            .frame(maxWidth: .infinity)
+                                            .font(.subheadline.weight(.semibold))
+                                            .padding(.horizontal, 16)
+                                            .frame(height: 36)
                                     }
                                     .buttonStyle(.borderedProminent)
+                                    .clipShape(Capsule())
 
                                     Button {
                                         appState.play(songs: sortedSongs.shuffled(), startIndex: 0)
                                     } label: {
-                                        Label("随机播放", systemImage: "shuffle")
-                                            .frame(maxWidth: .infinity)
+                                        Image(systemName: "shuffle")
+                                            .font(.subheadline.weight(.semibold))
+                                            .frame(width: 36, height: 36)
                                     }
                                     .buttonStyle(.bordered)
+                                    .clipShape(Circle())
+                                    .accessibilityLabel("随机播放")
+
+                                    Spacer(minLength: 4)
+
+                                    Button("选择") {
+                                        withAnimation(ClioSpring.snappy) {
+                                            isMultiSelect.toggle()
+                                            selectedSongIds.removeAll()
+                                        }
+                                    }
+                                    .font(.subheadline.weight(.medium))
+                                    .foregroundStyle(.secondary)
                                 }
                                 .padding(.horizontal, 18)
                             }
@@ -417,8 +423,8 @@ struct LibraryView: View {
                     .padding(.trailing, isLandscapeWide ? 34 : 0)
                 }
 
-                // 完整 A-Z 快速索引条（按歌名排序且歌曲数 >= 6 时出现）
-                if sortOrder == .title && sortedSongs.count >= 6 {
+                // 完整 A-Z 快速索引条：按歌名排序时始终显示，便于拖动定位。
+                if sortOrder == .title && !sortedSongs.isEmpty {
                     if isLandscapeWide {
                         landscapeAlphabetRail(proxy: proxy)
                     } else {
