@@ -19,10 +19,11 @@ struct HomeView: View {
         NavigationStack {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 22) {
-                    // 顶部个性化横幅头图 + 右上角液态玻璃设置按钮
-                    if appState.settings.homeBannerStyle != .hidden {
+                    // 顶部标题与设置按钮；只有沉浸式横幅样式才显示完整头图
+                    switch appState.settings.homeBannerStyle {
+                    case .immersive, .immersiveGlass, .frostedPoster, .fluidGlow:
                         homeProfileHeader
-                    } else {
+                    case .hidden, .roundedCard:
                         compactTopBar
                     }
 

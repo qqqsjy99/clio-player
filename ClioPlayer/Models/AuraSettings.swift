@@ -168,7 +168,7 @@ enum HomeBannerStyle: String, Codable, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .hidden: return "不显示"
-        case .roundedCard: return "圆角卡片"
+        case .roundedCard: return "简洁标题栏"
         case .immersive: return "沉浸式"
         case .immersiveGlass: return "沉浸玻璃"
         case .frostedPoster: return "毛玻璃海报"
