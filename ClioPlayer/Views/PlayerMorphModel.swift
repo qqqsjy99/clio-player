@@ -52,35 +52,45 @@ final class PlayerMorphModel: ObservableObject {
     private var displayLink: CADisplayLink?
     private var springTarget: CGFloat = 0
     private var springStart: CGFloat = 0
+    private var springStartVelocity: CGFloat = 0
+    private var springVelocity: CGFloat = 0
     private var springStartTime: CFTimeInterval = 0
     private var springCompletion: (() -> Void)?
+    private var lastSetProgressTime: CFTimeInterval = 0
 
-    /// 与 Animation.spring(response:dampingFraction:) 同款参数。
-    private var springResponse: CGFloat = 0.46
-    private var springDamping: CGFloat = 0.86
+    /// 接近 Apple Music 的平滑阻尼弹簧参数（几乎无过冲、收尾干净）。
+    private var springResponse: CGFloat = 0.44
+    private var springDamping: CGFloat = 0.88
+
+    /// 中途打断收起、重新展开的信号计数（供宿主复位 isClosing）。
+    @Published private(set) var reopenSignal: Int = 0
 
     /// 验收辅助：可通过 UserDefaults `clioMorphSlowMo` 把弹簧放慢（例如 2.0 = 2 秒收敛）。
     /// 正常用户不会设置该键；仅用于 VM 逐帧抓帧验收。
-    private var slowMoOverride: (() -> CGFloat?) = {
+    private func currentSlowMoMultiplier() -> CGFloat {
         let v = UserDefaults.standard.double(forKey: "clioMorphSlowMo")
-        return v > 0.1 ? { v } : { nil }
-    }()
+        return v > 0.1 ? CGFloat(v) : 1.0
+    }
 
     deinit {
         displayLink?.invalidate()
     }
 
-    /// 从当前进度向 target 跑一条解析弹簧；每帧写 @Published progress。
-    /// 中途再次调用会从当前进度重新起弹簧（收起 / 展开可随时打断）。
-    func animate(to target: CGFloat, completion: (() -> Void)? = nil) {
+    /// 从当前进度向 target 跑一条带初速度连续的解析弹簧；每帧写 @Published progress。
+    /// 中途再次调用会从当前进度与当前速度重新起弹簧（收起 / 展开可随时丝滑打断）。
+    func animate(to target: CGFloat, initialVelocity: CGFloat? = nil, completion: (() -> Void)? = nil) {
+        let inheritedVelocity = initialVelocity ?? springVelocity
         stopAnimation()
         springTarget = max(0, min(1, target))
         springStart = progress
+        springStartVelocity = max(-8, min(8, inheritedVelocity))
+        springVelocity = springStartVelocity
         // 验收慢放：clioMorphSlowMo = 响应时间倍率（2.0 ≈ 2 秒收敛）。
-        springResponse = 0.46 * (slowMoOverride() ?? 1)
+        springResponse = 0.44 * currentSlowMoMultiplier()
         springCompletion = completion
-        if abs(springTarget - springStart) < 0.0005 {
+        if abs(springTarget - springStart) < 0.0005 && abs(springStartVelocity) < 0.02 {
             progress = springTarget
+            springVelocity = 0
             let done = springCompletion
             springCompletion = nil
             done?()
@@ -98,29 +108,43 @@ final class PlayerMorphModel: ObservableObject {
         displayLink?.invalidate()
         displayLink = nil
         springCompletion = nil
+        springVelocity = 0
     }
 
     private func stepFrame(_ time: CFTimeInterval) {
-        let t = time - springStartTime
-        let w0 = 2 * CGFloat.pi / springResponse
+        let t = max(0, time - springStartTime)
+        let w0 = 2 * CGFloat.pi / max(0.05, springResponse)
         let z = springDamping
-        let value: CGFloat
+        let y0 = springStart - springTarget
+        let v0 = springStartVelocity
+        let y: CGFloat
+        let v: CGFloat
         if z < 1 {
             let wd = w0 * (1 - z * z).squareRoot()
             let decay = exp(-z * w0 * t)
-            value = springTarget - (springTarget - springStart) * decay
-                * (cos(wd * t) + (z * w0 / wd) * sin(wd * t))
+            let c1 = y0
+            let c2 = (v0 + z * w0 * y0) / wd
+            let cosTerm = cos(wd * t)
+            let sinTerm = sin(wd * t)
+            y = decay * (c1 * cosTerm + c2 * sinTerm)
+            v = decay * ((c2 * wd - z * w0 * c1) * cosTerm - (c1 * wd + z * w0 * c2) * sinTerm)
         } else {
             let decay = exp(-w0 * t)
-            value = springTarget - (springTarget - springStart) * decay * (1 + w0 * t)
+            let c1 = y0
+            let c2 = v0 + w0 * y0
+            y = decay * (c1 + c2 * t)
+            v = decay * (c2 - w0 * (c1 + c2 * t))
         }
-        let clamped = max(0, min(1, value))
-        let settled = abs(clamped - springTarget) < 0.0005 && t > springResponse
+        let raw = springTarget + y
+        let clamped = max(0, min(1, raw))
+        springVelocity = v
+        let settled = (abs(clamped - springTarget) < 0.0005 && abs(v) < 0.015 && t > springResponse * 0.4)
+            || t > springResponse * 3.0
         progress = settled ? springTarget : clamped
         if settled {
-            stopAnimation()
+            // 先取出完成回调再 stopAnimation()，避免回调被提前清成 nil！
             let done = springCompletion
-            springCompletion = nil
+            stopAnimation()
             done?()
         }
     }
@@ -158,15 +182,30 @@ final class PlayerMorphModel: ObservableObject {
     /// 也不会让已经落回迷你条的卡片瞬间跳回全屏态。下一次展开前
     /// `prepareForPresentation()` 会把 progress 归零。
     func finishPresentation() {
+        stopAnimation()
         isPresenting = false
+    }
+
+    /// 若播放页正在收起途中被再次点开，发出打断信号恢复展开。
+    func requestReopen() {
+        reopenSignal &+= 1
     }
 
     // MARK: - 进度
 
     func setProgress(_ value: CGFloat) {
         stopAnimation()
+        let now = CACurrentMediaTime()
         let clamped = max(0, min(1, value))
-        guard abs(clamped - progress) > 0.0005 else { return }
+        let dt = now - lastSetProgressTime
+        if dt > 0.002 && dt < 0.12 {
+            let instVel = (clamped - progress) / CGFloat(dt)
+            springVelocity = max(-6, min(6, instVel * 0.5))
+        } else {
+            springVelocity = 0
+        }
+        lastSetProgressTime = now
+        guard abs(clamped - progress) > 0.0005 || clamped == 0 || clamped == 1 else { return }
         progress = clamped
     }
 

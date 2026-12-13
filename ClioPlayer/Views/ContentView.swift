@@ -51,6 +51,16 @@ struct ContentView: View {
                     selectedTab = 0
                 }
             }
+            .onChange(of: appState.currentSong?.id) { newId in
+                if newId == nil && showFullPlayer {
+                    var tx = Transaction()
+                    tx.disablesAnimations = true
+                    withTransaction(tx) {
+                        showFullPlayer = false
+                    }
+                    morph.finishPresentation()
+                }
+            }
             .sheet(isPresented: $showSettings) {
                 SettingsView()
                     .environmentObject(appState)
@@ -68,9 +78,13 @@ struct ContentView: View {
         }
     }
 
-    /// 统一的展开入口：先把形变进度复位到 0，再无动画插入全屏页，
-    /// 避免 PlayerView 首帧以旧进度闪一下。
+    /// 统一的展开入口：若已在收起途中则直接打断并重新展开；
+    /// 否则先把形变进度复位到 0，再无动画插入全屏页，避免首帧闪一下旧进度。
     private func openPlayer() {
+        if showFullPlayer {
+            morph.requestReopen()
+            return
+        }
         morph.prepareForPresentation()
         var tx = Transaction()
         tx.disablesAnimations = true
@@ -350,6 +364,7 @@ private struct NativeAppleMusicAccessoryBar: View {
         .padding(.vertical, 6)
         .reportMiniBarFrame(to: morph, cornerRadius: 22)
         .opacity(morph.miniBarOpacity)
+        .allowsHitTesting(!morph.isPresenting)
     }
 }
 
@@ -467,9 +482,17 @@ private struct PlayerSurfaceHost: View {
             .onAppear {
                 let cover = resolvedMiniCoverInBar()
                 PlayerSurfaceGeometry.miniCoverInCard = cover
-                PlayerSurfaceGeometry.miniCoverCornerRadius = usesInternalMorphCover(landscape: forcedLandscape)
-                    ? 12 : max(8, cover.height * 0.26)
+                PlayerSurfaceGeometry.miniCoverCornerRadius = max(6, morph.miniCoverCornerRadius)
                 startPresenting()
+            }
+            .onChange(of: morph.reopenSignal) { _ in
+                isClosing = false
+                morph.animate(to: 1)
+            }
+            .onDisappear {
+                if !isPresented {
+                    morph.finishPresentation()
+                }
             }
         }
     }
@@ -527,15 +550,14 @@ private struct PlayerSurfaceHost: View {
         return EdgeInsets()
     }
 
-    /// 普通方图主题下，封面由播放页内部那条形变封面绘制（它从迷你封面连续长大，
-    /// p = 0 时与迷你封面完全重合）；沉浸封面 / 全屏封面背景 / 非方图主题下，
+    /// 普通主题与沉浸主题均由播放页内部那条形变封面负责绘制（Apple Music 式圆角卡片，
+    /// 从迷你封面连续长大，p = 0 时与迷你封面完全重合）；全屏封面背景或非方图主题下，
     /// 播放页内部的形变封面不可见，由表面内的迷你内容负责绘制封面。
     private func usesInternalMorphCover(landscape: Bool) -> Bool {
         guard !landscape else { return false }
         let settings = appState.settings
         guard settings.coverTheme == .square else { return false }
         guard settings.playerBackground != .fullscreen else { return false }
-        guard !settings.immersiveCover else { return false }
         return true
     }
 
@@ -621,9 +643,8 @@ private struct SurfaceMiniContent: View {
     let onExpand: () -> Void
 
     private var opacity: Double {
-        let appear = clioSmoothstep(0, 0.05, progress)
-        let disappear = 1 - clioSmoothstep(0.18, 0.36, progress)
-        return Double(max(0, min(1, appear * disappear)))
+        let disappear = 1 - clioSmoothstep(0.16, 0.34, progress)
+        return Double(max(0, min(1, disappear)))
     }
 
     var body: some View {
