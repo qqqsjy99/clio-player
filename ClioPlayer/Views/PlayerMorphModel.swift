@@ -59,6 +59,13 @@ final class PlayerMorphModel: ObservableObject {
     private var springResponse: CGFloat = 0.46
     private var springDamping: CGFloat = 0.86
 
+    /// 验收辅助：可通过 UserDefaults `clioMorphSlowMo` 把弹簧放慢（例如 2.0 = 2 秒收敛）。
+    /// 正常用户不会设置该键；仅用于 VM 逐帧抓帧验收。
+    private var slowMoOverride: (() -> CGFloat?) = {
+        let v = UserDefaults.standard.double(forKey: "clioMorphSlowMo")
+        return v > 0.1 ? { v } : { nil }
+    }()
+
     deinit {
         displayLink?.invalidate()
     }
@@ -69,6 +76,8 @@ final class PlayerMorphModel: ObservableObject {
         stopAnimation()
         springTarget = max(0, min(1, target))
         springStart = progress
+        // 验收慢放：clioMorphSlowMo = 响应时间倍率（2.0 ≈ 2 秒收敛）。
+        springResponse = 0.46 * (slowMoOverride() ?? 1)
         springCompletion = completion
         if abs(springTarget - springStart) < 0.0005 {
             progress = springTarget
