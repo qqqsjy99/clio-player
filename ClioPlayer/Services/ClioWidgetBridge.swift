@@ -45,7 +45,9 @@ final class ClioWidgetBridge {
             .sink { [weak self] _ in self?.handlePlayStateChanged() }
             .store(in: &cancellables)
 
-        appState.audio.$currentTimeMs
+        // 逐字歌词性能分支把高频进度迁移到了独立的 PlaybackClock，
+        // 小组件锚点校准同样只订阅这个 20Hz 时钟。
+        appState.audio.clock.$timeMs
             .throttle(for: .seconds(2), scheduler: RunLoop.main, latest: true)
             .sink { [weak self] _ in self?.handleTick() }
             .store(in: &cancellables)
@@ -59,6 +61,16 @@ final class ClioWidgetBridge {
         appState.$settings
             .map(\.playbackSpeed)
             .removeDuplicates()
+            .sink { [weak self] _ in self?.writeSnapshot(reload: true) }
+            .store(in: &cancellables)
+
+        // 退到桌面/进入后台时补一次重载：WidgetKit 对后台扩展的时间线刷新有预算，
+        // 若不在这一刻滚一次窗口，用户回到桌面看到的会是上一次播放时留下的旧片段。
+        NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)
+            .sink { [weak self] _ in self?.writeSnapshot(reload: true) }
+            .store(in: &cancellables)
+
+        NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)
             .sink { [weak self] _ in self?.writeSnapshot(reload: true) }
             .store(in: &cancellables)
 
@@ -123,7 +135,7 @@ final class ClioWidgetBridge {
         guard let song = appState.currentSong else {
             let empty = ClioWidgetSnapshot.empty
             ClioWidgetStore.save(empty)
-            if reload { WidgetCenter.shared.reloadAllTimelines() }
+            if reload { reloadWidgets() }
             return
         }
 
@@ -159,8 +171,16 @@ final class ClioWidgetBridge {
         lastWriteDate = now
 
         if reload {
-            WidgetCenter.shared.reloadAllTimelines()
+            reloadWidgets()
         }
+    }
+
+    /// 2x2 与 4x2 是两种 kind，分别显式重载，避免某一尺寸的旧空态时间线
+    /// 因系统刷新预算被延后（reloadAllTimelines 之外再补一次定点重载）。
+    private func reloadWidgets() {
+        WidgetCenter.shared.reloadAllTimelines()
+        WidgetCenter.shared.reloadTimelines(ofKind: "ClioLyricSmall")
+        WidgetCenter.shared.reloadTimelines(ofKind: "ClioLyricMedium")
     }
 
     /// 只把当前行附近到后面的歌词带给 Widget，最多少量历史行。
@@ -225,14 +245,20 @@ final class ClioWidgetBridge {
     }
 
     private static func widgetCoverJPEG(from image: UIImage) -> Data? {
-        let maxSide: CGFloat = 360
-        let w = max(1, image.size.width)
-        let h = max(1, image.size.height)
-        let scale = min(1, maxSide / max(w, h))
-        let size = CGSize(width: max(1, w * scale), height: max(1, h * scale))
-        let renderer = UIGraphicsImageRenderer(size: size)
+        // 按像素而非 point 计算：UIGraphicsImageRenderer 默认使用屏幕 scale(3x)，
+        // 360pt 的图会落成 1080px，超出 WidgetKit systemSmall 的归档上限
+        // (约 1073×976)，导致 2x2 timeline 归档失败并停留在旧空态。
+        let maxPixel: CGFloat = 360
+        let pixelW = max(1, image.size.width * image.scale)
+        let pixelH = max(1, image.size.height * image.scale)
+        let scale = min(1, maxPixel / max(pixelW, pixelH))
+        let pixelSize = CGSize(width: max(1, (pixelW * scale).rounded()),
+                               height: max(1, (pixelH * scale).rounded()))
+        let format = UIGraphicsImageRendererFormat.default()
+        format.scale = 1
+        let renderer = UIGraphicsImageRenderer(size: pixelSize, format: format)
         let resized = renderer.image { _ in
-            image.draw(in: CGRect(origin: .zero, size: size))
+            image.draw(in: CGRect(origin: .zero, size: pixelSize))
         }
         return resized.jpegData(compressionQuality: 0.82)
     }

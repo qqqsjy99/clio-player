@@ -2,108 +2,299 @@ import SwiftUI
 import UIKit
 import WidgetKit
 
-// MARK: - Timeline
+// MARK: - Entry
+
+/// 一个 entry 在生成阶段就把渲染需要的一切算好：色板、字体、配色后的逐字
+/// AttributedString、翻译/下一行文本、进度与封面图。View 的 body 只做拼接，
+/// 不再在每一帧里重算 CoreText / AttributedString / 读磁盘。
+struct ClioWidgetRenderData {
+    let palette: ClioWidgetPalette
+    let hasContent: Bool
+    let title: String
+    let artist: String
+    let isPlaying: Bool
+    let progress: Double
+    let elapsedText: String
+    let durationText: String
+    let translation: String?
+    let followingText: String?
+    let karaoke: AttributedString
+    let cover: UIImage?
+
+    let titleFont: Font
+    let artistFont: Font
+    let lyricFont: Font
+    let translationFont: Font
+    let followingFont: Font
+
+    static func make(
+        snapshot: ClioWidgetSnapshot,
+        playheadMs: Int64,
+        family: WidgetFamily,
+        cover: UIImage?
+    ) -> ClioWidgetRenderData {
+        let compact = family == .systemSmall
+        let palette = ClioWidgetPalette.palette(for: snapshot.themeRaw, accentHex: snapshot.accentHex)
+        let design = fontDesign(for: palette.typeFace)
+        let activeIndex = snapshot.activeLineIndex(at: playheadMs)
+        let activeLine: ClioWidgetLyricLine? = activeIndex.flatMap {
+            snapshot.lines.indices.contains($0) ? snapshot.lines[$0] : nil
+        }
+        let followingText: String? = {
+            guard let idx = activeIndex, snapshot.lines.indices.contains(idx + 1) else { return nil }
+            let text = snapshot.lines[idx + 1].text
+            return text.isEmpty ? nil : text
+        }()
+
+        let karaoke: AttributedString
+        if let activeLine {
+            karaoke = ClioKaraokeText.build(line: activeLine, timeMs: playheadMs, palette: palette)
+        } else {
+            var fallback = AttributedString("♪")
+            fallback.foregroundColor = Color(hex: palette.secondaryAccent)
+            karaoke = fallback
+        }
+
+        let translation = activeLine?.translation.flatMap { $0.isEmpty ? nil : $0 }
+        let duration = max(0, snapshot.durationMs)
+        let progress: Double = duration > 0
+            ? max(0, min(1, Double(playheadMs) / Double(duration)))
+            : 0
+
+        return ClioWidgetRenderData(
+            palette: palette,
+            hasContent: !snapshot.isEmpty || !snapshot.lines.isEmpty,
+            title: snapshot.title,
+            artist: snapshot.artist,
+            isPlaying: snapshot.isPlaying,
+            progress: progress,
+            elapsedText: timeText(playheadMs),
+            durationText: timeText(duration),
+            translation: translation,
+            followingText: followingText,
+            karaoke: karaoke,
+            cover: cover,
+            titleFont: .system(size: compact ? 12.5 : 13.5, weight: .semibold),
+            artistFont: .system(size: compact ? 9.5 : 10, weight: .medium),
+            lyricFont: .system(size: compact ? 17.5 : 18.5,
+                              weight: palette.heavy ? .heavy : .semibold,
+                              design: design),
+            translationFont: {
+                let base = Font.system(size: compact ? 9 : 9.5, weight: .medium, design: design)
+                return palette.italicSub ? base.italic() : base
+            }(),
+            followingFont: .system(size: 9.5, weight: .medium, design: design)
+        )
+    }
+
+    private static func fontDesign(for typeFace: ClioWidgetPalette.TypeFace) -> Font.Design {
+        switch typeFace {
+        case .serif: return .serif
+        case .rounded: return .rounded
+        case .monospaced: return .monospaced
+        case .standard: return .default
+        }
+    }
+
+    private static func timeText(_ ms: Int64) -> String {
+        let total = max(0, Int(ms / 1000))
+        return String(format: "%d:%02d", total / 60, total % 60)
+    }
+}
 
 struct ClioWidgetEntry: TimelineEntry {
     let date: Date
-    let snapshot: ClioWidgetSnapshot
     let playheadMs: Int64
+    let render: ClioWidgetRenderData
+}
+
+/// WidgetKit 会把 entry 里的图片一并归档，systemSmall 的上限约 1073×976 px。
+/// 历史版本写入的封面可能是 1080px，这里统一在 widget 侧再兜底缩小，
+/// 避免整条 timeline 因 imageTooLarge 归档失败而停留在旧空态。
+enum ClioWidgetImage {
+    static let maxPixel: CGFloat = 600
+
+    static func cover(from data: Data?) -> UIImage? {
+        guard let data, let image = UIImage(data: data) else { return nil }
+        let pixelW = max(1, image.size.width * image.scale)
+        let pixelH = max(1, image.size.height * image.scale)
+        let longest = max(pixelW, pixelH)
+        guard longest > maxPixel else { return image }
+
+        let ratio = maxPixel / longest
+        let target = CGSize(width: max(1, (pixelW * ratio).rounded()),
+                            height: max(1, (pixelH * ratio).rounded()))
+        let format = UIGraphicsImageRendererFormat.default()
+        format.scale = 1
+        let renderer = UIGraphicsImageRenderer(size: target, format: format)
+        return renderer.image { _ in
+            image.draw(in: CGRect(origin: .zero, size: target))
+        }
+    }
 }
 
 enum ClioWidgetTimeline {
-    static let maxEntries = 420
+    /// 一次时间线尽量覆盖整首剩余歌曲。WidgetKit 对 `.after` 重载有刷新预算，
+    /// 20 秒窗口 + 0.5 秒后重载会被系统拒绝，窗口用尽后小组件会停在最后一行。
+    /// 因此改为按词边界一次性生成到歌曲结束，不再依赖播放中的滚动重载。
+    /// 硬上限 720 条：逐词密度下通常可覆盖 3~5 分钟，且 entry 不再携带整份
+    /// snapshot，归档体积可控。超出上限时末尾再请求一次重载作为兜底。
+    static let maxEntries = 720
+    static let maxWindowMs: Int64 = 300_000
 
-    static func entries(snapshot: ClioWidgetSnapshot, now: Date) -> [ClioWidgetEntry] {
-        let maxPlayhead = max(snapshot.durationMs, snapshot.lines.last?.endTimeMs ?? 0)
+    static func entries(
+        snapshot: ClioWidgetSnapshot,
+        now: Date,
+        family: WidgetFamily,
+        cover: UIImage?
+    ) -> [ClioWidgetEntry] {
+        let songEnd = max(snapshot.durationMs, snapshot.lines.last?.endTimeMs ?? 0)
         var playhead = max(0, snapshot.playheadMs(at: now))
-        if maxPlayhead > 0 { playhead = min(playhead, maxPlayhead) }
+        if songEnd > 0 { playhead = min(playhead, songEnd) }
 
-        guard snapshot.isPlaying else {
-            return [ClioWidgetEntry(date: now, snapshot: snapshot, playheadMs: playhead)]
+        func renderData(_ target: Int64) -> ClioWidgetRenderData {
+            ClioWidgetRenderData.make(snapshot: snapshot, playheadMs: target, family: family, cover: cover)
         }
 
-        var times: Set<Int64> = [playhead]
-        guard let active = snapshot.activeLineIndex(at: playhead) else {
-            return [ClioWidgetEntry(date: now, snapshot: snapshot, playheadMs: playhead)]
+        // 暂停 / 无歌词：只给当前这一刻。
+        guard snapshot.isPlaying, !snapshot.lines.isEmpty else {
+            return [ClioWidgetEntry(date: now, playheadMs: playhead, render: renderData(playhead))]
         }
 
-        // 从当前行开始预生成到未来约 4~6 分钟：逐字时间戳 + 250ms 补帧。
-        // WidgetKit 会按每个 entry 的日期切换画面，因此 2x2/4x2 都能逐字/逐段高亮。
-        let visibleEnd = min(snapshot.lines.count, active + 90)
-        var idx = active
-        while idx < visibleEnd && times.count < maxEntries {
-            let line = snapshot.lines[idx]
-            if line.timeMs > playhead { times.insert(line.timeMs) }
-            if line.words.isEmpty {
-                var t = max(line.timeMs, playhead)
-                while t < line.endTimeMs && times.count < maxEntries {
-                    times.insert(t)
-                    t += 250
-                }
-            } else {
-                for word in line.words {
-                    if word.startMs > playhead { times.insert(word.startMs) }
-                    if word.durationMs > 500 {
-                        var t = max(word.startMs, playhead) + 250
-                        let end = word.startMs + word.durationMs
-                        while t < end && times.count < maxEntries {
-                            times.insert(t)
-                            t += 250
-                        }
-                    }
+        // 覆盖到歌曲结束；若歌曲异常长，最多看 maxWindowMs。
+        let horizon: Int64 = {
+            let end = songEnd > playhead ? songEnd : playhead + maxWindowMs
+            return min(end, playhead + maxWindowMs)
+        }()
+        var targets: [Int64] = [playhead]
+
+        // 只取有意义的边界：行首/行尾 + 每个词的 startMs。
+        // 长词（>600ms）最多补 1~2 个中间点，绝不按 250ms 无脑补帧。
+        for line in snapshot.lines {
+            if line.endTimeMs <= playhead { continue }
+            if line.timeMs > horizon { break }
+
+            if line.timeMs > playhead { targets.append(line.timeMs) }
+            let lineEnd = line.endTimeMs
+            if lineEnd > playhead && lineEnd <= horizon { targets.append(lineEnd) }
+
+            guard !line.words.isEmpty else { continue }
+            for word in line.words {
+                let start = word.startMs
+                if start > playhead && start <= horizon { targets.append(start) }
+                guard word.durationMs > 600 else { continue }
+                let extra: Int64 = word.durationMs > 1800 ? 2 : 1
+                for step in 1...extra {
+                    let t = start + word.durationMs * step / (extra + 1)
+                    if t > playhead && t <= horizon { targets.append(t) }
                 }
             }
-            idx += 1
         }
 
-        let sorted = times.sorted().prefix(maxEntries)
+        let sorted = Array(Set(targets)).sorted().prefix(maxEntries)
         var lastDate = now
         return sorted.map { target in
             var date = snapshot.date(forPlayheadMs: target, from: now)
             if date < lastDate { date = lastDate }
             lastDate = date
-            return ClioWidgetEntry(date: date, snapshot: snapshot, playheadMs: target)
+            return ClioWidgetEntry(
+                date: date,
+                playheadMs: target,
+                render: renderData(target)
+            )
         }
     }
 }
 
 struct ClioLyricProvider: TimelineProvider {
     func placeholder(in context: Context) -> ClioWidgetEntry {
-        ClioWidgetEntry(date: Date(), snapshot: .demo, playheadMs: 1200)
+        let now = Date()
+        return ClioWidgetEntry(
+            date: now,
+            playheadMs: 1200,
+            render: .make(snapshot: .demo, playheadMs: 1200, family: context.family, cover: nil)
+        )
     }
 
     func getSnapshot(in context: Context, completion: @escaping (ClioWidgetEntry) -> Void) {
         let now = Date()
-        let snapshot = ClioWidgetStore.load() ?? .demo
+        // 整个 provider 生命周期里只读一次快照与一次封面。
+        let loaded = ClioWidgetStore.load()
+        let snapshot: ClioWidgetSnapshot
+        if let loaded, !loaded.isEmpty || !loaded.lines.isEmpty {
+            snapshot = loaded
+        } else {
+            snapshot = .demo
+        }
+        let cover = snapshot.hasCover
+            ? ClioWidgetImage.cover(from: ClioWidgetStore.loadCoverData())
+            : nil
         let playhead = max(0, snapshot.playheadMs(at: now))
-        completion(ClioWidgetEntry(date: now, snapshot: snapshot, playheadMs: playhead))
+        completion(ClioWidgetEntry(
+            date: now,
+            playheadMs: playhead,
+            render: .make(snapshot: snapshot, playheadMs: playhead, family: context.family, cover: cover)
+        ))
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<ClioWidgetEntry>) -> Void) {
-        let now = Date()
-        if let snapshot = ClioWidgetStore.load(), !snapshot.isEmpty {
-            completion(Self.timeline(for: snapshot, now: now))
-            return
-        }
-        // 扩展进程刚被拉起时，App Group 容器可能尚未完成挂载，第一次读取会失败。
-        // 延迟重试一次，避免整个 2x2/4x2 小组件在空态停留到下一次刷新。
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
-            if let snapshot = ClioWidgetStore.load(), !snapshot.isEmpty {
-                completion(Self.timeline(for: snapshot, now: Date()))
-            } else {
-                completion(Timeline(entries: [
-                    ClioWidgetEntry(date: now, snapshot: .empty, playheadMs: 0)
-                ], policy: .after(now.addingTimeInterval(60))))
-            }
-        }
+        loadTimeline(context: context, now: Date(), attempt: 0, completion: completion)
     }
 
-    private static func timeline(for snapshot: ClioWidgetSnapshot, now: Date) -> Timeline<ClioWidgetEntry> {
-        let entries = ClioWidgetTimeline.entries(snapshot: snapshot, now: now)
+    /// 读取只在 getTimeline 里做。扩展进程刚被拉起时 App Group 容器可能尚未挂载，
+    /// 首次读取会失败，保留一次 1.2s 延迟重试；仍失败则 5s 后让系统再试，避免空态停留过久。
+    private func loadTimeline(
+        context: Context,
+        now: Date,
+        attempt: Int,
+        completion: @escaping (Timeline<ClioWidgetEntry>) -> Void
+    ) {
+        if let snapshot = ClioWidgetStore.load(), !snapshot.isEmpty || !snapshot.lines.isEmpty {
+            let cover = snapshot.hasCover
+                ? ClioWidgetImage.cover(from: ClioWidgetStore.loadCoverData())
+                : nil
+            completion(Self.timeline(for: snapshot, now: Date(), family: context.family, cover: cover))
+            return
+        }
+
+        if attempt == 0 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
+                self.loadTimeline(context: context, now: now, attempt: 1, completion: completion)
+            }
+            return
+        }
+
+        let render = ClioWidgetRenderData.make(
+            snapshot: .empty,
+            playheadMs: 0,
+            family: context.family,
+            cover: nil
+        )
+        completion(Timeline(entries: [
+            ClioWidgetEntry(date: now, playheadMs: 0, render: render)
+        ], policy: .after(now.addingTimeInterval(5))))
+    }
+
+    private static func timeline(
+        for snapshot: ClioWidgetSnapshot,
+        now: Date,
+        family: WidgetFamily,
+        cover: UIImage?
+    ) -> Timeline<ClioWidgetEntry> {
+        let entries = ClioWidgetTimeline.entries(snapshot: snapshot, now: now, family: family, cover: cover)
         let last = entries.last?.date ?? now
         let finished = snapshot.durationMs > 0 && snapshot.playheadMs(at: now) >= snapshot.durationMs - 500
-        let policy: TimelineReloadPolicy = finished ? .after(now.addingTimeInterval(300))
-            : .after(last.addingTimeInterval(0.8))
+        let policy: TimelineReloadPolicy
+        if snapshot.isPlaying && !finished {
+            // 时间线本身已覆盖到歌曲结束，正常播放无需中途重载。
+            // 仅在条目触顶（歌曲异常长）时，于窗口结束前 20 秒再请求一次，
+            // 作为系统仍愿意分配刷新预算时的兜底；即使被拒也不影响已排好的窗口。
+            let refresh = max(now.addingTimeInterval(1), last.addingTimeInterval(-20))
+            policy = .after(refresh)
+        } else {
+            // 暂停 / 已播完：画面静止，交给 App 的状态变化触发重载即可。
+            policy = .after(now.addingTimeInterval(300))
+        }
         return Timeline(entries: entries, policy: policy)
     }
 }
@@ -177,50 +368,43 @@ struct ClioWidgets: WidgetBundle {
 private struct ClioSmallWidgetView: View {
     let entry: ClioWidgetEntry
 
-    private var palette: ClioWidgetPalette {
-        ClioWidgetPalette.palette(for: entry.snapshot.themeRaw, accentHex: entry.snapshot.accentHex)
-    }
-
-    private var activeLine: ClioWidgetLyricLine? {
-        entry.snapshot.activeLineIndex(at: entry.playheadMs).flatMap {
-            entry.snapshot.lines.indices.contains($0) ? entry.snapshot.lines[$0] : nil
-        }
-    }
+    private var render: ClioWidgetRenderData { entry.render }
+    private var palette: ClioWidgetPalette { entry.render.palette }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if entry.snapshot.isEmpty {
+            if !render.hasContent {
                 emptyState
             } else {
                 HStack(spacing: 5) {
-                    Text(entry.snapshot.title)
-                        .font(.system(size: 12.5, weight: .semibold))
+                    Text(render.title)
+                        .font(render.titleFont)
                         .foregroundStyle(Color(hex: palette.ink))
                         .lineLimit(1)
                     Spacer(minLength: 2)
-                    ClioWidgetControls(isPlaying: entry.snapshot.isPlaying,
+                    ClioWidgetControls(isPlaying: render.isPlaying,
                                        palette: palette,
                                        compact: true)
                 }
-                Text(entry.snapshot.artist)
-                    .font(.system(size: 9.5, weight: .medium))
+                Text(render.artist)
+                    .font(render.artistFont)
                     .foregroundStyle(Color(hex: palette.secondaryInk).opacity(0.7))
                     .lineLimit(1)
                     .padding(.top, 1)
 
                 Spacer(minLength: 6)
 
-                Text(karaokeLine)
-                    .font(lyricFont(size: 17.5))
+                Text(render.karaoke)
+                    .font(render.lyricFont)
                     .lineLimit(3)
                     .minimumScaleFactor(0.68)
                     .multilineTextAlignment(.leading)
                     .shadow(color: Color(hex: palette.glow).opacity(0.28), radius: 6)
                     .frame(maxWidth: .infinity, alignment: .leading)
 
-                if let translation = activeLine?.translation, !translation.isEmpty {
+                if let translation = render.translation {
                     Text(translation)
-                        .font(translationFont(size: 9))
+                        .font(render.translationFont)
                         .foregroundStyle(Color(hex: palette.secondaryInk).opacity(0.55))
                         .lineLimit(1)
                         .padding(.top, 3)
@@ -228,15 +412,16 @@ private struct ClioSmallWidgetView: View {
 
                 Spacer(minLength: 5)
 
-                ClioWidgetProgressBar(playheadMs: entry.playheadMs,
-                                      durationMs: entry.snapshot.durationMs,
+                ClioWidgetProgressBar(progress: render.progress,
+                                      elapsedText: render.elapsedText,
+                                      durationText: render.durationText,
                                       palette: palette,
                                       compact: true)
             }
         }
         .padding(.horizontal, 2)
         .padding(.vertical, 1)
-        .modifier(ClioWidgetChrome(palette: palette))
+        .modifier(ClioWidgetChrome(palette: palette, cover: render.cover))
     }
 
     private var emptyState: some View {
@@ -254,31 +439,6 @@ private struct ClioSmallWidgetView: View {
             Spacer(minLength: 0)
         }
     }
-
-    private var karaokeLine: AttributedString {
-        guard let line = activeLine else {
-            return AttributedString("♪")
-        }
-        return ClioKaraokeText.build(line: line, timeMs: entry.playheadMs, palette: palette)
-    }
-
-    private var design: Font.Design {
-        switch palette.typeFace {
-        case .serif: return .serif
-        case .rounded: return .rounded
-        case .monospaced: return .monospaced
-        case .standard: return .default
-        }
-    }
-
-    private func lyricFont(size: CGFloat) -> Font {
-        .system(size: size, weight: palette.heavy ? .heavy : .semibold, design: design)
-    }
-
-    private func translationFont(size: CGFloat) -> Font {
-        let base = Font.system(size: size, weight: .medium, design: design)
-        return palette.italicSub ? base.italic() : base
-    }
 }
 
 // MARK: - 4x2
@@ -286,65 +446,52 @@ private struct ClioSmallWidgetView: View {
 private struct ClioMediumWidgetView: View {
     let entry: ClioWidgetEntry
 
-    private var palette: ClioWidgetPalette {
-        ClioWidgetPalette.palette(for: entry.snapshot.themeRaw, accentHex: entry.snapshot.accentHex)
-    }
-
-    private var activeLine: ClioWidgetLyricLine? {
-        entry.snapshot.activeLineIndex(at: entry.playheadMs).flatMap {
-            entry.snapshot.lines.indices.contains($0) ? entry.snapshot.lines[$0] : nil
-        }
-    }
-
-    private var nextLine: ClioWidgetLyricLine? {
-        guard let idx = entry.snapshot.activeLineIndex(at: entry.playheadMs),
-              entry.snapshot.lines.indices.contains(idx + 1) else { return nil }
-        return entry.snapshot.lines[idx + 1]
-    }
+    private var render: ClioWidgetRenderData { entry.render }
+    private var palette: ClioWidgetPalette { entry.render.palette }
 
     var body: some View {
         Group {
-            if entry.snapshot.isEmpty {
+            if !render.hasContent {
                 emptyState
             } else {
                 HStack(spacing: 13) {
                     cover
                     VStack(alignment: .leading, spacing: 0) {
                         HStack(spacing: 6) {
-                            Text(entry.snapshot.title)
-                                .font(.system(size: 13.5, weight: .semibold))
+                            Text(render.title)
+                                .font(render.titleFont)
                                 .foregroundStyle(Color(hex: palette.ink))
                                 .lineLimit(1)
                             Spacer(minLength: 2)
-                            ClioWidgetControls(isPlaying: entry.snapshot.isPlaying,
+                            ClioWidgetControls(isPlaying: render.isPlaying,
                                                palette: palette,
                                                compact: false)
                         }
-                        Text(entry.snapshot.artist)
-                            .font(.system(size: 10, weight: .medium))
+                        Text(render.artist)
+                            .font(render.artistFont)
                             .foregroundStyle(Color(hex: palette.secondaryInk).opacity(0.68))
                             .lineLimit(1)
                             .padding(.top, 1)
 
                         Spacer(minLength: 6)
 
-                        Text(karaokeLine)
-                            .font(lyricFont(size: 18.5))
+                        Text(render.karaoke)
+                            .font(render.lyricFont)
                             .lineLimit(2)
                             .minimumScaleFactor(0.7)
                             .multilineTextAlignment(.leading)
                             .shadow(color: Color(hex: palette.glow).opacity(0.30), radius: 7)
                             .frame(maxWidth: .infinity, alignment: .leading)
 
-                        if let translation = activeLine?.translation, !translation.isEmpty {
+                        if let translation = render.translation {
                             Text(translation)
-                                .font(translationFont(size: 9.5))
+                                .font(render.translationFont)
                                 .foregroundStyle(Color(hex: palette.secondaryInk).opacity(0.58))
                                 .lineLimit(1)
                                 .padding(.top, 3)
-                        } else if let next = nextLine, !next.text.isEmpty {
-                            Text(next.text)
-                                .font(.system(size: 9.5, weight: .medium, design: design))
+                        } else if let following = render.followingText {
+                            Text(following)
+                                .font(render.followingFont)
                                 .foregroundStyle(Color(hex: palette.secondaryInk).opacity(0.42))
                                 .lineLimit(1)
                                 .padding(.top, 3)
@@ -352,8 +499,9 @@ private struct ClioMediumWidgetView: View {
 
                         Spacer(minLength: 5)
 
-                        ClioWidgetProgressBar(playheadMs: entry.playheadMs,
-                                              durationMs: entry.snapshot.durationMs,
+                        ClioWidgetProgressBar(progress: render.progress,
+                                              elapsedText: render.elapsedText,
+                                              durationText: render.durationText,
                                               palette: palette,
                                               compact: false)
                     }
@@ -361,12 +509,12 @@ private struct ClioMediumWidgetView: View {
                 }
             }
         }
-        .modifier(ClioWidgetChrome(palette: palette))
+        .modifier(ClioWidgetChrome(palette: palette, cover: render.cover))
     }
 
     private var cover: some View {
         Group {
-            if let data = ClioWidgetStore.loadCoverData(), let image = UIImage(data: data) {
+            if let image = render.cover {
                 Image(uiImage: image)
                     .resizable()
                     .scaledToFill()
@@ -412,31 +560,6 @@ private struct ClioMediumWidgetView: View {
             }
             Spacer(minLength: 0)
         }
-    }
-
-    private var karaokeLine: AttributedString {
-        guard let line = activeLine else {
-            return AttributedString("♪")
-        }
-        return ClioKaraokeText.build(line: line, timeMs: entry.playheadMs, palette: palette)
-    }
-
-    private var design: Font.Design {
-        switch palette.typeFace {
-        case .serif: return .serif
-        case .rounded: return .rounded
-        case .monospaced: return .monospaced
-        case .standard: return .default
-        }
-    }
-
-    private func lyricFont(size: CGFloat) -> Font {
-        .system(size: size, weight: palette.heavy ? .heavy : .semibold, design: design)
-    }
-
-    private func translationFont(size: CGFloat) -> Font {
-        let base = Font.system(size: size, weight: .medium, design: design)
-        return palette.italicSub ? base.italic() : base
     }
 }
 
@@ -543,15 +666,11 @@ private struct ClioWidgetControls: View {
 }
 
 private struct ClioWidgetProgressBar: View {
-    let playheadMs: Int64
-    let durationMs: Int64
+    let progress: Double
+    let elapsedText: String
+    let durationText: String
     let palette: ClioWidgetPalette
     let compact: Bool
-
-    private var progress: Double {
-        guard durationMs > 0 else { return 0 }
-        return max(0, min(1, Double(playheadMs) / Double(durationMs)))
-    }
 
     var body: some View {
         VStack(spacing: compact ? 3 : 4) {
@@ -570,35 +689,31 @@ private struct ClioWidgetProgressBar: View {
             .frame(height: compact ? 2.5 : 3)
             if !compact {
                 HStack {
-                    Text(timeText(playheadMs))
+                    Text(elapsedText)
                     Spacer()
-                    Text(timeText(durationMs))
+                    Text(durationText)
                 }
                 .font(.system(size: 8.5, weight: .medium, design: .monospaced))
                 .foregroundStyle(Color(hex: palette.secondaryInk).opacity(0.55))
             }
         }
     }
-
-    private func timeText(_ ms: Int64) -> String {
-        let total = max(0, Int(ms / 1000))
-        return String(format: "%d:%02d", total / 60, total % 60)
-    }
 }
 
 private struct ClioWidgetChrome: ViewModifier {
     let palette: ClioWidgetPalette
+    let cover: UIImage?
 
     func body(content: Content) -> some View {
         if #available(iOS 17.0, *) {
             content
                 .containerBackground(for: .widget) {
-                    ClioWidgetThemeBackground(palette: palette)
+                    ClioWidgetThemeBackground(palette: palette, cover: cover)
                 }
         } else {
             content
                 .padding(12)
-                .background(ClioWidgetThemeBackground(palette: palette))
+                .background(ClioWidgetThemeBackground(palette: palette, cover: cover))
         }
     }
 }
@@ -607,12 +722,12 @@ private struct ClioWidgetChrome: ViewModifier {
 
 struct ClioWidgetThemeBackground: View {
     let palette: ClioWidgetPalette
+    let cover: UIImage?
 
     var body: some View {
         GeometryReader { geo in
-            let coverImage = ClioWidgetStore.loadCoverData().flatMap { UIImage(data: $0) }
             ZStack {
-                if let coverImage {
+                if let coverImage = cover {
                     // 与 App 播放器一致：封面高斯模糊铺底，歌词主题只决定文字与高亮色。
                     Image(uiImage: coverImage)
                         .resizable()
