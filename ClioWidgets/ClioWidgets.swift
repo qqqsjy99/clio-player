@@ -104,7 +104,6 @@ struct ClioWidgetRenderData {
 
 struct ClioWidgetEntry: TimelineEntry {
     let date: Date
-    let snapshot: ClioWidgetSnapshot
     let playheadMs: Int64
     let render: ClioWidgetRenderData
 }
@@ -135,9 +134,13 @@ enum ClioWidgetImage {
 }
 
 enum ClioWidgetTimeline {
-    /// 硬上限 64 条：覆盖未来约 20 秒，播放中由 timeline reload 滚动窗口。
-    static let maxEntries = 64
-    static let windowMs: Int64 = 20_000
+    /// 一次时间线尽量覆盖整首剩余歌曲。WidgetKit 对 `.after` 重载有刷新预算，
+    /// 20 秒窗口 + 0.5 秒后重载会被系统拒绝，窗口用尽后小组件会停在最后一行。
+    /// 因此改为按词边界一次性生成到歌曲结束，不再依赖播放中的滚动重载。
+    /// 硬上限 720 条：逐词密度下通常可覆盖 3~5 分钟，且 entry 不再携带整份
+    /// snapshot，归档体积可控。超出上限时末尾再请求一次重载作为兜底。
+    static let maxEntries = 720
+    static let maxWindowMs: Int64 = 300_000
 
     static func entries(
         snapshot: ClioWidgetSnapshot,
@@ -145,9 +148,9 @@ enum ClioWidgetTimeline {
         family: WidgetFamily,
         cover: UIImage?
     ) -> [ClioWidgetEntry] {
-        let maxPlayhead = max(snapshot.durationMs, snapshot.lines.last?.endTimeMs ?? 0)
+        let songEnd = max(snapshot.durationMs, snapshot.lines.last?.endTimeMs ?? 0)
         var playhead = max(0, snapshot.playheadMs(at: now))
-        if maxPlayhead > 0 { playhead = min(playhead, maxPlayhead) }
+        if songEnd > 0 { playhead = min(playhead, songEnd) }
 
         func renderData(_ target: Int64) -> ClioWidgetRenderData {
             ClioWidgetRenderData.make(snapshot: snapshot, playheadMs: target, family: family, cover: cover)
@@ -155,10 +158,14 @@ enum ClioWidgetTimeline {
 
         // 暂停 / 无歌词：只给当前这一刻。
         guard snapshot.isPlaying, !snapshot.lines.isEmpty else {
-            return [ClioWidgetEntry(date: now, snapshot: snapshot, playheadMs: playhead, render: renderData(playhead))]
+            return [ClioWidgetEntry(date: now, playheadMs: playhead, render: renderData(playhead))]
         }
 
-        let horizon = playhead + windowMs
+        // 覆盖到歌曲结束；若歌曲异常长，最多看 maxWindowMs。
+        let horizon: Int64 = {
+            let end = songEnd > playhead ? songEnd : playhead + maxWindowMs
+            return min(end, playhead + maxWindowMs)
+        }()
         var targets: [Int64] = [playhead]
 
         // 只取有意义的边界：行首/行尾 + 每个词的 startMs。
@@ -169,7 +176,7 @@ enum ClioWidgetTimeline {
 
             if line.timeMs > playhead { targets.append(line.timeMs) }
             let lineEnd = line.endTimeMs
-            if lineEnd > playhead && lineEnd < horizon { targets.append(lineEnd) }
+            if lineEnd > playhead && lineEnd <= horizon { targets.append(lineEnd) }
 
             guard !line.words.isEmpty else { continue }
             for word in line.words {
@@ -192,7 +199,6 @@ enum ClioWidgetTimeline {
             lastDate = date
             return ClioWidgetEntry(
                 date: date,
-                snapshot: snapshot,
                 playheadMs: target,
                 render: renderData(target)
             )
@@ -205,7 +211,6 @@ struct ClioLyricProvider: TimelineProvider {
         let now = Date()
         return ClioWidgetEntry(
             date: now,
-            snapshot: .demo,
             playheadMs: 1200,
             render: .make(snapshot: .demo, playheadMs: 1200, family: context.family, cover: nil)
         )
@@ -227,7 +232,6 @@ struct ClioLyricProvider: TimelineProvider {
         let playhead = max(0, snapshot.playheadMs(at: now))
         completion(ClioWidgetEntry(
             date: now,
-            snapshot: snapshot,
             playheadMs: playhead,
             render: .make(snapshot: snapshot, playheadMs: playhead, family: context.family, cover: cover)
         ))
@@ -267,7 +271,7 @@ struct ClioLyricProvider: TimelineProvider {
             cover: nil
         )
         completion(Timeline(entries: [
-            ClioWidgetEntry(date: now, snapshot: .empty, playheadMs: 0, render: render)
+            ClioWidgetEntry(date: now, playheadMs: 0, render: render)
         ], policy: .after(now.addingTimeInterval(5))))
     }
 
@@ -282,12 +286,14 @@ struct ClioLyricProvider: TimelineProvider {
         let finished = snapshot.durationMs > 0 && snapshot.playheadMs(at: now) >= snapshot.durationMs - 500
         let policy: TimelineReloadPolicy
         if snapshot.isPlaying && !finished {
-            // 窗口用尽后立即滚动到下一段，保持逐字推进连续。
-            policy = .after(last.addingTimeInterval(0.5))
-        } else if finished {
-            policy = .after(now.addingTimeInterval(300))
+            // 时间线本身已覆盖到歌曲结束，正常播放无需中途重载。
+            // 仅在条目触顶（歌曲异常长）时，于窗口结束前 20 秒再请求一次，
+            // 作为系统仍愿意分配刷新预算时的兜底；即使被拒也不影响已排好的窗口。
+            let refresh = max(now.addingTimeInterval(1), last.addingTimeInterval(-20))
+            policy = .after(refresh)
         } else {
-            policy = .after(now.addingTimeInterval(60))
+            // 暂停 / 已播完：画面静止，交给 App 的状态变化触发重载即可。
+            policy = .after(now.addingTimeInterval(300))
         }
         return Timeline(entries: entries, policy: policy)
     }
