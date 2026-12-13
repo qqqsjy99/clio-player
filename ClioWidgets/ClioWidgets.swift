@@ -733,17 +733,18 @@ struct ClioKaraokeSegment: Identifiable {
         case sweeping(ClosedRange<Date>)
     }
 
-    let id: Int
+    let id: String
     let text: String
     let state: SweepState
 }
 
 struct ClioKaraokeVisualLine: Identifiable {
-    let id: Int
+    let id: String
     let segments: [ClioKaraokeSegment]
 }
 
 struct ClioKaraokeLayout {
+    let lineKey: String
     let font: Font
     let lines: [ClioKaraokeVisualLine]
 
@@ -777,11 +778,12 @@ struct ClioKaraokeLayout {
                                weight: heavy ? .heavy : .semibold,
                                design: ClioWidgetRenderData.fontDesign(for: typeFace))
         return ClioKaraokeLayout(
+            lineKey: "fallback",
             font: font,
             lines: [
                 ClioKaraokeVisualLine(
-                    id: 0,
-                    segments: [ClioKaraokeSegment(id: 0, text: "♪", state: .fallbackAccent)]
+                    id: "fallback_L0",
+                    segments: [ClioKaraokeSegment(id: "fallback_L0_S0", text: "♪", state: .fallbackAccent)]
                 )
             ]
         )
@@ -834,10 +836,15 @@ struct ClioKaraokeLayout {
         let swiftFont = Font.system(size: chosenFontSize,
                                     weight: heavy ? .heavy : .semibold,
                                     design: ClioWidgetRenderData.fontDesign(for: typeFace))
+        // 每句歌词赋予唯一身份，避免切行时 SwiftUI 复用上一行已 100% 满格的
+        // ProgressView 状态，导致新行未唱视觉行出现 100% -> 0% 的短暂回缩闪亮。
+        let lineKey = "\(snapshot.songId)_\(line.timeMs)_\(line.text.count)"
 
         let visualLines: [ClioKaraokeVisualLine] = wrappedLines.enumerated().compactMap { lineIdx, lineTokens in
+            let lineId = "\(lineKey)_L\(lineIdx)"
             let segments = buildSegments(
                 from: lineTokens,
+                lineId: lineId,
                 font: chosenFont,
                 snapshot: snapshot,
                 playheadMs: playheadMs,
@@ -846,13 +853,13 @@ struct ClioKaraokeLayout {
                 isPlaying: isPlaying
             )
             guard !segments.isEmpty else { return nil }
-            return ClioKaraokeVisualLine(id: lineIdx, segments: segments)
+            return ClioKaraokeVisualLine(id: lineId, segments: segments)
         }
 
         guard !visualLines.isEmpty else {
             return fallback(fontSize: baseFontSize, heavy: heavy, typeFace: typeFace)
         }
-        return ClioKaraokeLayout(font: swiftFont, lines: visualLines)
+        return ClioKaraokeLayout(lineKey: lineKey, font: swiftFont, lines: visualLines)
     }
 
     // MARK: Tokenization
@@ -1028,6 +1035,7 @@ struct ClioKaraokeLayout {
 
     private static func buildSegments(
         from lineTokens: [MeasuredToken],
+        lineId: String,
         font: UIFont,
         snapshot: ClioWidgetSnapshot,
         playheadMs: Int64,
@@ -1075,7 +1083,7 @@ struct ClioKaraokeLayout {
                 }
             }
 
-            return ClioKaraokeSegment(id: idx, text: text, state: state)
+            return ClioKaraokeSegment(id: "\(lineId)_S\(idx)", text: text, state: state)
         }
     }
 
@@ -1261,6 +1269,7 @@ private struct ClioKaraokeSegmentView: View {
                         .lineLimit(1)
                         .mask(alignment: .leading) {
                             ClioTimerSweepMask(interval: interval)
+                                .id(segment.id)
                         }
                 }
         }
@@ -1294,6 +1303,7 @@ private struct ClioKaraokeView: View {
                 .minimumScaleFactor(0.82)
             }
         }
+        .id(layout.lineKey)
         .shadow(color: Color(hex: palette.glow).opacity(compact ? 0.28 : 0.30),
                 radius: compact ? 6 : 7)
         .frame(maxWidth: .infinity, alignment: .leading)
