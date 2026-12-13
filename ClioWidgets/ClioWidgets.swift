@@ -81,17 +81,10 @@ struct ClioLyricProvider: TimelineProvider {
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<ClioWidgetEntry>) -> Void) {
         let now = Date()
-        let container = ClioWidgetShared.containerURL()
-        let loaded = ClioWidgetStore.load()
-        guard let snapshot = loaded, !snapshot.isEmpty else {
-            var diag = ClioWidgetSnapshot()
-            diag.songId = "diag"
-            diag.title = "c:\(container == nil ? "nil" : "ok") l:\(loaded == nil ? "nil" : "empty")"
-            diag.artist = container?.path ?? "no-container"
-            diag.durationMs = 60_000
+        guard let snapshot = ClioWidgetStore.load(), !snapshot.isEmpty else {
             completion(Timeline(entries: [
-                ClioWidgetEntry(date: now, snapshot: diag, playheadMs: 0)
-            ], policy: .after(now.addingTimeInterval(15))))
+                ClioWidgetEntry(date: now, snapshot: .empty, playheadMs: 0)
+            ], policy: .after(now.addingTimeInterval(60))))
             return
         }
         let entries = ClioWidgetTimeline.entries(snapshot: snapshot, now: now)

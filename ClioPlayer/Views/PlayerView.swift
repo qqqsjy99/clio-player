@@ -47,9 +47,7 @@ private struct PlayerContentStage: View {
     let onDragEnded: (CGFloat, CGFloat) -> Void
 
     @State private var showLyrics = false
-    @State private var showQueue = false
-    @State private var showActions = false
-    @State private var showLyricShare = false
+    @State private var activeSheet: PlayerSheet?
     @State private var isScrubbing = false
     @State private var scrubTimeMs: Double = 0
     @State private var hasDismissed = false
@@ -57,9 +55,15 @@ private struct PlayerContentStage: View {
     @State private var copiedLyricTip: String?
     @State private var controlsHiddenByImmerse = false
     @State private var autoImmerseTask: Task<Void, Never>?
-    @State private var showLyricsOptions = false
     @State private var lyricOffsetMs: Int64 = 0
     @Namespace private var lyricTransitionNS
+
+    /// 播放器同一时间只挂一个 sheet。之前并列 4 个 `.sheet` 时，
+    /// iOS 只会响应其中一部分，导致「歌词设置」点击后没有反应。
+    private enum PlayerSheet: String, Identifiable {
+        case queue, actions, lyricShare, lyricsOptions
+        var id: String { rawValue }
+    }
 
     var body: some View {
         let settings = appState.settings
@@ -214,25 +218,30 @@ private struct PlayerContentStage: View {
             UIApplication.shared.isIdleTimerDisabled = false
             autoImmerseTask?.cancel()
         }
-        .sheet(isPresented: $showQueue) { queueSheet }
-        .sheet(isPresented: $showActions) {
-            PlayerActionsSheet(song: song, onOpenLyricShare: {
-                showActions = false
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-                    showLyricShare = true
-                }
-            })
-            .environmentObject(appState)
-        }
-        .sheet(isPresented: $showLyricShare) {
-            LyricShareSheet(song: song, lyrics: appState.lyrics, accent: appState.effectiveAccentColor)
+        .sheet(item: $activeSheet) { sheet in
+            switch sheet {
+            case .queue:
+                queueSheet
+            case .actions:
+                PlayerActionsSheet(song: song, onOpenLyricShare: {
+                    activeSheet = nil
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                        activeSheet = .lyricShare
+                    }
+                })
                 .environmentObject(appState)
-        }
-        .sheet(isPresented: $showLyricsOptions) {
-            LyricsOptionsSheet(lyricOffsetMs: $lyricOffsetMs, song: song, onShare: {
-                showLyricShare = true
-            })
-            .environmentObject(appState)
+            case .lyricShare:
+                LyricShareSheet(song: song, lyrics: appState.lyrics, accent: appState.effectiveAccentColor)
+                    .environmentObject(appState)
+            case .lyricsOptions:
+                LyricsOptionsSheet(lyricOffsetMs: $lyricOffsetMs, song: song, onShare: {
+                    activeSheet = nil
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+                        activeSheet = .lyricShare
+                    }
+                })
+                .environmentObject(appState)
+            }
         }
         .alert("已复制歌词", isPresented: Binding(
             get: { copiedLyricTip != nil },
@@ -622,7 +631,7 @@ private struct PlayerContentStage: View {
                 Spacer()
 
                 Button {
-                    showActions = true
+                    activeSheet = .actions
                 } label: {
                     Image(systemName: "ellipsis")
                         .font(.title3.weight(.semibold))
@@ -717,7 +726,7 @@ private struct PlayerContentStage: View {
 
             if !controlsHiddenByImmerse {
                 Button {
-                    showLyricsOptions = true
+                    activeSheet = .lyricsOptions
                 } label: {
                     Image(systemName: "slider.horizontal.3")
                         .font(.subheadline.weight(.semibold))
@@ -970,7 +979,7 @@ private struct PlayerContentStage: View {
             Spacer()
 
             Button {
-                showQueue = true
+                activeSheet = .queue
             } label: {
                 Image(systemName: "list.bullet")
                     .font(.title3)
@@ -1013,7 +1022,7 @@ private struct PlayerContentStage: View {
                         Button {
                             ClioHaptics.medium()
                             appState.clearQueue()
-                            showQueue = false
+                            activeSheet = nil
                         } label: {
                             Image(systemName: "trash")
                                 .font(.system(size: 13, weight: .semibold))
@@ -1046,7 +1055,7 @@ private struct PlayerContentStage: View {
                                 Button {
                                     ClioHaptics.light()
                                     appState.playAt(index: idx)
-                                    showQueue = false
+                                    activeSheet = nil
                                 } label: {
                                     HStack(spacing: 12) {
                                         CoverArtworkView(urlString: item.artworkURL, size: 46, cornerRadius: 12)
