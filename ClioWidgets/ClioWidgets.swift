@@ -109,6 +109,31 @@ struct ClioWidgetEntry: TimelineEntry {
     let render: ClioWidgetRenderData
 }
 
+/// WidgetKit 会把 entry 里的图片一并归档，systemSmall 的上限约 1073×976 px。
+/// 历史版本写入的封面可能是 1080px，这里统一在 widget 侧再兜底缩小，
+/// 避免整条 timeline 因 imageTooLarge 归档失败而停留在旧空态。
+enum ClioWidgetImage {
+    static let maxPixel: CGFloat = 600
+
+    static func cover(from data: Data?) -> UIImage? {
+        guard let data, let image = UIImage(data: data) else { return nil }
+        let pixelW = max(1, image.size.width * image.scale)
+        let pixelH = max(1, image.size.height * image.scale)
+        let longest = max(pixelW, pixelH)
+        guard longest > maxPixel else { return image }
+
+        let ratio = maxPixel / longest
+        let target = CGSize(width: max(1, (pixelW * ratio).rounded()),
+                            height: max(1, (pixelH * ratio).rounded()))
+        let format = UIGraphicsImageRendererFormat.default()
+        format.scale = 1
+        let renderer = UIGraphicsImageRenderer(size: target, format: format)
+        return renderer.image { _ in
+            image.draw(in: CGRect(origin: .zero, size: target))
+        }
+    }
+}
+
 enum ClioWidgetTimeline {
     /// 硬上限 64 条：覆盖未来约 20 秒，播放中由 timeline reload 滚动窗口。
     static let maxEntries = 64
@@ -197,7 +222,7 @@ struct ClioLyricProvider: TimelineProvider {
             snapshot = .demo
         }
         let cover = snapshot.hasCover
-            ? ClioWidgetStore.loadCoverData().flatMap { UIImage(data: $0) }
+            ? ClioWidgetImage.cover(from: ClioWidgetStore.loadCoverData())
             : nil
         let playhead = max(0, snapshot.playheadMs(at: now))
         completion(ClioWidgetEntry(
@@ -222,7 +247,7 @@ struct ClioLyricProvider: TimelineProvider {
     ) {
         if let snapshot = ClioWidgetStore.load(), !snapshot.isEmpty || !snapshot.lines.isEmpty {
             let cover = snapshot.hasCover
-                ? ClioWidgetStore.loadCoverData().flatMap { UIImage(data: $0) }
+                ? ClioWidgetImage.cover(from: ClioWidgetStore.loadCoverData())
                 : nil
             completion(Self.timeline(for: snapshot, now: Date(), family: context.family, cover: cover))
             return

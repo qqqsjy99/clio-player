@@ -235,14 +235,20 @@ final class ClioWidgetBridge {
     }
 
     private static func widgetCoverJPEG(from image: UIImage) -> Data? {
-        let maxSide: CGFloat = 360
-        let w = max(1, image.size.width)
-        let h = max(1, image.size.height)
-        let scale = min(1, maxSide / max(w, h))
-        let size = CGSize(width: max(1, w * scale), height: max(1, h * scale))
-        let renderer = UIGraphicsImageRenderer(size: size)
+        // 按像素而非 point 计算：UIGraphicsImageRenderer 默认使用屏幕 scale(3x)，
+        // 360pt 的图会落成 1080px，超出 WidgetKit systemSmall 的归档上限
+        // (约 1073×976)，导致 2x2 timeline 归档失败并停留在旧空态。
+        let maxPixel: CGFloat = 360
+        let pixelW = max(1, image.size.width * image.scale)
+        let pixelH = max(1, image.size.height * image.scale)
+        let scale = min(1, maxPixel / max(pixelW, pixelH))
+        let pixelSize = CGSize(width: max(1, (pixelW * scale).rounded()),
+                               height: max(1, (pixelH * scale).rounded()))
+        let format = UIGraphicsImageRendererFormat.default()
+        format.scale = 1
+        let renderer = UIGraphicsImageRenderer(size: pixelSize, format: format)
         let resized = renderer.image { _ in
-            image.draw(in: CGRect(origin: .zero, size: size))
+            image.draw(in: CGRect(origin: .zero, size: pixelSize))
         }
         return resized.jpegData(compressionQuality: 0.82)
     }
