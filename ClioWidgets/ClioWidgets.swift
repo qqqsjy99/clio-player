@@ -5,9 +5,11 @@ import WidgetKit
 
 // MARK: - Entry
 
-/// 一个 entry 在生成阶段就把渲染需要的一切算好：色板、字体、配色后的逐字
-/// AttributedString、翻译/下一行文本、进度与封面图。View 的 body 只做拼接，
-/// 不再在每一帧里重算 CoreText / AttributedString / 读磁盘。
+/// 一个 entry 在生成阶段就把渲染需要的一切算好：色板、字体、预断行与节奏分段的
+/// 逐字扫光布局、翻译/下一行文本、实时进度区间与封面图。
+/// 播放态下每个 entry 对应一整行歌词，行内逐字推进由系统级原生
+/// `ProgressView(timerInterval:countsDown:)` 连续驱动，彻底突破 WidgetKit
+/// 静态 TimelineEntry 的亚秒级节流限制，同时把单条时间线 entry 数压低一个数量级。
 struct ClioWidgetRenderData {
     let palette: ClioWidgetPalette
     let hasContent: Bool
@@ -15,11 +17,14 @@ struct ClioWidgetRenderData {
     let artist: String
     let isPlaying: Bool
     let progress: Double
+    let songInterval: ClosedRange<Date>?
+    let liveElapsedInterval: ClosedRange<Date>?
+    let showsHours: Bool
     let elapsedText: String
     let durationText: String
     let translation: String?
     let followingText: String?
-    let karaoke: AttributedString
+    let karaokeLayout: ClioKaraokeLayout
     let cover: UIImage?
     /// 时间线级别只算一次的高斯模糊封面。所有 entry 共用同一张已模糊的图，
     /// 渲染时不再对每个 entry 执行 `.blur(radius:)`，避免 WidgetRenderer
@@ -28,14 +33,16 @@ struct ClioWidgetRenderData {
 
     let titleFont: Font
     let artistFont: Font
-    let lyricFont: Font
     let translationFont: Font
     let followingFont: Font
 
     static func make(
         snapshot: ClioWidgetSnapshot,
         playheadMs: Int64,
+        entryDate: Date,
+        now: Date,
         family: WidgetFamily,
+        displaySize: CGSize,
         cover: UIImage?,
         blurredCover: UIImage?
     ) -> ClioWidgetRenderData {
@@ -52,13 +59,33 @@ struct ClioWidgetRenderData {
             return text.isEmpty ? nil : text
         }()
 
-        let karaoke: AttributedString
+        let availableWidth = Self.lyricAvailableWidth(family: family, displaySize: displaySize)
+        let baseFontSize: CGFloat = compact ? 17.5 : 18.5
+        let minScale: CGFloat = compact ? 0.68 : 0.70
+        let maxLines = compact ? 3 : 2
+
+        let karaokeLayout: ClioKaraokeLayout
         if let activeLine {
-            karaoke = ClioKaraokeText.build(line: activeLine, timeMs: playheadMs, palette: palette)
+            karaokeLayout = ClioKaraokeLayout.build(
+                line: activeLine,
+                snapshot: snapshot,
+                playheadMs: playheadMs,
+                entryDate: entryDate,
+                now: now,
+                isPlaying: snapshot.isPlaying,
+                availableWidth: availableWidth,
+                maxLines: maxLines,
+                baseFontSize: baseFontSize,
+                minScaleFactor: minScale,
+                heavy: palette.heavy,
+                typeFace: palette.typeFace
+            )
         } else {
-            var fallback = AttributedString("♪")
-            fallback.foregroundColor = Color(hex: palette.secondaryAccent)
-            karaoke = fallback
+            karaokeLayout = ClioKaraokeLayout.fallback(
+                fontSize: baseFontSize,
+                heavy: palette.heavy,
+                typeFace: palette.typeFace
+            )
         }
 
         let translation = activeLine?.translation.flatMap { $0.isEmpty ? nil : $0 }
@@ -67,6 +94,28 @@ struct ClioWidgetRenderData {
             ? max(0, min(1, Double(playheadMs) / Double(duration)))
             : 0
 
+        let songInterval: ClosedRange<Date>?
+        let liveElapsedInterval: ClosedRange<Date>?
+        if snapshot.isPlaying && duration > 0 {
+            let startDate = ClioWidgetTimeline.wallDate(forPlayheadMs: 0, snapshot: snapshot, now: now)
+            let endDate = ClioWidgetTimeline.wallDate(forPlayheadMs: duration, snapshot: snapshot, now: now)
+            if endDate > startDate {
+                songInterval = startDate...endDate
+                // 仅在 1x 正常倍速下启用系统原生秒表文本，非 1x 倍速回退静态文本避免时钟漂移。
+                if abs(snapshot.playbackRate - 1.0) < 0.01 {
+                    liveElapsedInterval = startDate...endDate
+                } else {
+                    liveElapsedInterval = nil
+                }
+            } else {
+                songInterval = nil
+                liveElapsedInterval = nil
+            }
+        } else {
+            songInterval = nil
+            liveElapsedInterval = nil
+        }
+
         return ClioWidgetRenderData(
             palette: palette,
             hasContent: !snapshot.isEmpty || !snapshot.lines.isEmpty,
@@ -74,18 +123,18 @@ struct ClioWidgetRenderData {
             artist: snapshot.artist,
             isPlaying: snapshot.isPlaying,
             progress: progress,
+            songInterval: songInterval,
+            liveElapsedInterval: liveElapsedInterval,
+            showsHours: duration >= 3_600_000,
             elapsedText: timeText(playheadMs),
             durationText: timeText(duration),
             translation: translation,
             followingText: followingText,
-            karaoke: karaoke,
+            karaokeLayout: karaokeLayout,
             cover: cover,
             blurredCover: blurredCover,
             titleFont: .system(size: compact ? 12.5 : 13.5, weight: .semibold),
             artistFont: .system(size: compact ? 9.5 : 10, weight: .medium),
-            lyricFont: .system(size: compact ? 17.5 : 18.5,
-                              weight: palette.heavy ? .heavy : .semibold,
-                              design: design),
             translationFont: {
                 let base = Font.system(size: compact ? 9 : 9.5, weight: .medium, design: design)
                 return palette.italicSub ? base.italic() : base
@@ -94,7 +143,20 @@ struct ClioWidgetRenderData {
         )
     }
 
-    private static func fontDesign(for typeFace: ClioWidgetPalette.TypeFace) -> Font.Design {
+    static func lyricAvailableWidth(family: WidgetFamily, displaySize: CGSize) -> CGFloat {
+        let fallbackWidth: CGFloat = family == .systemSmall ? 158 : 338
+        let widgetWidth = displaySize.width > 1 ? displaySize.width : fallbackWidth
+        // iOS 17+ containerBackground 默认左右系统边距共约 32pt；额外留出少量安全余量避免意外二次折行。
+        let systemHorizontalMargins: CGFloat = 32
+        if family == .systemSmall {
+            return max(84, widgetWidth - systemHorizontalMargins - 4)
+        } else {
+            // 4x2 左侧封面 88pt + HStack 间距 13pt
+            return max(120, widgetWidth - systemHorizontalMargins - 88 - 13)
+        }
+    }
+
+    static func fontDesign(for typeFace: ClioWidgetPalette.TypeFace) -> Font.Design {
         switch typeFace {
         case .serif: return .serif
         case .rounded: return .rounded
@@ -177,19 +239,30 @@ enum ClioWidgetImage {
 }
 
 enum ClioWidgetTimeline {
-    /// WidgetKit 对 `.after` 重载有刷新预算，因此时间线要自带足够长的逐字窗口；
-    /// 但逐字 entry 比逐词密得多，一条时间线也不能无限增长（归档体积与系统限制）。
-    /// 折中：每次生成未来 150 秒的逐字 entry，硬上限 720 条，窗口用尽前安排一次
-    /// 兜底重载滚动到下个窗口。即使重载被系统拒绝，150 秒窗口本身也足以覆盖
-    /// 连续 2 分钟以上的播放，不会像旧版 20 秒窗口那样很快停更。
-    static let maxEntries = 720
-    static let horizonMs: Int64 = 150_000
+    /// 播放态下，行内逐字扫光交由系统原生 `ProgressView(timerInterval:countsDown:)`
+    /// 在 Render Server 侧连续插值，不再为每个字拆静态 entry；因此时间线只需在
+    /// 歌词切行时生成 1 条 entry：
+    /// - 相邻 entry 间隔自然落在 2~5 秒，彻底避开 WidgetKit / chronod 对亚秒级静态 entry 的节流跳字；
+    /// - 单条时间线 entry 数量从 ~720 条压降到 ~40~80 条，归档耗时与内存开销同步大幅降低；
+    /// - 300 秒窗口 + 180 条上限可一次性覆盖绝大多数完整歌曲。
+    static let maxEntries = 180
+    static let horizonMs: Int64 = 300_000
     static let reloadLeadMs: Int64 = 15_000
+
+    /// 将歌曲时间轴上的毫秒位置精确映射为墙钟 Date（允许返回早于 now 的过去时刻，
+    /// 供 `ProgressView(timerInterval:)` 在词段或歌曲中途准确衔接当前百分比）。
+    static func wallDate(forPlayheadMs targetMs: Int64, snapshot: ClioWidgetSnapshot, now: Date) -> Date {
+        let rate = max(0.01, snapshot.playbackRate)
+        let current = snapshot.playheadMs(at: now)
+        let delta = Double(targetMs - current) / 1000.0 / rate
+        return now.addingTimeInterval(delta)
+    }
 
     static func entries(
         snapshot: ClioWidgetSnapshot,
         now: Date,
         family: WidgetFamily,
+        displaySize: CGSize,
         cover: UIImage?,
         blurredCover: UIImage?
     ) -> [ClioWidgetEntry] {
@@ -197,73 +270,48 @@ enum ClioWidgetTimeline {
         var playhead = max(0, snapshot.playheadMs(at: now))
         if songEnd > 0 { playhead = min(playhead, songEnd) }
 
-        func renderData(_ target: Int64) -> ClioWidgetRenderData {
-            ClioWidgetRenderData.make(snapshot: snapshot, playheadMs: target,
-                                      family: family, cover: cover, blurredCover: blurredCover)
+        func renderData(_ target: Int64, entryDate: Date) -> ClioWidgetRenderData {
+            ClioWidgetRenderData.make(snapshot: snapshot,
+                                      playheadMs: target,
+                                      entryDate: entryDate,
+                                      now: now,
+                                      family: family,
+                                      displaySize: displaySize,
+                                      cover: cover,
+                                      blurredCover: blurredCover)
         }
 
-        // 暂停 / 无歌词：只给当前这一刻。
+        // 暂停 / 无歌词：只给当前这一刻（静态定格在当前精确进度）。
         guard snapshot.isPlaying, !snapshot.lines.isEmpty else {
-            return [ClioWidgetEntry(date: now, playheadMs: playhead, render: renderData(playhead))]
+            return [ClioWidgetEntry(date: now, playheadMs: playhead, render: renderData(playhead, entryDate: now))]
         }
 
-        // 最多看未来 150 秒；歌曲剩余不足 150 秒时只排到歌曲结束。
+        // 最多覆盖未来 300 秒；歌曲剩余不足 300 秒时排到歌曲结束。
         let horizon: Int64 = {
             let end = songEnd > playhead ? songEnd : playhead + horizonMs
             return min(end, playhead + horizonMs)
         }()
+
         var candidates: [Int64] = [playhead]
-
-        // 逐字边界：把每个 word 的 duration 按字符数均分，第 i 个字在
-        // startMs + i * duration / chars.count 点亮。这样渲染侧每个 entry
-        // 最多只会多亮一个字，不会出现 2~3 个字一起跳的情况。
-        // 只有 LRC（words 为空）的行按整行 duration 均分到字符。
-        func addCharacters(startMs: Int64, durationMs: Int64, text: String) {
-            let count = text.count
-            guard count > 1 else { return }
-            let duration = max(1, durationMs)
-            for i in 1..<count {
-                // 向上取整，保证 entry 时间点与 filledCount 的整数判定完全一致：
-                // 若用整数除法截断，边界点可能比真正点亮时刻早 1ms，最后一个字
-                // 会等不到 entry 而拖到下一个词才亮。
-                let numerator = duration * Int64(i) + Int64(count) - 1
-                let t = startMs + numerator / Int64(count)
-                if t > playhead && t <= horizon { candidates.append(t) }
-            }
-        }
-
         for line in snapshot.lines {
-            if line.endTimeMs <= playhead { continue }
+            if line.timeMs <= playhead { continue }
             if line.timeMs > horizon { break }
-
-            if line.timeMs > playhead { candidates.append(line.timeMs) }
-            let lineEnd = line.endTimeMs
-            if lineEnd > playhead && lineEnd <= horizon { candidates.append(lineEnd) }
-
-            if line.words.isEmpty {
-                addCharacters(startMs: line.timeMs,
-                              durationMs: line.endTimeMs - line.timeMs,
-                              text: line.text)
-                continue
-            }
-
-            for word in line.words {
-                let start = word.startMs
-                if start > playhead && start <= horizon { candidates.append(start) }
-                addCharacters(startMs: start, durationMs: word.durationMs, text: word.text)
-            }
+            candidates.append(line.timeMs)
+        }
+        if songEnd > playhead && songEnd <= horizon {
+            candidates.append(songEnd)
         }
 
-        // 去掉“渲染结果看起来完全没变”的时间点（例如只多点亮了一个空格）。
-        // 既能压缩 entry 数量，也不会牺牲任何可见的逐字推进。
+        // 去重排序，同时过滤掉同一时刻/同一活跃行的冗余切点（保留起点与曲末终态）。
         let ordered = Array(Set(candidates)).sorted()
         var targets: [Int64] = []
-        var lastState: [Int]?
+        var lastLineIndex: Int?
         for target in ordered {
-            let state = ClioKaraokeText.visibleState(snapshot: snapshot, timeMs: target)
-            if state != lastState {
+            let lineIndex = snapshot.activeLineIndex(at: target)
+            let isBoundary = target == playhead || (songEnd > playhead && target == songEnd)
+            if isBoundary || lineIndex != lastLineIndex {
                 targets.append(target)
-                lastState = state
+                lastLineIndex = lineIndex
             }
         }
 
@@ -276,7 +324,7 @@ enum ClioWidgetTimeline {
             return ClioWidgetEntry(
                 date: date,
                 playheadMs: target,
-                render: renderData(target)
+                render: renderData(target, entryDate: date)
             )
         }
     }
@@ -288,7 +336,8 @@ struct ClioLyricProvider: TimelineProvider {
         return ClioWidgetEntry(
             date: now,
             playheadMs: 1200,
-            render: .make(snapshot: .demo, playheadMs: 1200, family: context.family,
+            render: .make(snapshot: .demo, playheadMs: 1200, entryDate: now, now: now,
+                          family: context.family, displaySize: context.displaySize,
                           cover: nil, blurredCover: nil)
         )
     }
@@ -311,7 +360,8 @@ struct ClioLyricProvider: TimelineProvider {
         completion(ClioWidgetEntry(
             date: now,
             playheadMs: playhead,
-            render: .make(snapshot: snapshot, playheadMs: playhead, family: context.family,
+            render: .make(snapshot: snapshot, playheadMs: playhead, entryDate: now, now: now,
+                          family: context.family, displaySize: context.displaySize,
                           cover: cover, blurredCover: blurredCover)
         ))
     }
@@ -334,7 +384,8 @@ struct ClioLyricProvider: TimelineProvider {
                 : nil
             // 模糊封面只算这一次，整条时间线共享；每个 entry 只重绘文字层。
             let blurredCover = cover.flatMap { ClioWidgetImage.blurredCover($0) }
-            completion(Self.timeline(for: snapshot, now: Date(), family: context.family,
+            completion(Self.timeline(for: snapshot, now: Date(),
+                                     family: context.family, displaySize: context.displaySize,
                                      cover: cover, blurredCover: blurredCover))
             return
         }
@@ -349,7 +400,10 @@ struct ClioLyricProvider: TimelineProvider {
         let render = ClioWidgetRenderData.make(
             snapshot: .empty,
             playheadMs: 0,
+            entryDate: now,
+            now: now,
             family: context.family,
+            displaySize: context.displaySize,
             cover: nil,
             blurredCover: nil
         )
@@ -362,17 +416,19 @@ struct ClioLyricProvider: TimelineProvider {
         for snapshot: ClioWidgetSnapshot,
         now: Date,
         family: WidgetFamily,
+        displaySize: CGSize,
         cover: UIImage?,
         blurredCover: UIImage?
     ) -> Timeline<ClioWidgetEntry> {
-        let entries = ClioWidgetTimeline.entries(snapshot: snapshot, now: now, family: family,
+        let entries = ClioWidgetTimeline.entries(snapshot: snapshot, now: now,
+                                                 family: family, displaySize: displaySize,
                                                  cover: cover, blurredCover: blurredCover)
         let last = entries.last?.date ?? now
         let finished = snapshot.durationMs > 0 && snapshot.playheadMs(at: now) >= snapshot.durationMs - 500
         let policy: TimelineReloadPolicy
         if snapshot.isPlaying && !finished {
-            // 时间线覆盖到歌曲结束就无需重载；否则（150 秒窗口用完或 720 条触顶）
-            // 在窗口结束前 15 秒请求一次兜底重载，把逐字窗口滚到下一段。
+            // 时间线覆盖到歌曲结束就无需重载；否则（超长歌曲 300 秒窗口用完或 180 行触顶）
+            // 在窗口结束前 15 秒请求一次兜底重载滚动到下一段。
             let songEnd = max(snapshot.durationMs, snapshot.lines.last?.endTimeMs ?? 0)
             let playhead = snapshot.playheadMs(at: now)
             let horizonEnd = min(songEnd > playhead ? songEnd : playhead + ClioWidgetTimeline.horizonMs,
@@ -380,11 +436,9 @@ struct ClioLyricProvider: TimelineProvider {
             let lastPlayhead = entries.last?.playheadMs ?? playhead
             let reachedHorizon = lastPlayhead >= horizonEnd - 1_500
             let coversRestOfSong = songEnd > playhead && reachedHorizon && horizonEnd >= songEnd
-            // 未来没有逐字变化（间奏、尾奏或无歌词）时不必频繁重载，交给 App 的
-            // 状态变化触发即可。
+            // 未来没有切行变化（间奏、尾奏或无歌词）时不必频繁重载，交给 App 状态变化触发即可。
             let hasFutureChanges = lastPlayhead > playhead + 500
             if coversRestOfSong || !hasFutureChanges {
-                // 已排到歌曲结束 / 未来无变化；后续切歌、暂停会由 App 主动触发重载。
                 policy = .after(now.addingTimeInterval(300))
             } else {
                 let refresh = max(now.addingTimeInterval(30),
@@ -494,13 +548,9 @@ private struct ClioSmallWidgetView: View {
 
                 Spacer(minLength: 6)
 
-                Text(render.karaoke)
-                    .font(render.lyricFont)
-                    .lineLimit(3)
-                    .minimumScaleFactor(0.68)
-                    .multilineTextAlignment(.leading)
-                    .shadow(color: Color(hex: palette.glow).opacity(0.28), radius: 6)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                ClioKaraokeView(layout: render.karaokeLayout,
+                                palette: palette,
+                                compact: true)
 
                 if let translation = render.translation {
                     Text(translation)
@@ -513,6 +563,9 @@ private struct ClioSmallWidgetView: View {
                 Spacer(minLength: 5)
 
                 ClioWidgetProgressBar(progress: render.progress,
+                                      songInterval: render.songInterval,
+                                      liveElapsedInterval: render.liveElapsedInterval,
+                                      showsHours: render.showsHours,
                                       elapsedText: render.elapsedText,
                                       durationText: render.durationText,
                                       palette: palette,
@@ -577,13 +630,9 @@ private struct ClioMediumWidgetView: View {
 
                         Spacer(minLength: 6)
 
-                        Text(render.karaoke)
-                            .font(render.lyricFont)
-                            .lineLimit(2)
-                            .minimumScaleFactor(0.7)
-                            .multilineTextAlignment(.leading)
-                            .shadow(color: Color(hex: palette.glow).opacity(0.30), radius: 7)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                        ClioKaraokeView(layout: render.karaokeLayout,
+                                        palette: palette,
+                                        compact: false)
 
                         if let translation = render.translation {
                             Text(translation)
@@ -602,6 +651,9 @@ private struct ClioMediumWidgetView: View {
                         Spacer(minLength: 5)
 
                         ClioWidgetProgressBar(progress: render.progress,
+                                              songInterval: render.songInterval,
+                                              liveElapsedInterval: render.liveElapsedInterval,
+                                              showsHours: render.showsHours,
                                               elapsedText: render.elapsedText,
                                               durationText: render.durationText,
                                               palette: palette,
@@ -667,107 +719,584 @@ private struct ClioMediumWidgetView: View {
     }
 }
 
-// MARK: - Karaoke
+// MARK: - Karaoke Continuous Sweep Engine
 
-enum ClioKaraokeText {
-    static func build(line: ClioWidgetLyricLine, timeMs: Int64, palette: ClioWidgetPalette) -> AttributedString {
-        let ink = Color(hex: palette.ink).opacity(0.40)
-        let sung = Color(hex: palette.accent)
-        let secondary = Color(hex: palette.secondaryAccent)
+/// 视觉行内的一个连续扫光段：包含纯文本与对应的点亮状态。
+/// 在播放态下，由 `ProgressView(timerInterval:countsDown:)` 驱动该段的水平遮罩宽度
+/// 随系统时钟连续推进，彻底突破 WidgetKit 静态 TimelineEntry 的刷新频率上限。
+struct ClioKaraokeSegment: Identifiable {
+    enum SweepState {
+        case unlit
+        case lit
+        case fallbackAccent
+        case staticPartial(CGFloat)
+        case sweeping(ClosedRange<Date>)
+    }
 
-        func colored(_ text: String, filled: Int) -> AttributedString {
-            let chars = Array(text)
-            guard !chars.isEmpty else { return AttributedString() }
-            let count = max(0, min(chars.count, filled))
-            var out = AttributedString()
-            if count > 0 {
-                var part = AttributedString(String(chars[0..<count]))
-                part.foregroundColor = sung
-                out += part
-            }
-            if count < chars.count {
-                var part = AttributedString(String(chars[count..<chars.count]))
-                part.foregroundColor = ink
-                out += part
-            }
-            return out
+    let id: Int
+    let text: String
+    let state: SweepState
+}
+
+struct ClioKaraokeVisualLine: Identifiable {
+    let id: Int
+    let segments: [ClioKaraokeSegment]
+}
+
+struct ClioKaraokeLayout {
+    let font: Font
+    let lines: [ClioKaraokeVisualLine]
+
+    private struct TimedToken {
+        let text: String
+        let startMs: Int64
+        let endMs: Int64
+        let isWhitespace: Bool
+    }
+
+    private struct MeasuredToken {
+        let token: TimedToken
+        let width: CGFloat
+    }
+
+    /// 单个扫光段内允许的最大线性节奏偏差（毫秒）；超出则自然拆段以贴合拖长音或变速。
+    private static let maxLinearErrorMs: Double = 100
+    /// 相邻 token 间超过该停顿阈值时断开，避免在休止符期间误滑。
+    private static let maxGapMs: Int64 = 120
+    /// 每条视觉行最多分段数，兼顾逐字节奏精度与 WidgetKit 归档轻量度。
+    private static let maxSegmentsPerLine = 8
+    /// 每个扫光段的最小墙钟时长（秒），防止 ClosedRange 零长度或极短区间异常。
+    private static let minSweepDurationSec: TimeInterval = 0.08
+
+    static func fallback(
+        fontSize: CGFloat,
+        heavy: Bool,
+        typeFace: ClioWidgetPalette.TypeFace
+    ) -> ClioKaraokeLayout {
+        let font = Font.system(size: fontSize,
+                               weight: heavy ? .heavy : .semibold,
+                               design: ClioWidgetRenderData.fontDesign(for: typeFace))
+        return ClioKaraokeLayout(
+            font: font,
+            lines: [
+                ClioKaraokeVisualLine(
+                    id: 0,
+                    segments: [ClioKaraokeSegment(id: 0, text: "♪", state: .fallbackAccent)]
+                )
+            ]
+        )
+    }
+
+    static func build(
+        line: ClioWidgetLyricLine,
+        snapshot: ClioWidgetSnapshot,
+        playheadMs: Int64,
+        entryDate: Date,
+        now: Date,
+        isPlaying: Bool,
+        availableWidth: CGFloat,
+        maxLines: Int,
+        baseFontSize: CGFloat,
+        minScaleFactor: CGFloat,
+        heavy: Bool,
+        typeFace: ClioWidgetPalette.TypeFace
+    ) -> ClioKaraokeLayout {
+        let tokens = tokenize(line: line)
+        guard !tokens.isEmpty else {
+            return fallback(fontSize: baseFontSize, heavy: heavy, typeFace: typeFace)
         }
 
-        var result = AttributedString()
+        // 从原字号开始尝试预断行；若超过最大视觉行数则逐级缩小字号，
+        // 让同一句歌词所有视觉行保持一致字号且尽量完整呈现。
+        let maxWidth = max(60, availableWidth - 4)
+        let candidateScales: [CGFloat] = [1.0, 0.92, 0.85, 0.78, 0.72, minScaleFactor]
+            .filter { $0 >= minScaleFactor - 0.001 }
+        var chosenFontSize = baseFontSize * minScaleFactor
+        var chosenFont = uiFont(size: chosenFontSize, heavy: heavy, typeFace: typeFace)
+        var wrappedLines: [[MeasuredToken]] = []
+
+        for scale in candidateScales {
+            let size = (baseFontSize * scale * 2).rounded() / 2
+            let font = uiFont(size: size, heavy: heavy, typeFace: typeFace)
+            let wrapped = wrap(tokens: tokens, font: font, maxWidth: maxWidth)
+            chosenFontSize = size
+            chosenFont = font
+            wrappedLines = wrapped
+            if wrapped.count <= maxLines {
+                break
+            }
+        }
+
+        if wrappedLines.count > maxLines {
+            wrappedLines = truncate(lines: wrappedLines, maxLines: maxLines, font: chosenFont, maxWidth: maxWidth)
+        }
+
+        let swiftFont = Font.system(size: chosenFontSize,
+                                    weight: heavy ? .heavy : .semibold,
+                                    design: ClioWidgetRenderData.fontDesign(for: typeFace))
+
+        let visualLines: [ClioKaraokeVisualLine] = wrappedLines.enumerated().compactMap { lineIdx, lineTokens in
+            let segments = buildSegments(
+                from: lineTokens,
+                font: chosenFont,
+                snapshot: snapshot,
+                playheadMs: playheadMs,
+                entryDate: entryDate,
+                now: now,
+                isPlaying: isPlaying
+            )
+            guard !segments.isEmpty else { return nil }
+            return ClioKaraokeVisualLine(id: lineIdx, segments: segments)
+        }
+
+        guard !visualLines.isEmpty else {
+            return fallback(fontSize: baseFontSize, heavy: heavy, typeFace: typeFace)
+        }
+        return ClioKaraokeLayout(font: swiftFont, lines: visualLines)
+    }
+
+    // MARK: Tokenization
+
+    private static func tokenize(line: ClioWidgetLyricLine) -> [TimedToken] {
+        var raw: [TimedToken] = []
         if line.words.isEmpty {
-            // 只有整行 LRC 时，按整行 duration 把字均分开。
-            let filled = filledCount(charCount: line.text.count,
-                                     startMs: line.timeMs,
-                                     durationMs: line.endTimeMs - line.timeMs,
-                                     timeMs: timeMs)
-            result = colored(line.text, filled: filled)
+            let lineDuration = max(200, line.endTimeMs - line.timeMs)
+            raw = splitText(line.text, startMs: line.timeMs, durationMs: lineDuration)
         } else {
             for word in line.words {
-                let filled = filledCount(charCount: word.text.count,
-                                         startMs: word.startMs,
-                                         durationMs: word.durationMs,
-                                         timeMs: timeMs)
-                result += colored(word.text, filled: filled)
+                guard !word.text.isEmpty else { continue }
+                raw.append(contentsOf: splitText(word.text,
+                                                 startMs: word.startMs,
+                                                 durationMs: max(40, word.durationMs)))
             }
-            // 极少数歌词的 words 拼接与整行文本略有差异时，用整行文本兜底。
-            if result.characters.isEmpty {
-                result = colored(line.text, filled: 0)
+            if raw.isEmpty {
+                let lineDuration = max(200, line.endTimeMs - line.timeMs)
+                raw = splitText(line.text, startMs: line.timeMs, durationMs: lineDuration)
             }
         }
-        if result.characters.isEmpty {
-            var fallback = AttributedString("♪")
-            fallback.foregroundColor = secondary
-            result = fallback
+
+        // 去掉首尾纯空白 token，避免视觉行起点偏位。
+        while raw.first?.isWhitespace == true { raw.removeFirst() }
+        while raw.last?.isWhitespace == true { raw.removeLast() }
+
+        // 单调化清洗：保证每个 token 都有正时长，防止脏时间戳导致范围倒置。
+        var sanitized: [TimedToken] = []
+        sanitized.reserveCapacity(raw.count)
+        var lastStart: Int64 = 0
+        for item in raw {
+            let start = max(lastStart, max(0, item.startMs))
+            let end = max(start + 60, item.endMs)
+            sanitized.append(TimedToken(text: item.text,
+                                        startMs: start,
+                                        endMs: end,
+                                        isWhitespace: item.isWhitespace))
+            lastStart = start
         }
+        return sanitized
+    }
+
+    /// 把词或整行拆成原子排版单元：连续 ASCII 单词保持完整（不在英文词中间断行），
+    /// CJK 字符按单字拆分并按字符长度占比均分时长。
+    private static func splitText(_ text: String, startMs: Int64, durationMs: Int64) -> [TimedToken] {
+        let chars = Array(text)
+        guard !chars.isEmpty else { return [] }
+        let totalChars = chars.count
+        let safeDuration = max(60, durationMs)
+
+        // 先按字符类别分原子组：空白 / ASCII 词 / 单字
+        var groups: [(text: String, charCount: Int, isWhitespace: Bool)] = []
+        var i = 0
+        while i < totalChars {
+            let ch = chars[i]
+            if ch.isWhitespace {
+                var j = i + 1
+                while j < totalChars && chars[j].isWhitespace { j += 1 }
+                groups.append((String(chars[i..<j]), j - i, true))
+                i = j
+            } else if isASCIIWordChar(ch) {
+                var j = i + 1
+                while j < totalChars && isASCIIWordChar(chars[j]) { j += 1 }
+                groups.append((String(chars[i..<j]), j - i, false))
+                i = j
+            } else {
+                groups.append((String(ch), 1, false))
+                i += 1
+            }
+        }
+
+        var tokens: [TimedToken] = []
+        tokens.reserveCapacity(groups.count)
+        var cursor = 0
+        for group in groups {
+            let segStart = startMs + (safeDuration * Int64(cursor)) / Int64(totalChars)
+            cursor += group.charCount
+            let segEnd = startMs + (safeDuration * Int64(cursor)) / Int64(totalChars)
+            tokens.append(TimedToken(text: group.text,
+                                     startMs: segStart,
+                                     endMs: max(segStart + 40, segEnd),
+                                     isWhitespace: group.isWhitespace))
+        }
+        return tokens
+    }
+
+    private static func isASCIIWordChar(_ ch: Character) -> Bool {
+        guard ch.isASCII else { return false }
+        return ch.isLetter || ch.isNumber || ch == "'" || ch == "-"
+    }
+
+    // MARK: Wrapping
+
+    private static func uiFont(size: CGFloat, heavy: Bool, typeFace: ClioWidgetPalette.TypeFace) -> UIFont {
+        let weight: UIFont.Weight = heavy ? .heavy : .semibold
+        let base = UIFont.systemFont(ofSize: size, weight: weight)
+        let design: UIFontDescriptor.SystemDesign
+        switch typeFace {
+        case .standard: design = .default
+        case .serif: design = .serif
+        case .rounded: design = .rounded
+        case .monospaced: design = .monospaced
+        }
+        if let descriptor = base.fontDescriptor.withDesign(design) {
+            return UIFont(descriptor: descriptor, size: size)
+        }
+        return base
+    }
+
+    private static func measureWidth(_ text: String, font: UIFont) -> CGFloat {
+        guard !text.isEmpty else { return 0 }
+        return ceil((text as NSString).size(withAttributes: [.font: font]).width)
+    }
+
+    private static func wrap(tokens: [TimedToken], font: UIFont, maxWidth: CGFloat) -> [[MeasuredToken]] {
+        var result: [[MeasuredToken]] = []
+        var current: [MeasuredToken] = []
+        var currentText = ""
+
+        for token in tokens {
+            if current.isEmpty && token.isWhitespace {
+                continue
+            }
+            let candidateText = currentText + token.text
+            let candidateWidth = measureWidth(candidateText, font: font)
+            if !current.isEmpty && candidateWidth > maxWidth {
+                while current.last?.token.isWhitespace == true { current.removeLast() }
+                if !current.isEmpty { result.append(current) }
+                current = []
+                currentText = ""
+                if token.isWhitespace { continue }
+            }
+            let w = measureWidth(token.text, font: font)
+            current.append(MeasuredToken(token: token, width: max(1, w)))
+            currentText += token.text
+        }
+        while current.last?.token.isWhitespace == true { current.removeLast() }
+        if !current.isEmpty { result.append(current) }
         return result
     }
 
-    /// 与渲染完全一致的字级进度：第 i 个字在 `startMs + i * duration / charCount`
-    /// 点亮，因此 t == startMs 时第一个字已经点亮，t 到达 duration 时整词点亮。
-    static func filledCount(charCount: Int, startMs: Int64, durationMs: Int64, timeMs: Int64) -> Int {
-        guard charCount > 0 else { return 0 }
-        let elapsed = timeMs - startMs
-        guard elapsed >= 0 else { return 0 }
-        let duration = max(1, durationMs)
-        let index = Int((elapsed * Int64(charCount)) / duration)
-        return min(charCount, max(0, index) + 1)
+    private static func truncate(
+        lines: [[MeasuredToken]],
+        maxLines: Int,
+        font: UIFont,
+        maxWidth: CGFloat
+    ) -> [[MeasuredToken]] {
+        guard lines.count > maxLines, maxLines > 0 else { return lines }
+        var kept = Array(lines.prefix(maxLines))
+        let ellipsisWidth = measureWidth("…", font: font)
+        var lastLine = kept[maxLines - 1]
+        let tailEndMs = lines.last?.last?.token.endMs ?? lastLine.last?.token.endMs ?? 0
+        while lastLine.count > 1 {
+            let text = lastLine.map(\.token.text).joined()
+            if measureWidth(text, font: font) + ellipsisWidth <= maxWidth {
+                break
+            }
+            lastLine.removeLast()
+        }
+        let ellipsisStartMs = lastLine.last?.token.endMs ?? 0
+        let ellipsisToken = TimedToken(
+            text: "…",
+            startMs: ellipsisStartMs,
+            endMs: max(ellipsisStartMs + 60, tailEndMs),
+            isWhitespace: false
+        )
+        lastLine.append(MeasuredToken(token: ellipsisToken, width: max(1, ellipsisWidth)))
+        kept[maxLines - 1] = lastLine
+        return kept
     }
 
-    /// 时间线去重用的“可见状态”：只看当前行每个 word 已经点亮的非空白字数。
-    /// 只点亮空格/标点空白不会改变画面，因此可以跳过对应的 entry。
-    /// 用数组而不是哈希，避免理论上极低概率的哈希碰撞吞掉一个逐字推进。
-    static func visibleState(snapshot: ClioWidgetSnapshot, timeMs: Int64) -> [Int] {
-        guard let index = snapshot.activeLineIndex(at: timeMs),
-              snapshot.lines.indices.contains(index) else {
-            return [-1]
+    // MARK: Piecewise-Linear Segment Merging
+
+    private static func buildSegments(
+        from lineTokens: [MeasuredToken],
+        font: UIFont,
+        snapshot: ClioWidgetSnapshot,
+        playheadMs: Int64,
+        entryDate: Date,
+        now: Date,
+        isPlaying: Bool
+    ) -> [ClioKaraokeSegment] {
+        guard !lineTokens.isEmpty else { return [] }
+
+        // 先用严格误差阈值合并；若单行段数过多（极端长句），逐步放宽阈值控制总段数。
+        var groups = mergeGroups(lineTokens, maxErrorMs: maxLinearErrorMs, maxGapMs: maxGapMs)
+        if groups.count > maxSegmentsPerLine {
+            groups = mergeGroups(lineTokens, maxErrorMs: 220, maxGapMs: 260)
         }
-        var state = [index]
-        let line = snapshot.lines[index]
-        if line.words.isEmpty {
-            let filled = filledCount(charCount: line.text.count,
-                                     startMs: line.timeMs,
-                                     durationMs: line.endTimeMs - line.timeMs,
-                                     timeMs: timeMs)
-            state.append(visibleCount(text: line.text, filled: filled))
-        } else {
-            state.reserveCapacity(line.words.count + 1)
-            for word in line.words {
-                let filled = filledCount(charCount: word.text.count,
-                                         startMs: word.startMs,
-                                         durationMs: word.durationMs,
-                                         timeMs: timeMs)
-                state.append(visibleCount(text: word.text, filled: filled))
+        if groups.count > maxSegmentsPerLine {
+            groups = mergeToCap(groups, cap: maxSegmentsPerLine)
+        }
+
+        return groups.enumerated().map { idx, group in
+            let text = group.map(\.token.text).joined()
+            let segStartMs = group.first?.token.startMs ?? playheadMs
+            let segEndMs = max(segStartMs + 60, group.last?.token.endMs ?? (segStartMs + 60))
+
+            let state: ClioKaraokeSegment.SweepState
+            if !isPlaying {
+                // 暂停态：静态精确停在当前百分比，不会继续往前走。
+                if playheadMs <= segStartMs {
+                    state = .unlit
+                } else if playheadMs >= segEndMs {
+                    state = .lit
+                } else {
+                    let frac = CGFloat(playheadMs - segStartMs) / CGFloat(max(1, segEndMs - segStartMs))
+                    state = .staticPartial(min(1, max(0, frac)))
+                }
+            } else {
+                // 播放态：已唱完的段直接纯高亮渲染（零 ProgressView 开销）；
+                // 正在唱或尚未唱到的段交由系统级 ProgressView(timerInterval:) 连续扫光。
+                let startDate = ClioWidgetTimeline.wallDate(forPlayheadMs: segStartMs, snapshot: snapshot, now: now)
+                let rawEndDate = ClioWidgetTimeline.wallDate(forPlayheadMs: segEndMs, snapshot: snapshot, now: now)
+                let endDate = max(rawEndDate, startDate.addingTimeInterval(minSweepDurationSec))
+                if endDate <= entryDate {
+                    state = .lit
+                } else {
+                    state = .sweeping(startDate...endDate)
+                }
+            }
+
+            return ClioKaraokeSegment(id: idx, text: text, state: state)
+        }
+    }
+
+    private static func mergeGroups(
+        _ tokens: [MeasuredToken],
+        maxErrorMs: Double,
+        maxGapMs: Int64
+    ) -> [[MeasuredToken]] {
+        var groups: [[MeasuredToken]] = []
+        var current: [MeasuredToken] = []
+
+        for item in tokens {
+            if current.isEmpty {
+                current = [item]
+                continue
+            }
+            let candidate = current + [item]
+            if canMerge(candidate, maxErrorMs: maxErrorMs, maxGapMs: maxGapMs) {
+                current = candidate
+            } else {
+                groups.append(current)
+                current = [item]
             }
         }
-        return state
+        if !current.isEmpty {
+            groups.append(current)
+        }
+        return groups
     }
 
-    private static func visibleCount(text: String, filled: Int) -> Int {
-        let chars = Array(text)
-        let count = max(0, min(chars.count, filled))
-        var visible = 0
-        for char in chars[0..<count] where !char.isWhitespace { visible += 1 }
-        return visible
+    private static func canMerge(
+        _ candidate: [MeasuredToken],
+        maxErrorMs: Double,
+        maxGapMs: Int64
+    ) -> Bool {
+        guard candidate.count > 1 else { return true }
+        // 检查相邻非空白 token 之间是否有明显停顿 gap。
+        for i in 1..<candidate.count {
+            let prev = candidate[i - 1].token
+            let curr = candidate[i].token
+            if !prev.isWhitespace && !curr.isWhitespace {
+                if curr.startMs - prev.endMs > maxGapMs {
+                    return false
+                }
+            }
+        }
+
+        let totalWidth = candidate.reduce(CGFloat(0)) { $0 + $1.width }
+        guard totalWidth > 0 else { return true }
+        let segStart = Double(candidate.first!.token.startMs)
+        let segEnd = Double(max(candidate.first!.token.startMs + 60, candidate.last!.token.endMs))
+        let segSpan = max(1, segEnd - segStart)
+
+        var x: CGFloat = 0
+        for item in candidate {
+            let xStart = x
+            let xEnd = x + item.width
+            x = xEnd
+            if item.token.isWhitespace { continue }
+
+            let predStart = segStart + segSpan * Double(xStart / totalWidth)
+            let predEnd = segStart + segSpan * Double(xEnd / totalWidth)
+            if abs(predStart - Double(item.token.startMs)) > maxErrorMs { return false }
+            if abs(predEnd - Double(item.token.endMs)) > maxErrorMs { return false }
+        }
+        return true
+    }
+
+    private static func mergeToCap(_ groups: [[MeasuredToken]], cap: Int) -> [[MeasuredToken]] {
+        guard groups.count > cap, cap > 0 else { return groups }
+        var out = groups
+        while out.count > cap {
+            // 优先合并总时长最短的相邻两段，尽量保留长音/慢词的独立扫光区间。
+            var bestIdx = 0
+            var bestSpan = Int64.max
+            for i in 0..<(out.count - 1) {
+                let start = out[i].first?.token.startMs ?? 0
+                let end = out[i + 1].last?.token.endMs ?? start
+                let span = end - start
+                if span < bestSpan {
+                    bestSpan = span
+                    bestIdx = i
+                }
+            }
+            out[bestIdx].append(contentsOf: out[bestIdx + 1])
+            out.remove(at: bestIdx + 1)
+        }
+        return out
+    }
+}
+
+/// 利用系统原生 `ProgressView(timerInterval:countsDown:)` 生成纯 Alpha 水平扫光遮罩。
+/// 底层黑板 + dark colorScheme + 白色 tint + 亮度/对比度二值化 + luminanceToAlpha，
+/// 将原生线性进度条的半透明灰色 track 彻底清零为 alpha=0，已填充区保持 alpha=1，
+/// 且完全保留 WidgetKit Render Server 侧的时间连续插值能力。
+private struct ClioTimerSweepMask: View {
+    let interval: ClosedRange<Date>
+
+    var body: some View {
+        ZStack {
+            Color.black
+            ProgressView(
+                timerInterval: interval,
+                countsDown: false,
+                label: { EmptyView() },
+                currentValueLabel: { EmptyView() }
+            )
+            .progressViewStyle(.linear)
+            .labelsHidden()
+            .tint(.white)
+            .frame(maxWidth: .infinity)
+            // 原生线性 ProgressView 高度仅约 4pt，纵向拉伸覆盖整行歌词高度，
+            // 同时由于仅截取胶囊中心极窄纵带，左右扫光边缘近乎垂直（误差 < 0.1pt）。
+            .scaleEffect(x: 1, y: 20, anchor: .center)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .clipped()
+        .colorScheme(.dark)
+        .compositingGroup()
+        .brightness(-0.35)
+        .contrast(16)
+        .luminanceToAlpha()
+    }
+}
+
+private struct ClioKaraokeSegmentView: View {
+    let segment: ClioKaraokeSegment
+    let font: Font
+    let unlitColor: Color
+    let litColor: Color
+    let fallbackColor: Color
+
+    var body: some View {
+        switch segment.state {
+        case .unlit:
+            Text(segment.text)
+                .font(font)
+                .foregroundStyle(unlitColor)
+                .lineLimit(1)
+
+        case .lit:
+            Text(segment.text)
+                .font(font)
+                .foregroundStyle(litColor)
+                .lineLimit(1)
+
+        case .fallbackAccent:
+            Text(segment.text)
+                .font(font)
+                .foregroundStyle(fallbackColor)
+                .lineLimit(1)
+
+        case .staticPartial(let fraction):
+            Text(segment.text)
+                .font(font)
+                .foregroundStyle(unlitColor)
+                .lineLimit(1)
+                .overlay(alignment: .leading) {
+                    Text(segment.text)
+                        .font(font)
+                        .foregroundStyle(litColor)
+                        .lineLimit(1)
+                        .mask(alignment: .leading) {
+                            GeometryReader { geo in
+                                HStack(spacing: 0) {
+                                    Rectangle()
+                                        .frame(width: geo.size.width * fraction)
+                                    Spacer(minLength: 0)
+                                }
+                            }
+                        }
+                }
+
+        case .sweeping(let interval):
+            Text(segment.text)
+                .font(font)
+                .foregroundStyle(unlitColor)
+                .lineLimit(1)
+                .overlay(alignment: .leading) {
+                    Text(segment.text)
+                        .font(font)
+                        .foregroundStyle(litColor)
+                        .lineLimit(1)
+                        .mask(alignment: .leading) {
+                            ClioTimerSweepMask(interval: interval)
+                        }
+                }
+        }
+    }
+}
+
+private struct ClioKaraokeView: View {
+    let layout: ClioKaraokeLayout
+    let palette: ClioWidgetPalette
+    let compact: Bool
+
+    var body: some View {
+        let unlit = Color(hex: palette.ink).opacity(0.40)
+        let lit = Color(hex: palette.accent)
+        let fallback = Color(hex: palette.secondaryAccent)
+
+        VStack(alignment: .leading, spacing: compact ? 2 : 3) {
+            ForEach(layout.lines) { line in
+                HStack(spacing: 0) {
+                    ForEach(line.segments) { segment in
+                        ClioKaraokeSegmentView(
+                            segment: segment,
+                            font: layout.font,
+                            unlitColor: unlit,
+                            litColor: lit,
+                            fallbackColor: fallback
+                        )
+                    }
+                }
+                .lineLimit(1)
+                .minimumScaleFactor(0.82)
+            }
+        }
+        .shadow(color: Color(hex: palette.glow).opacity(compact ? 0.28 : 0.30),
+                radius: compact ? 6 : 7)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -824,6 +1353,9 @@ private struct ClioWidgetControls: View {
 
 private struct ClioWidgetProgressBar: View {
     let progress: Double
+    let songInterval: ClosedRange<Date>?
+    let liveElapsedInterval: ClosedRange<Date>?
+    let showsHours: Bool
     let elapsedText: String
     let durationText: String
     let palette: ClioWidgetPalette
@@ -831,24 +1363,49 @@ private struct ClioWidgetProgressBar: View {
 
     var body: some View {
         VStack(spacing: compact ? 3 : 4) {
-            GeometryReader { geo in
-                ZStack(alignment: .leading) {
-                    Capsule()
-                        .fill(Color(hex: palette.ink).opacity(0.16))
+            ZStack(alignment: .leading) {
+                Capsule()
+                    .fill(Color(hex: palette.ink).opacity(0.16))
+
+                if let songInterval {
                     Capsule()
                         .fill(LinearGradient(colors: [
                             Color(hex: palette.accent),
                             Color(hex: palette.secondaryAccent)
                         ], startPoint: .leading, endPoint: .trailing))
-                        .frame(width: max(2, geo.size.width * progress))
+                        .mask(alignment: .leading) {
+                            ClioTimerSweepMask(interval: songInterval)
+                        }
+                } else {
+                    GeometryReader { geo in
+                        Capsule()
+                            .fill(LinearGradient(colors: [
+                                Color(hex: palette.accent),
+                                Color(hex: palette.secondaryAccent)
+                            ], startPoint: .leading, endPoint: .trailing))
+                            .frame(width: max(2, geo.size.width * progress))
+                    }
                 }
             }
             .frame(height: compact ? 2.5 : 3)
             if !compact {
                 HStack {
-                    Text(elapsedText)
-                    Spacer()
+                    if let liveElapsedInterval {
+                        Text(timerInterval: liveElapsedInterval,
+                             pauseTime: nil,
+                             countsDown: false,
+                             showsHours: showsHours)
+                            .monospacedDigit()
+                            .lineLimit(1)
+                            .multilineTextAlignment(.leading)
+                    } else {
+                        Text(elapsedText)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 4)
                     Text(durationText)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                 }
                 .font(.system(size: 8.5, weight: .medium, design: .monospaced))
                 .foregroundStyle(Color(hex: palette.secondaryInk).opacity(0.55))
