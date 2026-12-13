@@ -368,7 +368,7 @@ private struct PlayerPageContainer: View, Equatable {
     let onDragEnded: (CGFloat, CGFloat) -> Void
     let hideHeroCover: Bool
     let coordinateSpaceOrigin: CGPoint
-    let onCoverFrameChange: (CGRect, CGFloat) -> Void
+    let onCoverFrameChange: (CGRect, CGFloat, Bool) -> Void
 
     static func == (lhs: PlayerPageContainer, rhs: PlayerPageContainer) -> Bool {
         lhs.appState === rhs.appState
@@ -436,8 +436,8 @@ private struct PlayerOverlayHost: View {
                     onDragEnded: handleDragEnded,
                     hideHeroCover: usesMorph && overlayVisible,
                     coordinateSpaceOrigin: hostOrigin,
-                    onCoverFrameChange: { frame, radius in
-                        morph.updateFullCoverFrame(frame, cornerRadius: radius)
+                    onCoverFrameChange: { frame, radius, immersive in
+                        morph.updateFullCoverFrame(frame, cornerRadius: radius, immersive: immersive)
                     }
                 )
                 .equatable()
@@ -452,7 +452,8 @@ private struct PlayerOverlayHost: View {
                         globalFrame: coverFrame,
                         hostOrigin: hostOrigin,
                         cornerRadius: morph.interpolatedCornerRadius,
-                        progress: morph.progress
+                        progress: morph.progress,
+                        immersive: morph.fullCoverIsImmersive
                     )
                     .allowsHitTesting(false)
                     .zIndex(1)
@@ -639,15 +640,25 @@ private struct MorphingCoverView: View {
     let hostOrigin: CGPoint
     let cornerRadius: CGFloat
     let progress: CGFloat
+    /// 目标锚点是否为沉浸式封面的铺满画布。为 true 时，封面在收尾阶段
+    /// 逐帧淡入与沉浸层完全相同的上下渐变遮罩，交接帧两层像素级重合。
+    let immersive: Bool
 
     var body: some View {
         let localX = globalFrame.midX - hostOrigin.x
         let localY = globalFrame.midY - hostOrigin.y
         let radius = max(0, cornerRadius)
+        // 只有最后 22% 行程才把边缘渐变拉起来：前半段仍是完整的方形封面，
+        // 收尾时渐变越强，越接近静止态的沉浸式封面。
+        let immersiveFade: Double = {
+            guard immersive else { return 0 }
+            let t = max(0, min(1, (Double(progress) - 0.78) / 0.22))
+            return t * t * (3 - 2 * t)
+        }()
 
         ClioRemoteImage(
             urlString: urlString,
-            contentMode: keepAspect ? .fit : .fill
+            contentMode: immersive ? .fill : (keepAspect ? .fit : .fill)
         ) {
             ZStack {
                 Color.secondary.opacity(0.35)
@@ -657,14 +668,37 @@ private struct MorphingCoverView: View {
             }
         }
         .frame(width: max(1, globalFrame.width), height: max(1, globalFrame.height))
-        .background(keepAspect ? Color.black.opacity(0.08) : Color.clear)
+        .background(immersive ? Color.clear : (keepAspect ? Color.black.opacity(0.08) : Color.clear))
         .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: radius, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.07), lineWidth: 0.5)
+                .strokeBorder(
+                    Color.primary.opacity(0.07 * (1 - immersiveFade)),
+                    lineWidth: 0.5
+                )
         )
+        .mask {
+            // 收尾时把遮罩收敛到沉浸封面「完全不透明」的中段（13% ~ 54%），
+            // 上下渐变区完全交给下面那层原生沉浸封面。
+            //
+            // 不能在末帧保留与原生层相同的半透明渐变：两层同图叠乘会让渐变区
+            // 变亮/变浓，撤掉上层时就会闪一道割裂色带。用 1 / 0 二元遮罩时，
+            // 中段两层都是全不透明同像素、上下段上层完全透明，交接像素级重合。
+            LinearGradient(
+                stops: [
+                    .init(color: .white.opacity(1 - immersiveFade), location: 0.0),
+                    .init(color: .white.opacity(1 - immersiveFade), location: 0.129),
+                    .init(color: .white, location: 0.131),
+                    .init(color: .white, location: 0.539),
+                    .init(color: .white.opacity(1 - immersiveFade), location: 0.541),
+                    .init(color: .white.opacity(1 - immersiveFade), location: 1.0)
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+        }
         .shadow(
-            color: .black.opacity(0.10 + 0.24 * Double(progress)),
+            color: .black.opacity((0.10 + 0.24 * Double(progress)) * (1 - immersiveFade)),
             radius: 4 + 22 * progress,
             y: 6 + 8 * progress
         )
