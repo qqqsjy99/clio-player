@@ -566,22 +566,28 @@ private struct PlayerOverlayHost: View {
                 overlayVisible = true
                 morph.beginCollapsing()
             }
-            animate(morphSpring, {
-                morph.setProgress(0)
-            }, completion: {
-                finishClose()
-            })
+            // 等这一帧先以「底栏恢复不透明 + 形变封面恰好盖住 Hero」提交，
+            // 下一帧再启动弹簧，确保迷你条的出现不被打包进收起动画里二次淡入。
+            DispatchQueue.main.async {
+                animate(morphSpring, {
+                    morph.setProgress(0)
+                }, completion: {
+                    finishClose()
+                })
+            }
         } else {
             var tx = Transaction()
             tx.disablesAnimations = true
             withTransaction(tx) {
                 morph.beginCollapsing()
             }
-            withAnimation(morphSpring) {
-                fallbackOffset = max(UIScreen.main.bounds.height, UIScreen.main.bounds.width) + 120
-            }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.75) {
-                finishClose()
+            DispatchQueue.main.async {
+                withAnimation(morphSpring) {
+                    fallbackOffset = max(UIScreen.main.bounds.height, UIScreen.main.bounds.width) + 120
+                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.75) {
+                    finishClose()
+                }
             }
         }
     }
