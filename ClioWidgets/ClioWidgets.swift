@@ -229,8 +229,8 @@ struct ClioLyricProvider: TimelineProvider {
         }
 
         if attempt == 0 {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
-                self?.loadTimeline(context: context, now: now, attempt: 1, completion: completion)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
+                self.loadTimeline(context: context, now: now, attempt: 1, completion: completion)
             }
             return
         }
