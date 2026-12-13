@@ -17,21 +17,38 @@ import QuartzCore
 ///
 /// 这个对象只保存轻量的进度与几何，绝不持有 AppState / 播放队列，
 /// 避免展开动画期间触发业务层的大对象重算。
-final class PlayerMorphModel: ObservableObject {
-    /// 0 = 底栏迷你态，1 = 全屏态。由 PlayerSurfaceHost 在拖拽 / 弹簧动画中更新。
-    @Published private(set) var progress: CGFloat = 0
+/// 高频形变进度独立容器：仅由 `PlayerSurfaceHost` 与播放页内的 3 个轻量叶子 modifier 订阅。
+/// 与 `PlayerMorphModel` 的低频展示状态（`isPresenting`）彻底解耦，确保 120fps 展开/收起期间
+/// 底栏迷你播放器 (`ClioMiniPlayerBar` / `NativeAppleMusicAccessoryBar`) 零重绘，且卡片裁切与内部封面
+/// 严格同帧步进，消除 Combine 转发延迟与量化跳阶。
+final class MorphProgressState: ObservableObject {
+    @Published var progress: CGFloat = 0
 
-    /// 是否正在展示全屏播放页（底栏根据它淡出）。
+    init(initial: CGFloat = 0) {
+        self.progress = initial
+    }
+}
+
+final class PlayerMorphModel: ObservableObject {
+    /// 高频进度（0 = 底栏迷你态，1 = 全屏态），独立发布，不惊动底栏。
+    let progressState = MorphProgressState(initial: 0)
+
+    /// 便捷读写当前进度（同步写入 `progressState.progress`）。
+    var progress: CGFloat {
+        progressState.progress
+    }
+
+    /// 是否正在展示全屏播放页（底栏根据它隐藏/恢复）。
     @Published private(set) var isPresenting: Bool = false
 
     /// 迷你条整条胶囊（玻璃底）在全局坐标中的 frame 与圆角。
-    /// 卡片展开的起点就是这一整条，而不是其中的封面小图。
-    @Published private(set) var miniBarFrame: CGRect?
-    @Published private(set) var miniBarCornerRadius: CGFloat = 26
+    /// 非 @Published：只在宿主展开瞬间读取，避免滚动或布局期间触发底栏重绘。
+    private(set) var miniBarFrame: CGRect?
+    private(set) var miniBarCornerRadius: CGFloat = 26
 
     /// 迷你条封面在全局坐标中的 frame 与圆角（形变封面的起点）。
-    @Published private(set) var miniCoverFrame: CGRect?
-    @Published private(set) var miniCoverCornerRadius: CGFloat = 12
+    private(set) var miniCoverFrame: CGRect?
+    private(set) var miniCoverCornerRadius: CGFloat = 12
 
     var hasMiniAnchor: Bool {
         guard let bar = miniBarFrame, let cover = miniCoverFrame else { return false }
@@ -88,8 +105,8 @@ final class PlayerMorphModel: ObservableObject {
         // 验收慢放：clioMorphSlowMo = 响应时间倍率（2.0 ≈ 2 秒收敛）。
         springResponse = 0.44 * currentSlowMoMultiplier()
         springCompletion = completion
-        if abs(springTarget - springStart) < 0.0005 && abs(springStartVelocity) < 0.02 {
-            progress = springTarget
+        if abs(springTarget - springStart) < 0.0003 && abs(springStartVelocity) < 0.015 {
+            progressState.progress = springTarget
             springVelocity = 0
             let done = springCompletion
             springCompletion = nil
@@ -138,9 +155,12 @@ final class PlayerMorphModel: ObservableObject {
         let raw = springTarget + y
         let clamped = max(0, min(1, raw))
         springVelocity = v
-        let settled = (abs(clamped - springTarget) < 0.0005 && abs(v) < 0.015 && t > springResponse * 0.4)
-            || t > springResponse * 3.0
-        progress = settled ? springTarget : clamped
+        let settled = (abs(clamped - springTarget) < 0.0003 && abs(v) < 0.01 && t > springResponse * 0.4)
+            || t > springResponse * 3.2
+        let nextProgress = settled ? springTarget : clamped
+        if abs(nextProgress - progressState.progress) > 0.0001 || settled {
+            progressState.progress = nextProgress
+        }
         if settled {
             // 先取出完成回调再 stopAnimation()，避免回调被提前清成 nil！
             let done = springCompletion
@@ -168,7 +188,7 @@ final class PlayerMorphModel: ObservableObject {
     /// 避免首帧闪一下全屏。
     func prepareForPresentation() {
         stopAnimation()
-        progress = 0
+        progressState.progress = 0
     }
 
     /// 全屏表面真正出现后调用。
@@ -205,8 +225,8 @@ final class PlayerMorphModel: ObservableObject {
             springVelocity = 0
         }
         lastSetProgressTime = now
-        guard abs(clamped - progress) > 0.0005 || clamped == 0 || clamped == 1 else { return }
-        progress = clamped
+        guard abs(clamped - progress) > 0.0003 || clamped == 0 || clamped == 1 else { return }
+        progressState.progress = clamped
     }
 
     // MARK: - 锚点

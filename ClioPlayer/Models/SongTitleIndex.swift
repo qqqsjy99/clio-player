@@ -10,15 +10,28 @@ enum SongTitleIndex {
         UnicodeScalar(65 + offset).map(String.init)
     } + ["#"]
 
+    /// 缓存标题转写后的排序键，避免长列表排序与重绘期间反复触发 ICU CFStringTransform。
+    private static let sortKeyCache: NSCache<NSString, NSString> = {
+        let c = NSCache<NSString, NSString>()
+        c.countLimit = 4096
+        return c
+    }()
+
     static func letterRank(_ letter: String) -> Int {
         letters.firstIndex(of: letter) ?? (letters.count - 1)
     }
 
     /// 将标题转写为用于排序的拉丁字符串（保留空格，统一大写）。
     static func sortKey(for title: String) -> String {
-        latinTranscription(title)
+        let cacheKey = title as NSString
+        if let hit = sortKeyCache.object(forKey: cacheKey) {
+            return hit as String
+        }
+        let key = latinTranscription(title)
             .folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "en_US_POSIX"))
             .trimmingCharacters(in: .whitespacesAndNewlines)
+        sortKeyCache.setObject(key as NSString, forKey: cacheKey)
+        return key
     }
 
     /// 标题所属的索引字母；A-Z 之外返回 “#”。

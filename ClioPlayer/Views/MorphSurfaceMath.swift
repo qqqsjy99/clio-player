@@ -25,17 +25,17 @@ func clioSmoothstep(_ edge0: CGFloat, _ edge1: CGFloat, _ x: CGFloat) -> CGFloat
     return t * t * (3 - 2 * t)
 }
 
-/// 卡片圆角：前半程保持迷你条的圆角，后半程用 smoothstep 平滑收敛到 0。
-/// 刻意不在最后一帧 snap 成直角——末端导数为 0，到位时不会「啪」地变硬。
+/// 卡片圆角：前半程保持迷你条的圆角，后半程用 smoothstep 连续收敛到 0（直到 p=1.0 导数为 0），
+/// 避免在卡片顶部尚未到达屏幕顶缘前（旧 0.96 截断）提前变成硬直角。
 func clioCardCornerRadius(mini: CGFloat, progress: CGFloat) -> CGFloat {
     let p = clioClamp01(progress)
-    return max(0, mini) * (1 - clioSmoothstep(0.45, 0.96, p))
+    return max(0, mini) * (1 - clioSmoothstep(0.42, 1.0, p))
 }
 
-/// 封面圆角：从迷你条小圆角平滑插值到全屏圆角（Apple Music 风格卡片圆角，不收成 0 直角）。
+/// 封面圆角：从迷你条小圆角全程平滑插值到全屏圆角（Apple Music 风格卡片圆角，无末段突变）。
 func clioCoverCornerRadius(mini: CGFloat, resting: CGFloat, progress: CGFloat) -> CGFloat {
     let p = clioClamp01(progress)
-    return clioLerp(max(0, mini), max(0, resting), clioSmoothstep(0.12, 0.88, p))
+    return clioLerp(max(0, mini), max(0, resting), clioSmoothstep(0.08, 0.94, p))
 }
 
 /// 全屏内容分段淡入：progress < 0.34 时完全不显示（迷你条内容接管），

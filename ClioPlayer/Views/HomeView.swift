@@ -491,7 +491,7 @@ struct HomeView: View {
             .padding(.horizontal, 18)
 
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 12) {
+                LazyHStack(spacing: 12) {
                     ForEach(appState.qqCharts) { chart in
                         Button {
                             selectedPlaylist = chart
@@ -786,7 +786,7 @@ struct HomeView: View {
                 .padding(.horizontal, 18)
 
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(alignment: .top, spacing: 14) {
+                    LazyHStack(alignment: .top, spacing: 14) {
                         ForEach(albums) { album in
                             Button {
                                 selectedAlbum = album
@@ -843,7 +843,7 @@ struct HomeView: View {
             Array(songs[start..<min(start + 3, songs.count)])
         }
         return ScrollView(.horizontal, showsIndicators: false) {
-            HStack(alignment: .top, spacing: 20) {
+            LazyHStack(alignment: .top, spacing: 20) {
                 ForEach(Array(chunks.enumerated()), id: \.offset) { colIdx, column in
                     VStack(spacing: 0) {
                         ForEach(Array(column.enumerated()), id: \.element.id) { rowIdx, song in
@@ -928,7 +928,7 @@ struct HomeView: View {
     /// 横向歌单卡片行，供网易云推荐歌单 / QQ 推荐歌单 / QQ 热门歌单复用。
     private func playlistCardsRow(_ playlists: [CloudPlaylist]) -> some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 15) {
+            LazyHStack(spacing: 15) {
                 ForEach(playlists) { playlist in
                     Button {
                         selectedPlaylist = playlist
@@ -985,7 +985,7 @@ struct HomeView: View {
             .padding(.horizontal, 18)
 
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 14) {
+                LazyHStack(spacing: 14) {
                     ForEach(Array(appState.cloudCharts.enumerated()), id: \.element.id) { idx, chart in
                         chartThreeTrackCard(chart: chart, idx: idx)
                     }
@@ -1124,7 +1124,7 @@ struct HomeView: View {
 
             if !rotated.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 14) {
+                    LazyHStack(spacing: 14) {
                         ForEach(Array(rotated.enumerated()), id: \.element.id) { idx, song in
                             Button {
                                 appState.play(songs: rotated, startIndex: idx)
@@ -1551,13 +1551,13 @@ private struct HomeBannerCarouselView: View {
                         let banner = entry.banner
                         switch slot {
                         case 3:
+                            // 去除后景堆叠卡片的实时 .blur() 与多层阴影，改用轻度暗化与缩放景深，消除首页滚动掉帧。
                             bannerCardView(banner, width: cardW, height: cardH)
-                                .blur(radius: blur2Base)
+                                .overlay(Color.black.opacity(0.18).clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous)))
                                 .scaleEffect(scale2Base)
                                 .rotationEffect(.degrees(Double(rot2Base)))
                                 .offset(x: tx2Base, y: ty2Base)
                                 .opacity(alpha2Base * effectivePromote)
-                                .shadow(color: .black.opacity(0.08), radius: 3, y: 2)
                                 .zIndex(0)
                         case 2:
                             let rot2 = lerp(rot2Base, rot1Base, effectivePromote)
@@ -1565,14 +1565,13 @@ private struct HomeBannerCarouselView: View {
                             let ty2 = lerp(ty2Base, ty1Base, effectivePromote)
                             let sc2 = lerp(scale2Base, scale1Base, effectivePromote)
                             let al2 = lerp(alpha2Base, alpha1Base, effectivePromote)
-                            let bl2 = lerp(blur2Base, blur1Base, effectivePromote)
+                            let dim2 = lerp(0.16, 0.08, effectivePromote)
                             bannerCardView(banner, width: cardW, height: cardH)
-                                .blur(radius: bl2 > 0.1 ? bl2 : 0)
+                                .overlay(Color.black.opacity(dim2).clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous)))
                                 .scaleEffect(sc2)
                                 .rotationEffect(.degrees(Double(rot2)))
                                 .offset(x: tx2, y: ty2)
                                 .opacity(al2)
-                                .shadow(color: .black.opacity(0.10), radius: lerp(4, 6, effectivePromote), y: 3)
                                 .zIndex(1)
                         case 1:
                             let rot1 = lerp(rot1Base, 0, effectivePromote)
@@ -1580,14 +1579,13 @@ private struct HomeBannerCarouselView: View {
                             let ty1 = lerp(ty1Base, 0, effectivePromote)
                             let sc1 = lerp(scale1Base, 1.0, effectivePromote)
                             let al1 = lerp(alpha1Base, 1.0, effectivePromote)
-                            let bl1 = lerp(blur1Base, 0, effectivePromote)
+                            let dim1 = lerp(0.08, 0.0, effectivePromote)
                             bannerCardView(banner, width: cardW, height: cardH)
-                                .blur(radius: bl1 > 0.1 ? bl1 : 0)
+                                .overlay(Color.black.opacity(dim1).clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous)))
                                 .scaleEffect(sc1)
                                 .rotationEffect(.degrees(Double(rot1)))
                                 .offset(x: tx1, y: ty1)
                                 .opacity(al1)
-                                .shadow(color: .black.opacity(0.14), radius: lerp(6, 8, effectivePromote), y: 4)
                                 .zIndex(2)
                         default:
                             let activeScale = 1.0 + 0.012 * dragFan
@@ -1596,7 +1594,7 @@ private struct HomeBannerCarouselView: View {
                                 .rotationEffect(.degrees(Double(dragRatio * 5.5)))
                                 .offset(x: dragX, y: -7 * dragFan)
                                 .opacity(1.0 - abs(dragRatio) * 0.14)
-                                .shadow(color: .black.opacity(0.16), radius: 2 + 4 * peek + 6 * dragFan, y: 4)
+                                .shadow(color: .black.opacity(0.14), radius: 8, y: 4)
                                 .zIndex(3)
                                 .onTapGesture {
                                     if !isDragging && !isTransitioning && abs(dragX) < 6 {
@@ -1706,7 +1704,7 @@ private struct HomeBannerCarouselView: View {
 
     private func bannerCardView(_ banner: CloudBanner, width: CGFloat, height: CGFloat) -> some View {
         ZStack(alignment: .bottomTrailing) {
-            ClioRemoteImage(urlString: banner.imageURL, contentMode: .fill) {
+            ClioRemoteImage(urlString: banner.imageURL, contentMode: .fill, tier: .card) {
                 Color.secondary.opacity(0.14)
             }
             .frame(width: width, height: height)

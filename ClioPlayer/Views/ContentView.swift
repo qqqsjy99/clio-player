@@ -1,10 +1,13 @@
 import Combine
+import CoreImage
+import ImageIO
 import SwiftUI
 import UIKit
 
 struct ContentView: View {
     @EnvironmentObject var appState: AppState
     @State private var selectedTab = 0
+    @State private var visitedTabs: Set<Int> = [0]
     @State private var searchOpen = false
     @State private var showSettings = false
     @State private var showFullPlayer = false
@@ -46,6 +49,9 @@ struct ContentView: View {
             }
             .environment(\.clioLandscapeWide, landscape)
             .environment(\.clioAdaptIrregularCovers, appState.settings.adaptIrregularCovers)
+            .onChange(of: selectedTab) { newTab in
+                visitedTabs.insert(newTab)
+            }
             .onChange(of: appState.settings.cloudDisabled) { disabled in
                 if disabled && selectedTab == 1 {
                     selectedTab = 0
@@ -123,27 +129,13 @@ struct ContentView: View {
             .frame(width: sidebarWidth)
 
             ZStack(alignment: .bottom) {
-                Group {
-                    switch selectedTab {
-                    case 0:
-                        HomeView(onOpenSettings: { showSettings = true })
-                    case 1:
-                        if appState.settings.cloudDisabled {
-                            LibraryView()
-                        } else {
-                            CloudHubView()
-                        }
-                    default:
-                        LibraryView()
-                    }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .blur(radius: searchOpen ? 10 : 0)
-                .scaleEffect(searchOpen ? 0.97 : 1.0)
-                .animation(ClioSpring.snappy, value: searchOpen)
+                persistentTabPages
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .scaleEffect(searchOpen ? 0.97 : 1.0)
+                    .animation(ClioSpring.snappy, value: searchOpen)
 
                 if searchOpen {
-                    HomeSearchOverlayView(isPresented: $searchOpen)
+                    HomeSearchOverlayView(isPresented: $searchOpen, search: appState.search)
                         .transition(.opacity.combined(with: .scale(scale: 0.98)))
                         .zIndex(2)
                 }
@@ -180,7 +172,7 @@ struct ContentView: View {
             }
 
             Tab("搜索", systemImage: "magnifyingglass", value: 3, role: .search) {
-                NativeSearchTabView()
+                NativeSearchTabView(search: appState.search)
             }
         }
         .tabBarMinimizeBehavior(.onScrollDown)
@@ -244,33 +236,45 @@ struct ContentView: View {
     }
     #endif
 
+    /// 保活已访问 Tab 的内容堆栈：切页时零重建、零滚动位置丢失，同时未访问页面按需懒挂载。
+    @ViewBuilder
+    private var persistentTabPages: some View {
+        let effectiveTab = (selectedTab == 1 && appState.settings.cloudDisabled) ? 2 : selectedTab
+        ZStack {
+            if visitedTabs.contains(0) || effectiveTab == 0 {
+                HomeView(onOpenSettings: { showSettings = true })
+                    .opacity(effectiveTab == 0 ? 1 : 0)
+                    .allowsHitTesting(effectiveTab == 0)
+                    .zIndex(effectiveTab == 0 ? 1 : 0)
+            }
+            if !appState.settings.cloudDisabled && (visitedTabs.contains(1) || effectiveTab == 1) {
+                CloudHubView()
+                    .opacity(effectiveTab == 1 ? 1 : 0)
+                    .allowsHitTesting(effectiveTab == 1)
+                    .zIndex(effectiveTab == 1 ? 1 : 0)
+            }
+            if visitedTabs.contains(2) || effectiveTab == 2 {
+                LibraryView()
+                    .opacity(effectiveTab == 2 ? 1 : 0)
+                    .allowsHitTesting(effectiveTab == 2)
+                    .zIndex(effectiveTab == 2 ? 1 : 0)
+            }
+        }
+    }
+
     // MARK: - HyperOS / HarmonyOS / Material / One 或低版本系统悬浮底栏
     private var legacyFloatingLayout: some View {
         let isFloating = appState.settings.navigationStyle.isFloating
         let bottomPad: CGFloat = isFloating ? max(0, 10 + CGFloat(appState.settings.navigationOffsetPt)) : 0
 
         return ZStack(alignment: .bottom) {
-            Group {
-                switch selectedTab {
-                case 0:
-                    HomeView(onOpenSettings: { showSettings = true })
-                case 1:
-                    if appState.settings.cloudDisabled {
-                        LibraryView()
-                    } else {
-                        CloudHubView()
-                    }
-                default:
-                    LibraryView()
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .blur(radius: searchOpen ? 10 : 0)
-            .scaleEffect(searchOpen ? 0.97 : 1.0)
-            .animation(ClioSpring.snappy, value: searchOpen)
+            persistentTabPages
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .scaleEffect(searchOpen ? 0.97 : 1.0)
+                .animation(ClioSpring.snappy, value: searchOpen)
 
             if searchOpen {
-                HomeSearchOverlayView(isPresented: $searchOpen)
+                HomeSearchOverlayView(isPresented: $searchOpen, search: appState.search)
                     .transition(.opacity.combined(with: .scale(scale: 0.98)))
                     .zIndex(2)
             }
@@ -401,7 +405,14 @@ private struct PlayerPageContainer: View, Equatable {
 private struct PlayerSurfaceHost: View {
     @EnvironmentObject var appState: AppState
     @Binding var isPresented: Bool
-    @ObservedObject var morph: PlayerMorphModel
+    let morph: PlayerMorphModel
+    @ObservedObject var progressState: MorphProgressState
+
+    init(isPresented: Binding<Bool>, morph: PlayerMorphModel) {
+        _isPresented = isPresented
+        self.morph = morph
+        _progressState = ObservedObject(wrappedValue: morph.progressState)
+    }
 
     /// 迷你态点击表面 = 展开（对齐底栏的 onExpand 行为）。
     private func expandFromMini() {
@@ -420,7 +431,7 @@ private struct PlayerSurfaceHost: View {
             let hostGlobal = geo.frame(in: .global)
             let hostSize = geo.size
             let forcedLandscape = ClioAdaptive.isLandscapeWide(hostSize)
-            let p = clioClamp01(morph.progress)
+            let p = clioClamp01(progressState.progress)
 
             // 卡片起点 = 整条迷你条（而不是其中的封面），终点 = 整块窗口。
             let miniGlobal = resolvedMiniBar(hostGlobal: hostGlobal)
@@ -485,7 +496,7 @@ private struct PlayerSurfaceHost: View {
                 PlayerSurfaceGeometry.miniCoverCornerRadius = max(6, morph.miniCoverCornerRadius)
                 startPresenting()
             }
-            .onChange(of: morph.reopenSignal) { _ in
+            .onReceive(morph.$reopenSignal.dropFirst()) { _ in
                 isClosing = false
                 morph.animate(to: 1)
             }
@@ -726,16 +737,49 @@ private struct SurfaceMiniContent: View {
     }
 }
 
-/// 同步内存图片缓存：海报与专辑封面一旦加载即驻留内存，切换/滑动/重排时第 0 帧直接渲染，彻底根治 AsyncImage 灰块闪烁
+/// 高性能分级图片缓存：
+/// 1) 基于 ImageIO 硬件降采样（按显示尺寸直接解码为缩略图/卡片/全屏三档，杜绝 46pt 列表行解码 2000px 大图）；
+/// 2) 精确按实际解码像素字节（bytesPerRow * height）计费，避免内存暴涨引发掉帧或 Jetsam；
+/// 3) 提供 CoreImage 预渲染模糊缓存（144px 低分模糊一次算完常驻内存），彻底取代播放页 72pt/28pt 实时 GPU 模糊；
+/// 4) 命中低档缓存时同步先行上屏，后台无缝升级高档分辨率，0 灰块闪烁。
 final class ClioImageCache {
     static let shared = ClioImageCache()
 
+    enum SizeTier: String, CaseIterable {
+        case thumb  // 列表小图 / 头像（<= 68pt @3x）
+        case card   // 歌单卡片 / 横幅 / 锁屏封面（<= 190pt @3x）
+        case hero   // 播放页主封面 / 全屏背景（> 190pt @3x）
+
+        var maxPixelSize: CGFloat {
+            switch self {
+            case .thumb: return 180
+            case .card: return 480
+            case .hero: return 1080
+            }
+        }
+
+        static func forPointSize(_ pt: CGFloat) -> SizeTier {
+            if pt <= 68 { return .thumb }
+            if pt <= 190 { return .card }
+            return .hero
+        }
+    }
+
     private let cache: NSCache<NSString, UIImage> = {
         let c = NSCache<NSString, UIImage>()
-        c.countLimit = 180
-        c.totalCostLimit = 120 * 1024 * 1024
+        c.countLimit = 320
+        c.totalCostLimit = 96 * 1024 * 1024
         return c
     }()
+
+    private let blurCache: NSCache<NSString, UIImage> = {
+        let c = NSCache<NSString, UIImage>()
+        c.countLimit = 64
+        c.totalCostLimit = 16 * 1024 * 1024
+        return c
+    }()
+
+    private let ciContext = CIContext(options: [.useSoftwareRenderer: false])
 
     private let session: URLSession = {
         let cfg = URLSessionConfiguration.default
@@ -746,66 +790,258 @@ final class ClioImageCache {
     }()
 
     private var inflight: [String: Task<UIImage?, Never>] = [:]
+    private var blurInflight: [String: Task<UIImage?, Never>] = [:]
     private let lock = NSLock()
 
-    func image(for urlString: String) -> UIImage? {
-        guard !urlString.isEmpty else { return nil }
-        return cache.object(forKey: urlString as NSString)
+    private func cacheKey(url: String, tier: SizeTier) -> NSString {
+        "\(tier.rawValue)|\(url)" as NSString
     }
 
-    func load(_ urlString: String) async -> UIImage? {
+    private func blurKey(url: String, radiusBucket: Int, satBucket: Int) -> NSString {
+        "blur|\(radiusBucket)|\(satBucket)|\(url)" as NSString
+    }
+
+    func image(for urlString: String, tier: SizeTier = .hero) -> UIImage? {
+        guard !urlString.isEmpty else { return nil }
+        return cache.object(forKey: cacheKey(url: urlString, tier: tier))
+    }
+
+    /// 优先返回目标档位；若尚未就绪则返回同 URL 已缓存的更高或更低档位，确保第 0 帧零闪烁。
+    func bestCachedImage(for urlString: String, preferredTier: SizeTier) -> UIImage? {
+        guard !urlString.isEmpty else { return nil }
+        if let exact = cache.object(forKey: cacheKey(url: urlString, tier: preferredTier)) {
+            return exact
+        }
+        let fallbacks: [SizeTier]
+        switch preferredTier {
+        case .thumb: fallbacks = [.card, .hero]
+        case .card: fallbacks = [.hero, .thumb]
+        case .hero: fallbacks = [.card, .thumb]
+        }
+        for tier in fallbacks {
+            if let hit = cache.object(forKey: cacheKey(url: urlString, tier: tier)) {
+                return hit
+            }
+        }
+        return nil
+    }
+
+    func load(_ urlString: String, tier: SizeTier = .hero) async -> UIImage? {
         guard !urlString.isEmpty, let url = URL(string: urlString) else { return nil }
-        if let hit = cache.object(forKey: urlString as NSString) {
+        let key = cacheKey(url: urlString, tier: tier)
+        if let hit = cache.object(forKey: key) {
             return hit
         }
 
+        let keyStr = key as String
         lock.lock()
-        if let existing = inflight[urlString] {
+        if let existing = inflight[keyStr] {
             lock.unlock()
             return await existing.value
         }
-        let task = Task<UIImage?, Never> {
+        let task = Task.detached(priority: .userInitiated) { [weak self] () -> UIImage? in
+            guard let self else { return nil }
             defer {
                 self.lock.lock()
-                self.inflight.removeValue(forKey: urlString)
+                self.inflight.removeValue(forKey: keyStr)
                 self.lock.unlock()
             }
-            guard let (data, _) = try? await self.session.data(from: url),
-                  let uiImage = UIImage(data: data) else {
+            guard let data = await self.fetchRawData(for: url) else { return nil }
+            guard let decoded = Self.downsample(data: data, maxPixelSize: tier.maxPixelSize) else {
                 return nil
             }
-            // 在后台线程完成首次解码，避免大图第一次渲染时在主线程同步解码造成掉帧。
-            let displayImage = await uiImage.byPreparingForDisplay() ?? uiImage
-            let cost = data.count
-            self.cache.setObject(displayImage, forKey: urlString as NSString, cost: cost)
-            return displayImage
+            let cost = Self.bitmapCost(of: decoded)
+            self.cache.setObject(decoded, forKey: key, cost: cost)
+            return decoded
         }
-        inflight[urlString] = task
+        inflight[keyStr] = task
         lock.unlock()
         return await task.value
     }
 
-    func prefetch(_ urlStrings: [String]) {
+    func prefetch(_ urlStrings: [String], tier: SizeTier = .card) {
         for s in urlStrings where !s.isEmpty {
-            if cache.object(forKey: s as NSString) != nil { continue }
+            if cache.object(forKey: cacheKey(url: s, tier: tier)) != nil { continue }
             Task.detached(priority: .utility) {
-                _ = await self.load(s)
+                _ = await self.load(s, tier: tier)
+            }
+        }
+    }
+
+    // MARK: - 预计算高斯模糊封面（0 实时 GPU 模糊开销）
+
+    func blurredImage(for urlString: String, radius: CGFloat, saturation: Double = 1.15) -> UIImage? {
+        guard !urlString.isEmpty else { return nil }
+        let rBucket = max(4, Int((radius / 2.0).rounded()) * 2)
+        let sBucket = Int((saturation * 10.0).rounded())
+        return blurCache.object(forKey: blurKey(url: urlString, radiusBucket: rBucket, satBucket: sBucket))
+    }
+
+    func loadBlurred(_ urlString: String, radius: CGFloat, saturation: Double = 1.15) async -> UIImage? {
+        guard !urlString.isEmpty, let url = URL(string: urlString) else { return nil }
+        let rBucket = max(4, Int((radius / 2.0).rounded()) * 2)
+        let sBucket = Int((saturation * 10.0).rounded())
+        let key = blurKey(url: urlString, radiusBucket: rBucket, satBucket: sBucket)
+        if let hit = blurCache.object(forKey: key) {
+            return hit
+        }
+
+        let keyStr = key as String
+        lock.lock()
+        if let existing = blurInflight[keyStr] {
+            lock.unlock()
+            return await existing.value
+        }
+        let task = Task.detached(priority: .utility) { [weak self] () -> UIImage? in
+            guard let self else { return nil }
+            defer {
+                self.lock.lock()
+                self.blurInflight.removeValue(forKey: keyStr)
+                self.lock.unlock()
+            }
+            let baseImage: UIImage?
+            if let cached = self.bestCachedImage(for: urlString, preferredTier: .thumb) {
+                baseImage = cached
+            } else if let data = await self.fetchRawData(for: url) {
+                baseImage = Self.downsample(data: data, maxPixelSize: 160)
+            } else {
+                baseImage = nil
+            }
+            guard let baseImage,
+                  let rendered = self.renderBlurred(image: baseImage, radius: CGFloat(rBucket), saturation: Double(sBucket) / 10.0) else {
+                return nil
+            }
+            let cost = Self.bitmapCost(of: rendered)
+            self.blurCache.setObject(rendered, forKey: key, cost: cost)
+            return rendered
+        }
+        blurInflight[keyStr] = task
+        lock.unlock()
+        return await task.value
+    }
+
+    private func fetchRawData(for url: URL) async -> Data? {
+        if url.isFileURL {
+            return try? Data(contentsOf: url, options: .mappedIfSafe)
+        }
+        guard let (data, _) = try? await session.data(from: url), !data.isEmpty else {
+            return nil
+        }
+        return data
+    }
+
+    private static func downsample(data: Data, maxPixelSize: CGFloat) -> UIImage? {
+        let sourceOpts: [CFString: Any] = [kCGImageSourceShouldCache: false]
+        guard let source = CGImageSourceCreateWithData(data as CFData, sourceOpts as CFDictionary) else {
+            return UIImage(data: data)
+        }
+        let thumbOpts: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixelSize
+        ]
+        guard let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, thumbOpts as CFDictionary) else {
+            return UIImage(data: data)
+        }
+        return UIImage(cgImage: cgImage, scale: 1.0, orientation: .up)
+    }
+
+    private func renderBlurred(image: UIImage, radius: CGFloat, saturation: Double) -> UIImage? {
+        guard let cg = image.cgImage else { return nil }
+        // 在 144px 低分图上做 CIGaussianBlur，既与全屏重度模糊数学等价，又只需极低显存与毫秒级耗时。
+        let maxSide: CGFloat = 144
+        let scale = min(1.0, maxSide / max(1, CGFloat(max(cg.width, cg.height))))
+        var ciImage = CIImage(cgImage: cg)
+        if scale < 0.99 {
+            ciImage = ciImage.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+        }
+        let extent = ciImage.extent
+        if abs(saturation - 1.0) > 0.02,
+           let satFilter = CIFilter(name: "CIColorControls") {
+            satFilter.setValue(ciImage, forKey: kCIInputImageKey)
+            satFilter.setValue(saturation, forKey: kCIInputSaturationKey)
+            if let out = satFilter.outputImage {
+                ciImage = out
+            }
+        }
+        guard let blurFilter = CIFilter(name: "CIGaussianBlur") else { return image }
+        // 边缘 clampedToExtent 防止高斯模糊在画布四边产生黑边漏底。
+        blurFilter.setValue(ciImage.clampedToExtent(), forKey: kCIInputImageKey)
+        blurFilter.setValue(radius, forKey: kCIInputRadiusKey)
+        guard let output = blurFilter.outputImage?.cropped(to: extent),
+              let outCG = ciContext.createCGImage(output, from: extent) else {
+            return image
+        }
+        return UIImage(cgImage: outCG, scale: 1.0, orientation: .up)
+    }
+
+    private static func bitmapCost(of image: UIImage) -> Int {
+        if let cg = image.cgImage {
+            return cg.bytesPerRow * cg.height
+        }
+        return Int(image.size.width * image.size.height * image.scale * image.scale * 4)
+    }
+}
+
+/// 预渲染高斯模糊图片视图：零实时 GPU `.blur()`，直接渲染后台预模糊的轻量纹理。
+struct ClioBlurredImageView: View {
+    let urlString: String
+    var blurRadius: CGFloat = 16
+    var saturation: Double = 1.18
+
+    @State private var loadedKey: String = ""
+    @State private var loadedImage: UIImage?
+
+    private var requestKey: String {
+        "\(Int((blurRadius / 2).rounded()) * 2)|\(Int((saturation * 10).rounded()))|\(urlString)"
+    }
+
+    var body: some View {
+        let cached = ClioImageCache.shared.blurredImage(for: urlString, radius: blurRadius, saturation: saturation)
+        let img = cached ?? (loadedKey == requestKey ? loadedImage : nil)
+        GeometryReader { geo in
+            if let img {
+                Image(uiImage: img)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: geo.size.width, height: geo.size.height)
+                    .clipped()
+            } else {
+                Color.clear
+            }
+        }
+        .task(id: requestKey) {
+            guard !urlString.isEmpty else { return }
+            if ClioImageCache.shared.blurredImage(for: urlString, radius: blurRadius, saturation: saturation) != nil {
+                return
+            }
+            let rendered = await ClioImageCache.shared.loadBlurred(urlString, radius: blurRadius, saturation: saturation)
+            if !Task.isCancelled, let rendered {
+                loadedKey = requestKey
+                loadedImage = rendered
             }
         }
     }
 }
 
-/// 零闪烁远程图片视图：命中内存缓存时同步渲染，绝不出现占位图闪动或淡入跳帧
+/// 零闪烁远程图片视图：按目标档位降采样解码，命中内存缓存时同步渲染且不触发额外 @State 重绘。
 struct ClioRemoteImage<Placeholder: View>: View {
     let urlString: String
     var contentMode: ContentMode = .fill
+    var tier: ClioImageCache.SizeTier = .hero
     @ViewBuilder let placeholder: () -> Placeholder
 
-    @State private var loadedURL: String = ""
+    @State private var loadedKey: String = ""
     @State private var loadedImage: UIImage?
 
+    private var taskKey: String { "\(tier.rawValue)|\(urlString)" }
+
     var body: some View {
-        let img = ClioImageCache.shared.image(for: urlString) ?? (loadedURL == urlString ? loadedImage : nil)
+        let exact = ClioImageCache.shared.image(for: urlString, tier: tier)
+        let img = exact
+            ?? (loadedKey == taskKey ? loadedImage : nil)
+            ?? ClioImageCache.shared.bestCachedImage(for: urlString, preferredTier: tier)
         Group {
             if let img {
                 Image(uiImage: img)
@@ -815,16 +1051,15 @@ struct ClioRemoteImage<Placeholder: View>: View {
                 placeholder()
             }
         }
-        .task(id: urlString) {
+        .task(id: taskKey) {
             guard !urlString.isEmpty else { return }
-            if let hit = ClioImageCache.shared.image(for: urlString) {
-                loadedURL = urlString
-                loadedImage = hit
+            // 目标档位已命中内存缓存，跳过冗余 @State 写入，避免列表滚动出现二次刷新。
+            if ClioImageCache.shared.image(for: urlString, tier: tier) != nil {
                 return
             }
-            let fetched = await ClioImageCache.shared.load(urlString)
-            if !Task.isCancelled {
-                loadedURL = urlString
+            let fetched = await ClioImageCache.shared.load(urlString, tier: tier)
+            if !Task.isCancelled, let fetched {
+                loadedKey = taskKey
                 loadedImage = fetched
             }
         }
@@ -836,21 +1071,25 @@ struct CoverArtworkView: View {
     let urlString: String
     let size: CGFloat
     var cornerRadius: CGFloat = 12
+    var showsBorder: Bool = true
 
     var body: some View {
         ClioRemoteImage(
             urlString: urlString,
-            contentMode: keepAspect ? .fit : .fill
+            contentMode: keepAspect ? .fit : .fill,
+            tier: .forPointSize(size)
         ) {
             placeholder
         }
         .frame(width: size, height: size)
         .background(keepAspect ? Color.black.opacity(0.08) : Color.clear)
         .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.07), lineWidth: 0.5)
-        )
+        .overlay {
+            if showsBorder {
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(0.07), lineWidth: 0.5)
+            }
+        }
     }
 
     private var placeholder: some View {

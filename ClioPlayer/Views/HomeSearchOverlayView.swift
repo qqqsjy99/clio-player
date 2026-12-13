@@ -4,6 +4,7 @@ struct HomeSearchOverlayView: View {
     @EnvironmentObject var appState: AppState
     @Environment(\.clioLandscapeWide) private var isLandscapeWide
     @Binding var isPresented: Bool
+    @ObservedObject var search: SearchState
     @FocusState private var isFocused: Bool
     @State private var selectedCategory = "综合"
     @State private var actionSong: Song?
@@ -28,15 +29,15 @@ struct HomeSearchOverlayView: View {
                 HStack(spacing: 10) {
                     Image(systemName: "magnifyingglass")
                         .foregroundStyle(.secondary)
-                    TextField("搜索歌曲、歌手", text: $appState.searchQuery)
+                    TextField("搜索歌曲、歌手", text: $search.query)
                         .focused($isFocused)
                         .textInputAutocapitalization(.never)
                         .disableAutocorrection(true)
                         .submitLabel(.search)
                         .onSubmit { appState.performSearch() }
-                    if !appState.searchQuery.isEmpty {
+                    if !search.query.isEmpty {
                         Button {
-                            appState.searchQuery = ""
+                            search.query = ""
                             appState.performSearch()
                         } label: {
                             Image(systemName: "xmark")
@@ -54,15 +55,15 @@ struct HomeSearchOverlayView: View {
 
                 // 本地 / 云端 胶囊筛选
                 HStack(spacing: 4) {
-                    filterPill(title: "本地", selected: !appState.searchIsCloud, ns: scopeNamespace, id: "scope") {
+                    filterPill(title: "本地", selected: !search.isCloud, ns: scopeNamespace, id: "scope") {
                         withAnimation(ClioSpring.snappy) {
-                            appState.searchIsCloud = false
+                            search.isCloud = false
                             appState.performSearch()
                         }
                     }
-                    filterPill(title: "云端", selected: appState.searchIsCloud, ns: scopeNamespace, id: "scope") {
+                    filterPill(title: "云端", selected: search.isCloud, ns: scopeNamespace, id: "scope") {
                         withAnimation(ClioSpring.snappy) {
-                            appState.searchIsCloud = true
+                            search.isCloud = true
                             appState.performSearch()
                         }
                     }
@@ -73,11 +74,11 @@ struct HomeSearchOverlayView: View {
 
                 // 云端平台筛选胶囊（网易云 / QQ音乐 / 酷我音乐 / 酷狗音乐 / 全部平台）
                 // 支持按住拖动预览、松手切换。
-                if appState.searchIsCloud {
+                if search.isCloud {
                     ClioDragSegmentedControl(
                         items: [SearchScope.netease, .qq, .kuwo, .kugou, .all],
                         title: { $0.title },
-                        selection: $appState.searchScope,
+                        selection: $search.scope,
                         height: 34,
                         font: .footnote,
                         onChange: { appState.performSearch() }
@@ -99,23 +100,23 @@ struct HomeSearchOverlayView: View {
                 .clioGlass(Capsule(), shadowRadius: 8, tintOpacity: 0.12)
                 .padding(.horizontal, 18)
 
-                // 搜索结果毛玻璃卡片流
-                if appState.isSearching {
+                // 搜索结果卡片流（外层已有全屏 .ultraThinMaterial，每行用轻量半透底板替代逐行实时液态玻璃模糊，确保长列表 120fps 滑动）
+                if search.isSearching {
                     Spacer()
                     ProgressView("搜索中…")
                     Spacer()
-                } else if appState.searchResults.isEmpty {
+                } else if search.results.isEmpty {
                     Spacer()
-                    Text(appState.searchQuery.isEmpty ? "输入歌名或歌手开始搜索" : "没有找到匹配歌曲")
+                    Text(search.query.isEmpty ? "输入歌名或歌手开始搜索" : "没有找到匹配歌曲")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                     Spacer()
                 } else {
                     ScrollView {
                         LazyVStack(spacing: 10) {
-                            ForEach(Array(appState.searchResults.enumerated()), id: \.element.id) { idx, song in
+                            ForEach(Array(search.results.enumerated()), id: \.element.id) { idx, song in
                                 Button {
-                                    appState.play(songs: appState.searchResults, startIndex: idx)
+                                    appState.play(songs: search.results, startIndex: idx)
                                 } label: {
                                     HStack(spacing: 12) {
                                         CoverArtworkView(urlString: song.artworkURL, size: 46, cornerRadius: 12)
@@ -142,7 +143,14 @@ struct HomeSearchOverlayView: View {
                                     }
                                     .padding(.horizontal, 12)
                                     .padding(.vertical, 10)
-                                    .clioGlass(RoundedRectangle(cornerRadius: 20, style: .continuous), shadowRadius: 8, tintOpacity: 0.14)
+                                    .background(
+                                        Color(.secondarySystemGroupedBackground).opacity(0.80),
+                                        in: RoundedRectangle(cornerRadius: 20, style: .continuous)
+                                    )
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 20, style: .continuous)
+                                            .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.6)
+                                    )
                                 }
                                 .buttonStyle(ClioPressScaleButtonStyle(scale: 0.97))
                             }
@@ -171,7 +179,7 @@ struct HomeSearchOverlayView: View {
         .onAppear {
             isFocused = true
         }
-        .onChange(of: appState.searchQuery) { _ in
+        .onChange(of: search.query) { _ in
             appState.performSearch()
         }
         .sheet(item: $actionSong) { song in
@@ -208,28 +216,29 @@ struct HomeSearchOverlayView: View {
 /// 配合苹果原生 `Tab(role: .search)` 的独立搜索页（1:1 适配 Apple Music 原生 Liquid Glass 搜索流）
 struct NativeSearchTabView: View {
     @EnvironmentObject var appState: AppState
+    @ObservedObject var search: SearchState
     @State private var actionSong: Song?
 
     var body: some View {
         NavigationStack {
             VStack(spacing: 10) {
                 // 本地 / 云端切换
-                Picker("范围", selection: $appState.searchIsCloud) {
+                Picker("范围", selection: $search.isCloud) {
                     Text("云端").tag(true)
                     Text("本地").tag(false)
                 }
                 .pickerStyle(.segmented)
                 .padding(.horizontal, 18)
-                .onChange(of: appState.searchIsCloud) { _ in
+                .onChange(of: search.isCloud) { _ in
                     appState.performSearch()
                 }
 
-                if appState.searchIsCloud {
+                if search.isCloud {
                     // 支持按住拖动预览、松手切换
                     ClioDragSegmentedControl(
                         items: [SearchScope.netease, .qq, .kuwo, .kugou, .all],
                         title: { $0.title },
-                        selection: $appState.searchScope,
+                        selection: $search.scope,
                         height: 34,
                         font: .caption,
                         onChange: { appState.performSearch() }
@@ -237,22 +246,22 @@ struct NativeSearchTabView: View {
                     .padding(.horizontal, 18)
                 }
 
-                if appState.isSearching {
+                if search.isSearching {
                     Spacer()
                     ProgressView("搜索中…")
                     Spacer()
-                } else if appState.searchResults.isEmpty {
+                } else if search.results.isEmpty {
                     Spacer()
-                    Text(appState.searchQuery.isEmpty ? "输入歌名或歌手开始搜索" : "没有找到匹配歌曲")
+                    Text(search.query.isEmpty ? "输入歌名或歌手开始搜索" : "没有找到匹配歌曲")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                     Spacer()
                 } else {
                     List {
-                        ForEach(Array(appState.searchResults.enumerated()), id: \.element.id) { idx, song in
+                        ForEach(Array(search.results.enumerated()), id: \.element.id) { idx, song in
                             HStack(spacing: 12) {
                                 Button {
-                                    appState.play(songs: appState.searchResults, startIndex: idx)
+                                    appState.play(songs: search.results, startIndex: idx)
                                 } label: {
                                     HStack(spacing: 12) {
                                         CoverArtworkView(urlString: song.artworkURL, size: 46, cornerRadius: 11)
@@ -285,8 +294,8 @@ struct NativeSearchTabView: View {
                 }
             }
             .navigationTitle("搜索")
-            .searchable(text: $appState.searchQuery, prompt: "搜索歌曲、歌手")
-            .onChange(of: appState.searchQuery) { _ in
+            .searchable(text: $search.query, prompt: "搜索歌曲、歌手")
+            .onChange(of: search.query) { _ in
                 appState.performSearch()
             }
             .sheet(item: $actionSong) { song in
