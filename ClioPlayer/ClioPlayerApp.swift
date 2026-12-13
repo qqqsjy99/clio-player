@@ -13,6 +13,8 @@ struct ClioPlayerApp: App {
                     configurePhonePreviewWindow()
                 }
                 .task {
+                    // 小组件播放控制：先注册处理器，再恢复播放器状态。
+                    ClioPlaybackCommandListener.shared.start(appState: appState)
                     await appState.bootstrap()
                 }
         }

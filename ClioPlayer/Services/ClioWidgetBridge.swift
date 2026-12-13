@@ -1,0 +1,249 @@
+import Combine
+import Foundation
+import SwiftUI
+import UIKit
+import WidgetKit
+
+/// 把当前歌曲、播放进度与逐字歌词同步到 App Group，供 2x2 / 4x2 桌面小组件读取。
+/// 只在切歌、歌词到达、播放/暂停、拖动进度与主题变化时触发时间线重载；
+/// 播放中的漂移用快照锚点自动推算，避免高频刷新 WidgetKit。
+@MainActor
+final class ClioWidgetBridge {
+    static let shared = ClioWidgetBridge()
+
+    private weak var appState: AppState?
+    private var cancellables: Set<AnyCancellable> = []
+    private var started = false
+
+    private var lastSongId = ""
+    private var lastLyricsSignature = 0
+    private var lastIsPlaying = false
+    private var lastAnchorDate = Date.distantPast
+    private var lastAnchorTime: Int64 = 0
+    private var lastRate: Double = 1
+    private var lastWriteDate = Date.distantPast
+    private var coverSongId = ""
+    private var coverTaskSongId = ""
+
+    private init() {}
+
+    func start(appState: AppState) {
+        guard !started else { return }
+        started = true
+        self.appState = appState
+
+        appState.$lyrics
+            .sink { [weak self] _ in self?.handleLyricsChanged() }
+            .store(in: &cancellables)
+
+        appState.$currentIndex
+            .sink { [weak self] _ in self?.handleTrackChanged() }
+            .store(in: &cancellables)
+
+        appState.audio.$isPlaying
+            .removeDuplicates()
+            .sink { [weak self] _ in self?.handlePlayStateChanged() }
+            .store(in: &cancellables)
+
+        appState.audio.$currentTimeMs
+            .throttle(for: .seconds(2), scheduler: RunLoop.main, latest: true)
+            .sink { [weak self] _ in self?.handleTick() }
+            .store(in: &cancellables)
+
+        appState.$settings
+            .map(\.lyricTheme)
+            .removeDuplicates()
+            .sink { [weak self] _ in self?.writeSnapshot(reload: true) }
+            .store(in: &cancellables)
+
+        appState.$settings
+            .map(\.playbackSpeed)
+            .removeDuplicates()
+            .sink { [weak self] _ in self?.writeSnapshot(reload: true) }
+            .store(in: &cancellables)
+
+        // 首次启动时先把已有状态推给桌面，哪怕还没开始播放。
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+            self?.writeSnapshot(reload: true)
+        }
+    }
+
+    private func handleTrackChanged() {
+        guard let appState else { return }
+        let songId = appState.currentSong?.id ?? ""
+        guard songId != lastSongId else { return }
+        lastSongId = songId
+        lastLyricsSignature = lyricsSignature(appState.lyrics)
+        if let song = appState.currentSong {
+            updateCoverIfNeeded(for: song)
+        } else {
+            coverSongId = ""
+            ClioWidgetStore.saveCover(nil)
+        }
+        writeSnapshot(reload: true)
+    }
+
+    private func handleLyricsChanged() {
+        guard let appState else { return }
+        let signature = lyricsSignature(appState.lyrics)
+        guard signature != lastLyricsSignature else { return }
+        lastLyricsSignature = signature
+        writeSnapshot(reload: true)
+    }
+
+    private func handlePlayStateChanged() {
+        writeSnapshot(reload: true)
+    }
+
+    private func handleTick() {
+        guard let appState, appState.currentSong != nil else { return }
+        let now = Date()
+        let actual = appState.audio.livePlaybackTimeMs()
+        let expected: Int64
+        if lastIsPlaying {
+            let elapsed = now.timeIntervalSince(lastAnchorDate)
+            expected = lastAnchorTime + Int64(max(0, elapsed) * 1000.0 * lastRate)
+        } else {
+            expected = lastAnchorTime
+        }
+
+        if abs(actual - expected) > 2_000 {
+            writeSnapshot(reload: true)
+            return
+        }
+        if now.timeIntervalSince(lastWriteDate) > 20 {
+            // 只刷新锚点，不强制重载时间线；系统下次请求时间线时会拿到更贴近当前位置的歌词窗口。
+            writeSnapshot(reload: false)
+        }
+    }
+
+    private func writeSnapshot(reload: Bool) {
+        guard let appState else { return }
+        let now = Date()
+        guard let song = appState.currentSong else {
+            let empty = ClioWidgetSnapshot.empty
+            ClioWidgetStore.save(empty)
+            if reload { WidgetCenter.shared.reloadAllTimelines() }
+            return
+        }
+
+        let playhead = max(0, appState.audio.livePlaybackTimeMs())
+        let snapshotLines = makeLines(from: appState.lyrics, playheadMs: playhead)
+
+        var snapshot = ClioWidgetSnapshot()
+        snapshot.songId = song.id
+        snapshot.title = song.title
+        snapshot.artist = song.artist
+        snapshot.album = song.album
+        snapshot.durationMs = max(song.durationMs, appState.audio.durationMs)
+        snapshot.anchorDate = now
+        snapshot.anchorTimeMs = playhead
+        snapshot.isPlaying = appState.audio.isPlaying
+        snapshot.playbackRate = appState.settings.playbackSpeed
+        snapshot.themeRaw = appState.settings.lyricTheme.rawValue
+        snapshot.accentHex = hexString(from: appState.effectiveAccentColor)
+        snapshot.hasCover = appState.currentSong?.id == coverSongId
+        snapshot.lines = snapshotLines
+        snapshot.updatedAt = now
+
+        // 后台播放时封面下载可能被系统挂起，这里持续兜底重试，避免 4x2 一直停在占位图。
+        if !snapshot.hasCover {
+            updateCoverIfNeeded(for: song)
+        }
+
+        ClioWidgetStore.save(snapshot)
+        lastAnchorDate = now
+        lastAnchorTime = playhead
+        lastIsPlaying = appState.audio.isPlaying
+        lastRate = max(0.5, min(2.0, appState.settings.playbackSpeed))
+        lastWriteDate = now
+
+        if reload {
+            WidgetCenter.shared.reloadAllTimelines()
+        }
+    }
+
+    /// 只把当前行附近到后面的歌词带给 Widget，最多少量历史行。
+    /// 逐字时间戳是绝对毫秒，因此裁剪前文不会影响当前行定位。
+    private func makeLines(from lyrics: [LyricLine], playheadMs: Int64) -> [ClioWidgetLyricLine] {
+        guard !lyrics.isEmpty else { return [] }
+        var start = 0
+        if let active = lyrics.lastIndex(where: { $0.timeMs <= playheadMs }) {
+            start = max(0, active - 2)
+        }
+        let end = min(lyrics.count, start + 180)
+        return lyrics[start..<end].map { line in
+            ClioWidgetLyricLine(
+                timeMs: line.timeMs,
+                durationMs: line.durationMs,
+                text: line.text,
+                translation: line.translation,
+                words: line.words.map {
+                    ClioWidgetLyricWord(startMs: $0.startMs, durationMs: $0.durationMs, text: $0.text)
+                }
+            )
+        }
+    }
+
+    private func lyricsSignature(_ lyrics: [LyricLine]) -> Int {
+        var hasher = Hasher()
+        hasher.combine(lyrics.count)
+        if let first = lyrics.first { hasher.combine(first.timeMs); hasher.combine(first.text) }
+        if let last = lyrics.last { hasher.combine(last.timeMs); hasher.combine(last.text) }
+        hasher.combine(lyrics.reduce(0) { $0 &+ $1.words.count })
+        return hasher.finalize()
+    }
+
+    private func updateCoverIfNeeded(for song: Song) {
+        guard song.id != coverSongId, song.id != coverTaskSongId else { return }
+        guard !song.artworkURL.isEmpty else {
+            ClioWidgetStore.saveCover(nil)
+            return
+        }
+        // 命中内存缓存时立即落盘，后台任务被挂起也不会丢掉封面。
+        if let cached = ClioImageCache.shared.image(for: song.artworkURL),
+           let data = Self.widgetCoverJPEG(from: cached) {
+            ClioWidgetStore.saveCover(data)
+            coverSongId = song.id
+            return
+        }
+        let artworkURL = song.artworkURL
+        coverTaskSongId = song.id
+        Task { [weak self] in
+            let image = await ClioImageCache.shared.load(artworkURL)
+            let data = image.flatMap(Self.widgetCoverJPEG)
+            await MainActor.run {
+                guard let self else { return }
+                if self.coverTaskSongId == song.id { self.coverTaskSongId = "" }
+                guard let data else { return } // 失败后允许下一次快照写入继续重试。
+                ClioWidgetStore.saveCover(data)
+                self.coverSongId = song.id
+                guard self.lastSongId == song.id else { return }
+                self.writeSnapshot(reload: true)
+            }
+        }
+    }
+
+    private static func widgetCoverJPEG(from image: UIImage) -> Data? {
+        let maxSide: CGFloat = 360
+        let w = max(1, image.size.width)
+        let h = max(1, image.size.height)
+        let scale = min(1, maxSide / max(w, h))
+        let size = CGSize(width: max(1, w * scale), height: max(1, h * scale))
+        let renderer = UIGraphicsImageRenderer(size: size)
+        let resized = renderer.image { _ in
+            image.draw(in: CGRect(origin: .zero, size: size))
+        }
+        return resized.jpegData(compressionQuality: 0.82)
+    }
+
+    private func hexString(from color: Color) -> String {
+        let ui = UIColor(color)
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        guard ui.getRed(&r, green: &g, blue: &b, alpha: &a) else { return "4FA8FF" }
+        return String(format: "%02X%02X%02X",
+                      Int((r * 255).rounded()),
+                      Int((g * 255).rounded()),
+                      Int((b * 255).rounded()))
+    }
+}

@@ -18,16 +18,21 @@ targets:
     type: application
     platform: iOS
     sources:
+      - path: Shared
       - path: ClioPlayer
         excludes:
           - Info.plist
     resources:
       - path: ClioPlayer/Resources/Assets.xcassets
       - path: ClioPlayer/Resources/BuiltinLxSource.js
+    dependencies:
+      - target: ClioWidgets
+        embed: true
     settings:
       base:
         INFOPLIST_FILE: ClioPlayer/Info.plist
         PRODUCT_BUNDLE_IDENTIFIER: btm.m.auraplayer.ios
+        CODE_SIGN_ENTITLEMENTS: ClioPlayer/ClioPlayer.entitlements
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         TARGETED_DEVICE_FAMILY: "1,2"
         SUPPORTS_MACCATALYST: "YES"
@@ -35,6 +40,28 @@ targets:
         ENABLE_BITCODE: "NO"
         DEAD_CODE_STRIPPING: "YES"
         OTHER_LDFLAGS: "-lz"
+  ClioWidgets:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: Shared
+      - path: ClioWidgets
+        excludes:
+          - Info.plist
+    settings:
+      base:
+        INFOPLIST_FILE: ClioWidgets/Info.plist
+        PRODUCT_NAME: ClioWidgets
+        PRODUCT_BUNDLE_IDENTIFIER: btm.m.auraplayer.ios.widgets
+        CODE_SIGN_ENTITLEMENTS: ClioWidgets/ClioWidgets.entitlements
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SUPPORTS_MACCATALYST: "YES"
+        DERIVE_MACCATALYST_PRODUCT_BUNDLE_IDENTIFIER: "YES"
+        SKIP_INSTALL: "YES"
+        APPLICATION_EXTENSION_API_ONLY: "YES"
+        ENABLE_BITCODE: "NO"
+        DEAD_CODE_STRIPPING: "YES"
+        LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks"
   # 仅用于 CI 截图：不包含任何 App 业务代码，只在模拟器里驱动界面并附加截图。
   ClioPlayerUITests:
     type: bundle.ui-testing

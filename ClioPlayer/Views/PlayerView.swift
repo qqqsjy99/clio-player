@@ -60,9 +60,7 @@ private struct PlayerContentStage: View {
     let onCoverFrameChange: ((CGRect, CGFloat) -> Void)?
 
     @State private var showLyrics = false
-    @State private var showQueue = false
-    @State private var showActions = false
-    @State private var showLyricShare = false
+    @State private var activeSheet: PlayerSheet?
     @State private var isScrubbing = false
     @State private var scrubTimeMs: Double = 0
     @State private var hasDismissed = false
@@ -70,9 +68,15 @@ private struct PlayerContentStage: View {
     @State private var copiedLyricTip: String?
     @State private var controlsHiddenByImmerse = false
     @State private var autoImmerseTask: Task<Void, Never>?
-    @State private var isTranslatingLlm = false
     @State private var lyricOffsetMs: Int64 = 0
     @Namespace private var lyricTransitionNS
+
+    /// 播放器同一时间只挂一个 sheet。之前并列 4 个 `.sheet` 时，
+    /// iOS 只会响应其中一部分，导致「歌词设置」点击后没有反应。
+    private enum PlayerSheet: String, Identifiable {
+        case queue, actions, lyricShare, lyricsOptions
+        var id: String { rawValue }
+    }
 
     var body: some View {
         let settings = appState.settings
@@ -93,26 +97,66 @@ private struct PlayerContentStage: View {
             ZStack(alignment: .top) {
                 if showImmersiveBackdrop {
                     let coverH = min(geo.size.height * 0.62, max(geo.size.width, geo.size.height * 0.52))
-                    ClioRemoteImage(urlString: song.artworkURL, contentMode: .fill) {
-                        Color.clear
-                    }
-                    .frame(width: geo.size.width, height: coverH + geo.safeAreaInsets.top)
-                    .clipped()
-                    .mask(
-                        LinearGradient(
-                            stops: [
-                                .init(color: .white, location: 0.0),
-                                .init(color: .white, location: 0.54),
-                                .init(color: .clear, location: 1.0)
-                            ],
-                            startPoint: .top,
-                            endPoint: .bottom
+                    let safeTop = max(0, geo.safeAreaInsets.top)
+                    ZStack(alignment: .top) {
+                        // 状态栏区域使用同一封面的高斯模糊层：向下用渐变遮罩淡出，
+                        // 与清晰封面无缝衔接，避免出现一条硬边的“割裂”色带。
+                        ClioRemoteImage(urlString: song.artworkURL, contentMode: .fill) {
+                            Color.clear
+                        }
+                        .frame(width: geo.size.width, height: safeTop + 64)
+                        .scaleEffect(1.18)
+                        .blur(radius: 28)
+                        .clipped()
+                        .mask(
+                            LinearGradient(
+                                stops: [
+                                    .init(color: .white, location: 0.0),
+                                    .init(color: .white, location: 0.42),
+                                    .init(color: .clear, location: 1.0)
+                                ],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
                         )
-                    )
-                    .ignoresSafeArea(edges: .top)
-                    .opacity(showLyrics ? 0.0 : 1.0)
-                    .animation(.easeOut(duration: 0.30), value: showLyrics)
-                    .allowsHitTesting(false)
+                        .overlay(
+                            LinearGradient(
+                                stops: [
+                                    .init(color: Color.black.opacity(0.10), location: 0.0),
+                                    .init(color: .clear, location: 0.7)
+                                ],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                        )
+                        .ignoresSafeArea(edges: .top)
+                        .opacity(showLyrics ? 0.0 : 1.0)
+                        .animation(.easeOut(duration: 0.30), value: showLyrics)
+                        .allowsHitTesting(false)
+
+                        // 清晰封面从安全区顶部下方开始，不再顶到状态栏下面。
+                        ClioRemoteImage(urlString: song.artworkURL, contentMode: .fill) {
+                            Color.clear
+                        }
+                        .frame(width: geo.size.width, height: coverH)
+                        .clipped()
+                        .mask(
+                            LinearGradient(
+                                stops: [
+                                    .init(color: .clear, location: 0.0),
+                                    .init(color: .white, location: 0.13),
+                                    .init(color: .white, location: 0.54),
+                                    .init(color: .clear, location: 1.0)
+                                ],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                        )
+                        .padding(.top, 8)
+                        .opacity(showLyrics ? 0.0 : 1.0)
+                        .animation(.easeOut(duration: 0.30), value: showLyrics)
+                        .allowsHitTesting(false)
+                    }
                 }
 
                 VStack(spacing: isLandscape ? 6 : 8) {
@@ -217,19 +261,30 @@ private struct PlayerContentStage: View {
             UIApplication.shared.isIdleTimerDisabled = false
             autoImmerseTask?.cancel()
         }
-        .sheet(isPresented: $showQueue) { queueSheet }
-        .sheet(isPresented: $showActions) {
-            PlayerActionsSheet(song: song, onOpenLyricShare: {
-                showActions = false
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-                    showLyricShare = true
-                }
-            })
-            .environmentObject(appState)
-        }
-        .sheet(isPresented: $showLyricShare) {
-            LyricShareSheet(song: song, lyrics: appState.lyrics, accent: appState.effectiveAccentColor)
+        .sheet(item: $activeSheet) { sheet in
+            switch sheet {
+            case .queue:
+                queueSheet
+            case .actions:
+                PlayerActionsSheet(song: song, onOpenLyricShare: {
+                    activeSheet = nil
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                        activeSheet = .lyricShare
+                    }
+                })
                 .environmentObject(appState)
+            case .lyricShare:
+                LyricShareSheet(song: song, lyrics: appState.lyrics, accent: appState.effectiveAccentColor)
+                    .environmentObject(appState)
+            case .lyricsOptions:
+                LyricsOptionsSheet(lyricOffsetMs: $lyricOffsetMs, song: song, onShare: {
+                    activeSheet = nil
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+                        activeSheet = .lyricShare
+                    }
+                })
+                .environmentObject(appState)
+            }
         }
         .alert("已复制歌词", isPresented: Binding(
             get: { copiedLyricTip != nil },
@@ -637,7 +692,7 @@ private struct PlayerContentStage: View {
                 Spacer()
 
                 Button {
-                    showActions = true
+                    activeSheet = .actions
                 } label: {
                     Image(systemName: "ellipsis")
                         .font(.title3.weight(.semibold))
@@ -731,73 +786,8 @@ private struct PlayerContentStage: View {
             )
 
             if !controlsHiddenByImmerse {
-                Menu {
-                    Button {
-                        appState.updateSettings { $0.showLyricTranslation.toggle() }
-                    } label: {
-                        Label(
-                            settings.showLyricTranslation ? "隐藏歌词翻译" : "显示歌词翻译",
-                            systemImage: "character.book.closed"
-                        )
-                    }
-                    Button {
-                        appState.updateSettings { $0.immersiveLyrics.toggle() }
-                    } label: {
-                        Label(
-                            settings.immersiveLyrics ? "关闭沉浸柔焦" : "开启沉浸柔焦",
-                            systemImage: "sparkles"
-                        )
-                    }
-                    Button {
-                        isTranslatingLlm = true
-                        Task {
-                            await appState.translateCurrentLyricsWithLlm()
-                            isTranslatingLlm = false
-                        }
-                    } label: {
-                        Label(
-                            isTranslatingLlm ? "大模型翻译中…" : "用大模型翻译当前歌词",
-                            systemImage: "wand.and.stars"
-                        )
-                    }
-                    Button {
-                        showLyricShare = true
-                    } label: {
-                        Label("生成歌词分享卡片", systemImage: "square.and.arrow.up")
-                    }
-                    Menu("歌词进度微调 (\(lyricOffsetMs == 0 ? "0s" : String(format: "%+.1fs", Double(lyricOffsetMs) / 1000.0)))") {
-                        Button("歌词提前 0.5 秒") { lyricOffsetMs += 500 }
-                        Button("歌词延后 0.5 秒") { lyricOffsetMs -= 500 }
-                        Button("重置偏移 (0s)") { lyricOffsetMs = 0 }
-                    }
-                    Menu("歌词字号") {
-                        ForEach([(16.0, "极小"), (19.0, "小"), (22.0, "常规"), (26.0, "大"), (30.0, "极大")], id: \.0) { size, label in
-                            Button {
-                                appState.updateSettings { $0.lyricFontSize = size }
-                            } label: {
-                                HStack {
-                                    Text(label)
-                                    if abs(settings.lyricFontSize - size) < 1.0 {
-                                        Image(systemName: "checkmark")
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    Menu("歌词主题") {
-                        ForEach(LyricThemeStyle.allCases) { theme in
-                            Button {
-                                appState.updateSettings { $0.lyricTheme = theme }
-                            } label: {
-                                HStack {
-                                    Text(theme.rawValue)
-                                    if settings.lyricTheme == theme {
-                                        Image(systemName: "checkmark")
-                                    }
-                                }
-                            }
-                        }
-                    }
+                Button {
+                    activeSheet = .lyricsOptions
                 } label: {
                     Image(systemName: "slider.horizontal.3")
                         .font(.subheadline.weight(.semibold))
@@ -806,6 +796,8 @@ private struct PlayerContentStage: View {
                         .background(Color.white.opacity(0.16), in: Circle())
                         .overlay(Circle().strokeBorder(Color.white.opacity(0.38), lineWidth: 0.7))
                 }
+                .buttonStyle(ClioPressScaleButtonStyle(scale: 0.92))
+                .accessibilityLabel("歌词设置")
                 .padding(.trailing, 20)
                 .padding(.bottom, 10)
                 .transition(.opacity)
@@ -1048,7 +1040,7 @@ private struct PlayerContentStage: View {
             Spacer()
 
             Button {
-                showQueue = true
+                activeSheet = .queue
             } label: {
                 Image(systemName: "list.bullet")
                     .font(.title3)
@@ -1091,7 +1083,7 @@ private struct PlayerContentStage: View {
                         Button {
                             ClioHaptics.medium()
                             appState.clearQueue()
-                            showQueue = false
+                            activeSheet = nil
                         } label: {
                             Image(systemName: "trash")
                                 .font(.system(size: 13, weight: .semibold))
@@ -1124,7 +1116,7 @@ private struct PlayerContentStage: View {
                                 Button {
                                     ClioHaptics.light()
                                     appState.playAt(index: idx)
-                                    showQueue = false
+                                    activeSheet = nil
                                 } label: {
                                     HStack(spacing: 12) {
                                         CoverArtworkView(urlString: item.artworkURL, size: 46, cornerRadius: 12)
@@ -1264,15 +1256,8 @@ private struct PlayerContentStage: View {
             }
 
             if showLyrics && lyricTheme != .blur {
-                lyricTheme.overlayGradient
-                    .ignoresSafeArea()
-                if lyricTheme == .tokyo3d {
-                    TokyoSkylineSilhouette()
-                        .allowsHitTesting(false)
-                } else if lyricTheme == .deepStar || lyricTheme == .starMoon {
-                    StarfieldOverlay()
-                        .allowsHitTesting(false)
-                }
+                ClioLyricThemeBackdrop(theme: lyricTheme, isPlaying: audio.isPlaying)
+                    .allowsHitTesting(false)
             }
         }
     }
@@ -1285,41 +1270,7 @@ private struct PlayerContentStage: View {
 
 private extension LyricThemeStyle {
     var highlightColor: Color {
-        switch self {
-        case .blur: return .white
-        case .deepStar: return Color(red: 0.56, green: 0.84, blue: 1.0)
-        case .afterglow: return Color(red: 1.0, green: 0.78, blue: 0.56)
-        case .fluidShard: return Color(red: 0.86, green: 0.78, blue: 1.0)
-        case .lightYear: return Color(red: 0.75, green: 0.94, blue: 1.0)
-        case .neonCity: return Color(red: 1.0, green: 0.48, blue: 0.86)
-        case .windLetter: return Color(red: 0.98, green: 0.92, blue: 0.80)
-        case .starMoon: return Color(red: 0.84, green: 0.88, blue: 1.0)
-        case .limeSoda: return Color(red: 0.70, green: 1.0, blue: 0.78)
-        case .monetGarden: return Color(red: 0.88, green: 0.84, blue: 1.0)
-        case .fadedFilm: return Color(red: 0.96, green: 0.88, blue: 0.72)
-        case .tokyo3d: return Color(red: 0.44, green: 0.90, blue: 1.0)
-        }
-    }
-
-    var overlayGradient: LinearGradient {
-        let colors: [Color]
-        switch self {
-        case .blur:
-            colors = [.clear, .clear]
-        case .deepStar:
-            colors = [Color(red: 0.04, green: 0.08, blue: 0.24).opacity(0.55), Color.black.opacity(0.45)]
-        case .afterglow:
-            colors = [Color(red: 0.48, green: 0.18, blue: 0.22).opacity(0.42), Color(red: 0.14, green: 0.08, blue: 0.18).opacity(0.46)]
-        case .neonCity:
-            colors = [Color(red: 0.30, green: 0.06, blue: 0.36).opacity(0.46), Color(red: 0.04, green: 0.16, blue: 0.30).opacity(0.48)]
-        case .tokyo3d:
-            colors = [Color(red: 0.04, green: 0.14, blue: 0.28).opacity(0.54), Color(red: 0.16, green: 0.06, blue: 0.24).opacity(0.48)]
-        case .limeSoda:
-            colors = [Color(red: 0.06, green: 0.24, blue: 0.16).opacity(0.44), Color.black.opacity(0.36)]
-        default:
-            colors = [highlightColor.opacity(0.20), Color.black.opacity(0.38)]
-        }
-        return LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing)
+        LyricThemeSpec.spec(for: self).accent
     }
 }
 
@@ -2076,6 +2027,10 @@ struct ImmersiveLyricsView: View {
         lyrics.lastIndex(where: { $0.timeMs <= currentTimeMs }) ?? 0
     }
 
+    private var spec: LyricThemeSpec {
+        LyricThemeSpec.spec(for: lyricTheme)
+    }
+
     var body: some View {
         if lyrics.isEmpty {
             VStack {
@@ -2095,31 +2050,36 @@ struct ImmersiveLyricsView: View {
                             let distance = abs(idx - activeIndex)
                             VStack(alignment: .leading, spacing: 5) {
                                 if isActive {
-                                    TimelineView(.animation(paused: !isPlaying)) { _ in
+                                    TimelineView(.animation(paused: !isPlaying)) { timeline in
                                         let nowMs = liveTimeMs()
+                                        let phase = timeline.date.timeIntervalSinceReferenceDate
                                         activeLineView(line: line, nowMs: nowMs)
+                                            .rotation3DEffect(
+                                                .degrees(sin(phase * 0.55) * 0.55),
+                                                axis: (x: 0, y: 1, z: 0),
+                                                perspective: 0.22
+                                            )
+                                            .offset(y: sin(phase * 0.82) * 1.1)
                                     }
                                 } else {
                                     Text(line.text)
-                                        .font(.system(size: CGFloat(max(14, baseFontSize - 2)), weight: .semibold))
-                                        .foregroundStyle(Color.white.opacity(0.36))
+                                        .font(inactiveFont)
+                                        .tracking(spec.letterSpacing * CGFloat(max(14, baseFontSize - 2)))
+                                        .foregroundStyle(spec.secondaryInk.opacity(0.40))
                                 }
 
                                 if showTranslation, let trans = line.translation, !trans.isEmpty {
                                     Text(trans)
-                                        .font(.system(
-                                            size: CGFloat(max(11, baseFontSize * translationScale)),
-                                            weight: .medium
-                                        ))
+                                        .font(translationFont)
                                         .foregroundStyle(
                                             isActive
-                                                ? lyricTheme.highlightColor.opacity(0.84)
-                                                : Color.white.opacity(0.34)
+                                                ? spec.secondaryInk.opacity(0.88)
+                                                : spec.secondaryInk.opacity(0.36)
                                         )
                                 }
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .scaleEffect(isActive ? 1.03 : 0.96, anchor: .leading)
+                            .scaleEffect(isActive ? min(1.10, spec.heroScale) : 0.96, anchor: .leading)
                             .blur(radius: (!immersiveBlur || isActive) ? 0 : min(2.2, Double(distance) * 0.65))
                             .animation(ClioSpring.snappy, value: activeIndex)
                             .id(idx)
@@ -2172,6 +2132,24 @@ struct ImmersiveLyricsView: View {
         }
     }
 
+    private var inactiveFont: Font {
+        let base = Font.system(
+            size: CGFloat(max(14, baseFontSize - 2)),
+            weight: spec.subWeight,
+            design: spec.fontDesign
+        )
+        return spec.italicSub ? base.italic() : base
+    }
+
+    private var translationFont: Font {
+        let base = Font.system(
+            size: CGFloat(max(11, baseFontSize * translationScale)),
+            weight: .medium,
+            design: spec.fontDesign
+        )
+        return spec.italicSub ? base.italic() : base
+    }
+
     @ViewBuilder
     private func activeLineView(line: LyricLine, nowMs: Int64) -> some View {
         let size = CGFloat(baseFontSize + 2)
@@ -2179,7 +2157,8 @@ struct ImmersiveLyricsView: View {
             line: line,
             nowMs: nowMs,
             fontSize: size,
-            highlightColor: lyricTheme.highlightColor
+            highlightColor: spec.accent,
+            spec: spec
         )
     }
 }
@@ -2192,8 +2171,49 @@ private struct ClioWordLyricRowView: View {
     let nowMs: Int64
     let fontSize: CGFloat
     let highlightColor: Color
+    let spec: LyricThemeSpec
 
     @State private var measuredWidth: CGFloat = 320
+
+    private var swiftUIFont: Font {
+        let base = Font.system(size: fontSize, weight: spec.mainWeight, design: spec.fontDesign)
+        return spec.italicMain ? base.italic() : base
+    }
+
+    private var uiWeight: UIFont.Weight {
+        switch spec.mainWeight {
+        case .ultraLight: return .ultraLight
+        case .thin: return .thin
+        case .light: return .light
+        case .regular: return .regular
+        case .medium: return .medium
+        case .semibold: return .semibold
+        case .heavy: return .heavy
+        case .black: return .black
+        default: return .bold
+        }
+    }
+
+    private var uiFont: UIFont {
+        let base = UIFont.systemFont(ofSize: fontSize, weight: uiWeight)
+        let design: UIFontDescriptor.SystemDesign
+        switch spec.typeFace {
+        case .serif: design = .serif
+        case .rounded: design = .rounded
+        case .monospaced: design = .monospaced
+        case .standard: design = .default
+        }
+        var descriptor = base.fontDescriptor.withDesign(design) ?? base.fontDescriptor
+        if spec.italicMain,
+           let italic = descriptor.withSymbolicTraits(.traitItalic) {
+            descriptor = italic
+        }
+        return UIFont(descriptor: descriptor, size: fontSize)
+    }
+
+    private var glowShadow: Color {
+        spec.glow.opacity(0.38)
+    }
 
     private struct VisualRow: Identifiable {
         let id: Int
@@ -2238,18 +2258,19 @@ private struct ClioWordLyricRowView: View {
         let rs = Double(row.startUtf16)
         let re = Double(row.endUtf16)
         let baseText = Text(row.text)
-            .font(.system(size: fontSize, weight: .bold))
+            .font(swiftUIFont)
+            .tracking(spec.letterSpacing * fontSize)
             .fixedSize(horizontal: true, vertical: false)
 
         if sung >= re {
             // 该视觉行已全部唱完
             baseText
                 .foregroundStyle(highlightColor)
-                .shadow(color: highlightColor.opacity(0.32), radius: 7)
+                .shadow(color: glowShadow, radius: max(2, spec.glowRadius * 0.7))
         } else if sung <= rs {
             // 该视觉行尚未唱到（绝不提前亮，彻底解决两行同时读字！）
             baseText
-                .foregroundStyle(Color.white.opacity(0.36))
+                .foregroundStyle(spec.ink.opacity(0.38))
         } else {
             // 当前正在唱的唯一视觉行：按精确字符像素位置 rowAt + 0.45em 羽化过渡带扫过
             let ch = min(row.endUtf16 - 1, max(row.startUtf16, Int(floor(sung))))
@@ -2264,11 +2285,11 @@ private struct ClioWordLyricRowView: View {
             let tail = max(lead + 0.001, min(1.0, (rowAt + feather * 0.5) / safeW))
 
             baseText
-                .foregroundStyle(Color.white.opacity(0.36))
+                .foregroundStyle(spec.ink.opacity(0.38))
                 .overlay(alignment: .leading) {
                     baseText
                         .foregroundStyle(highlightColor)
-                        .shadow(color: highlightColor.opacity(0.32), radius: 7)
+                        .shadow(color: glowShadow, radius: max(2, spec.glowRadius * 0.7))
                         .mask(
                             LinearGradient(
                                 stops: [
@@ -2317,8 +2338,10 @@ private struct ClioWordLyricRowView: View {
         let totalLen = ns.length
         guard totalLen > 0 else { return [] }
 
-        let font = UIFont.systemFont(ofSize: fontSize, weight: .bold)
-        let attr = NSAttributedString(string: line.text, attributes: [.font: font])
+        let attr = NSAttributedString(string: line.text, attributes: [
+            .font: uiFont,
+            .kern: spec.letterSpacing * fontSize
+        ])
         let typesetter = CTTypesetterCreateWithAttributedString(attr)
 
         var rows: [VisualRow] = []

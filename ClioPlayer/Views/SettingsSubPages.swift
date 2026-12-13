@@ -586,7 +586,9 @@ struct CloudSettingsView: View {
 // MARK: - 首页板块排序与显隐（同时支持网易云 & QQ）
 struct HomeSectionOrderView: View {
     @EnvironmentObject var appState: AppState
+    @Environment(\.dismiss) private var dismiss
     let isQq: Bool
+    var isModal: Bool = false
 
     private var order: [String] {
         isQq ? appState.settings.qqHomeOrder : appState.settings.neteaseHomeOrder
@@ -598,6 +600,11 @@ struct HomeSectionOrderView: View {
 
     var body: some View {
         List {
+            Section {
+                Text("拖动右侧把手调整顺序，关闭开关可隐藏板块；修改会立即生效。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
             ForEach(order, id: \.self) { id in
                 let isHidden = hidden.contains(id)
                 HStack {
@@ -633,6 +640,13 @@ struct HomeSectionOrderView: View {
         .environment(\.editMode, .constant(.active))
         .navigationTitle(isQq ? "QQ 首页排序" : "网易云首页排序")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if isModal {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("完成") { dismiss() }
+                }
+            }
+        }
     }
 }
 
