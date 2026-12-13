@@ -29,11 +29,19 @@ internal object ClioGitHub {
             parts[6].matches(Regex("[A-Za-z0-9][A-Za-z0-9_.+-]*"))
     }
 
-    /** 直连源加上按顺序兜底的镜像源。 */
+    /** 直连源加上按顺序兜底的镜像源。用于小体积文本（update.json、更新说明）的并行竞速。 */
     fun candidates(url: String): List<String> = buildList {
         add(url)
         mirrors.forEach { add("$it/$url") }
     }
+
+    /**
+     * APK 下载的候选源：镜像优先、直连兜底。DownloadManager 一条 URL 对应一个任务，
+     * 无法并行竞速，只能按顺序尝试；国内网络下直连 github release 资产常在建连后
+     * 长期零速，所以把可用性更高的镜像放前面，直连留作最后兜底。
+     */
+    fun downloadCandidates(url: String): List<String> =
+        mirrors.map { "$it/$url" } + url
 
     fun sourceLabel(url: String): String = runCatching { URI(url).host }.getOrNull().orEmpty()
 

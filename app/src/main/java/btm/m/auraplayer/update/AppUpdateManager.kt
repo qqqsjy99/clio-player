@@ -1,11 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 package btm.m.auraplayer.update
 
-import android.app.DownloadManager
+import android.content.ClipData
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
+import android.provider.Settings
+import android.util.Log
+import androidx.core.content.FileProvider
 import btm.m.auraplayer.BuildConfig
 import org.json.JSONObject
+import java.io.File
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
@@ -31,12 +36,21 @@ internal class UpdateSourceException(
     cause: Throwable?,
 ) : Exception("All update sources failed: ${attempted.joinToString()}", cause)
 
+/** 拉起系统安装器的结果。UI 需要区分「权限缺失」并跳转设置，不能静默失败。 */
+internal sealed interface InstallLaunchResult {
+    data object Launched : InstallLaunchResult
+    data object PermissionRequired : InstallLaunchResult
+    data class Failed(val message: String) : InstallLaunchResult
+}
+
 internal object AppUpdateManager {
     private const val CONNECT_TIMEOUT_MS = 3_000
     private const val READ_TIMEOUT_MS = 5_000
     // 单源受 connect/read 超时约束，但 DNS 解析不受它们控制；给整轮竞速一个总预算，
     // 保证所有源都不可达时（含 DNS 卡住）也在个位数秒内失败，而不是无限等待。
     private const val TOTAL_BUDGET_MS = 9_000L
+    /** 两个镜像 + 直连，最多尝试三个源。 */
+    const val DOWNLOAD_MAX_SOURCES = 3
 
     @Volatile
     var startupUpdateChecked: Boolean = false
@@ -80,21 +94,24 @@ internal object AppUpdateManager {
         }
     }
 
-    /** 依次探测直连/镜像，返回第一个可用的下载地址和来源 host。 */
-    fun resolveDownloadUrl(apkUrl: String): Pair<String, String> {
+    /**
+     * APK 下载候选源：镜像优先、直连兜底，最多三个。
+     * 与 update.json 共用 [ClioGitHub.mirrors]。
+     */
+    fun downloadCandidates(apkUrl: String): List<String> {
         check(ClioGitHub.isReleaseAsset(apkUrl)) { "Refusing to download from untrusted URL: $apkUrl" }
-        val attempted = mutableListOf<String>()
-        var lastError: Throwable? = null
-        for (candidate in ClioGitHub.candidates(apkUrl)) {
-            attempted += candidate
-            try {
-                probe(candidate)
-                return candidate to ClioGitHub.sourceLabel(candidate)
-            } catch (error: Throwable) {
-                lastError = error
-            }
-        }
-        throw UpdateSourceException(attempted, lastError)
+        return ClioGitHub.downloadCandidates(apkUrl).take(DOWNLOAD_MAX_SOURCES)
+    }
+
+    fun downloadPercent(bytes: Long, total: Long): Int? =
+        if (total > 0L) ((bytes.coerceAtLeast(0L) * 100L) / total).toInt().coerceIn(0, 100) else null
+
+    fun formatDownloadSpeed(bytesPerSecond: Long): String = when {
+        bytesPerSecond >= 1024L * 1024L ->
+            String.format(Locale.US, "%.1f MB/s", bytesPerSecond / (1024f * 1024f))
+        bytesPerSecond >= 1024L -> String.format(Locale.US, "%.0f KB/s", bytesPerSecond / 1024f)
+        bytesPerSecond > 0L -> "$bytesPerSecond B/s"
+        else -> ""
     }
 
     fun stripMarkdown(value: String): String = value
@@ -119,19 +136,61 @@ internal object AppUpdateManager {
         }
     }.getOrDefault(false)
 
-    fun installDownloadedApk(context: Context, downloadId: Long): Boolean = runCatching {
-        val manager = context.getSystemService(DownloadManager::class.java) ?: return@runCatching false
-        val cursor = manager.query(DownloadManager.Query().setFilterById(downloadId)) ?: return@runCatching false
-        val uri = cursor.use {
-            if (!it.moveToFirst()) return@use null
-            it.getString(it.getColumnIndexOrThrow(DownloadManager.COLUMN_LOCAL_URI))
-        } ?: return@runCatching false
-        val path = Uri.parse(uri).path ?: return@runCatching false
-        val process = Runtime.getRuntime().exec(arrayOf("su", "-c", "pm install -r $path"))
+    /** Root 静默安装：直接用下载完成的文件路径。 */
+    fun installApkSilently(path: String): Boolean = runCatching {
+        val file = File(path)
+        if (!file.isFile || file.length() == 0L) return@runCatching false
+        val process = Runtime.getRuntime().exec(arrayOf("su", "-c", "pm install -r ${file.absolutePath}"))
         process.inputStream.close()
         process.errorStream.close()
         process.waitFor() == 0
     }.getOrDefault(false)
+
+    fun hasInstallPermission(context: Context): Boolean =
+        context.packageManager.canRequestPackageInstalls()
+
+    /** 跳转「安装未知应用」授权页；厂商系统没有对应页面时退回通用的应用详情页。 */
+    fun openInstallPermissionSettings(context: Context) {
+        val packageUri = Uri.parse("package:${context.packageName}")
+        val direct = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, packageUri)
+        if (runCatching { context.startActivity(direct.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess) return
+        val fallback = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, packageUri)
+        runCatching { context.startActivity(fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+    }
+
+    /**
+     * 用 FileProvider 暴露下载目录里的 APK 并拉起系统安装器。
+     * DownloadManager 的 content:// URI 只授权给本应用，直接交给安装器在 Android 17 上会读不到文件；
+     * 这里改为把 getExternalFilesDir/Download 下的真实文件经 FileProvider 授权给安装器。
+     */
+    fun launchInstaller(context: Context, apk: File): InstallLaunchResult {
+        if (!apk.isFile || apk.length() == 0L) {
+            return InstallLaunchResult.Failed("安装包不存在或为空")
+        }
+        if (!hasInstallPermission(context)) return InstallLaunchResult.PermissionRequired
+        val uri = runCatching {
+            FileProvider.getUriForFile(context, "${context.packageName}.preset-files", apk)
+        }.getOrElse { error ->
+            Log.w("ClioUpdate", "FileProvider cannot expose ${apk.absolutePath}", error)
+            return InstallLaunchResult.Failed("无法读取安装包（FileProvider 配置错误）")
+        }
+        val intent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, "application/vnd.android.package-archive")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            clipData = ClipData.newRawUri("", uri)
+        }
+        return try {
+            context.startActivity(intent)
+            InstallLaunchResult.Launched
+        } catch (error: android.content.ActivityNotFoundException) {
+            Log.w("ClioUpdate", "No package installer activity", error)
+            InstallLaunchResult.Failed("未找到系统安装器")
+        } catch (error: SecurityException) {
+            Log.w("ClioUpdate", "Installer intent denied", error)
+            InstallLaunchResult.Failed("系统拒绝了安装请求")
+        }
+    }
 
     private fun fetchFirstAvailable(url: String, acceptJson: Boolean): Pair<String, String> {
         val candidates = ClioGitHub.candidates(url)
@@ -160,23 +219,6 @@ internal object AppUpdateManager {
             executor.shutdownNow()
         }
         throw UpdateSourceException(candidates, lastError)
-    }
-
-    private fun probe(url: String) {
-        val connection = (URL(url).openConnection() as HttpURLConnection).apply {
-            connectTimeout = CONNECT_TIMEOUT_MS
-            readTimeout = READ_TIMEOUT_MS
-            requestMethod = "GET"
-            setRequestProperty("Range", "bytes=0-0")
-            instanceFollowRedirects = true
-        }
-        try {
-            check(connection.responseCode in 200..299) {
-                "HTTP ${connection.responseCode} for $url"
-            }
-        } finally {
-            connection.disconnect()
-        }
     }
 
     private class HttpAttempt(

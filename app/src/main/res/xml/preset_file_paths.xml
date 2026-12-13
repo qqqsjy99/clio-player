@@ -2,4 +2,7 @@
 <paths xmlns:android="http://schemas.android.com/apk/res/android">
     <cache-path name="presets" path="preset-share/" />
     <cache-path name="lyrics" path="lyric-share/" />
+    <!-- DownloadManager 把更新 APK 落到 getExternalFilesDir(DIRECTORY_DOWNLOADS)，
+         安装时经 FileProvider 授权给系统安装器。 -->
+    <external-files-path name="updates" path="Download/" />
 </paths>

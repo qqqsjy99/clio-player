@@ -49,4 +49,15 @@ class AppUpdateManagerTest {
         assertFalse(ClioGitHub.isReleaseAsset(asset.replace("https://", "http://"), repository))
         assertFalse(ClioGitHub.isReleaseAsset("$asset?redirect=elsewhere", repository))
     }
+
+    @Test
+    fun apkDownloadCandidatesPreferMirrorsAndKeepDirectAsFallback() {
+        val asset = "https://github.com/qqqsjy99/clio-player/releases/download/v1.0.36/ClioPlayer-1.0.36-craft.apk"
+        val candidates = ClioGitHub.downloadCandidates(asset)
+
+        assertEquals(ClioGitHub.mirrors.size + 1, candidates.size)
+        assertEquals("https://gh-proxy.com/$asset", candidates.first())
+        assertEquals("https://ghfast.top/$asset", candidates[1])
+        assertEquals(asset, candidates.last())
+    }
 }

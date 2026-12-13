@@ -1,11 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 package btm.m.auraplayer.ui
 
-import android.app.DownloadManager
 import android.content.Context
-import android.content.Intent
-import android.net.Uri
-import android.os.Environment
 import android.util.Log
 import android.widget.Toast
 import androidx.compose.foundation.background
@@ -51,7 +47,10 @@ import androidx.compose.ui.unit.sp
 import btm.m.auraplayer.BuildConfig
 import btm.m.auraplayer.ui.navigation.DampedDragAnimation
 import btm.m.auraplayer.ui.navigation.InteractiveHighlight
+import btm.m.auraplayer.update.ApkDownloadState
 import btm.m.auraplayer.update.AppUpdateManager
+import btm.m.auraplayer.update.InstallLaunchResult
+import btm.m.auraplayer.update.UpdateDownloadCoordinator
 import btm.m.auraplayer.update.UpdateInfo
 import com.kyant.backdrop.backdrops.LayerBackdrop
 import com.kyant.backdrop.backdrops.layerBackdrop
@@ -135,13 +134,10 @@ fun SoftwareUpdatePage(
     val scope = rememberCoroutineScope()
     val backdrop = LocalToolbarBackdrop.current
     var state by remember { mutableStateOf<UpdateState>(UpdateState.Checking) }
-    var downloadId by remember { mutableStateOf<Long?>(null) }
-    var downloadProgress by remember { mutableIntStateOf(0) }
-    var downloaded by remember { mutableStateOf(false) }
-    var downloadSource by remember { mutableStateOf("") }
-    var resolvingSource by remember { mutableStateOf(false) }
+    var downloadState by remember { mutableStateOf<ApkDownloadState>(ApkDownloadState.Idle) }
     var rootAvailable by remember { mutableStateOf(false) }
     var installing by remember { mutableStateOf(false) }
+    var installPermissionMissing by remember { mutableStateOf(false) }
     val installPreferences = remember { context.getSharedPreferences("software_update", Context.MODE_PRIVATE) }
     var installMode by remember { mutableStateOf(installPreferences.getString("install_mode", "manual") ?: "manual") }
     var checkJob by remember { mutableStateOf<Job?>(null) }
@@ -150,11 +146,22 @@ fun SoftwareUpdatePage(
     val useThemePrimary = LocalAuraColorStyle.current.isDynamicEnabled ||
         LocalAppUiStyle.current != AppUiStyle.HYPER ||
         LocalAuraOklabScheme.current != null
+    val downloadCoordinator = remember(updateInfo?.apkUrl) {
+        updateInfo?.let { info ->
+            UpdateDownloadCoordinator(
+                context = context,
+                info = info,
+                scope = scope,
+                notificationDescription = tr("update_downloading_description", "下载更新"),
+            ) { downloadState = it }
+        }
+    }
 
     fun checkUpdate() {
         checkJob?.cancel()
         state = UpdateState.Checking
-        downloaded = false
+        downloadCoordinator?.cancel()
+        installPermissionMissing = false
         checkJob = scope.launch {
             val fetched = withContext(Dispatchers.IO) {
                 runCatching { AppUpdateManager.fetchUpdateInfo() }
@@ -203,116 +210,65 @@ fun SoftwareUpdatePage(
             installMode = installPreferences.getString("install_mode", "manual") ?: "manual"
         }
     }
-    LaunchedEffect(downloadId) {
-        val id = downloadId ?: return@LaunchedEffect
-        val manager = context.getSystemService(DownloadManager::class.java) ?: return@LaunchedEffect
-        while (true) {
-            val cursor = manager.query(DownloadManager.Query().setFilterById(id))
-            val active = cursor?.use {
-                if (!it.moveToFirst()) return@use false
-                val status = it.getInt(it.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))
-                val total = it.getLong(it.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES))
-                val current = it.getLong(it.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR))
-                if (total > 0) downloadProgress = ((current * 100L) / total).toInt().coerceIn(0, 100)
-                when (status) {
-                    DownloadManager.STATUS_SUCCESSFUL -> {
-                        downloaded = true
-                        false
-                    }
-                    DownloadManager.STATUS_FAILED -> {
-                        Toast.makeText(
-                            context,
-                            tr("update_download_failed", "下载失败") +
-                                downloadSource.takeIf(String::isNotEmpty)?.let { "（$it）" }.orEmpty(),
-                            Toast.LENGTH_LONG,
-                        ).show()
-                        downloadId = null
-                        false
-                    }
-                    else -> true
-                }
-            } ?: false
-            if (!active) break
-            delay(500)
-        }
-    }
-
     fun startDownload() {
-        val info = updateInfo ?: return
-        if (resolvingSource) return
-        if (downloaded) {
-            if (installMode == "silent" && rootAvailable) {
-                installing = true
-                scope.launch {
-                    val success = withContext(Dispatchers.IO) {
-                        AppUpdateManager.installDownloadedApk(context, downloadId!!)
-                    }
-                    installing = false
-                    if (!success) {
+        updateInfo ?: return
+        when (val current = downloadState) {
+            is ApkDownloadState.Completed -> {
+                if (installMode == "silent" && rootAvailable) {
+                    installing = true
+                    scope.launch {
+                        val success = withContext(Dispatchers.IO) {
+                            AppUpdateManager.installApkSilently(current.file.absolutePath)
+                        }
+                        installing = false
                         Toast.makeText(
                             context,
-                            tr("update_silent_install_failed", "静默安装失败，请改用手动安装"),
+                            if (success) {
+                                tr("update_installed_ok", "安装完成")
+                            } else {
+                                tr("update_silent_install_failed", "静默安装失败，请改用手动安装")
+                            },
                             Toast.LENGTH_SHORT,
                         ).show()
                     }
+                    return
+                }
+                when (val result = AppUpdateManager.launchInstaller(context, current.file)) {
+                    InstallLaunchResult.PermissionRequired -> {
+                        installPermissionMissing = true
+                        AppUpdateManager.openInstallPermissionSettings(context)
+                        Toast.makeText(
+                            context,
+                            tr(
+                                "update_install_permission_required",
+                                "请允许 Clio Player 安装未知应用后重试",
+                            ),
+                            Toast.LENGTH_LONG,
+                        ).show()
+                    }
+                    is InstallLaunchResult.Failed -> {
+                        Toast.makeText(context, result.message, Toast.LENGTH_LONG).show()
+                    }
+                    InstallLaunchResult.Launched -> installPermissionMissing = false
                 }
                 return
             }
-            val uri = context.getSystemService(DownloadManager::class.java)
-                ?.getUriForDownloadedFile(downloadId ?: return)
-            if (uri != null) {
-                context.startActivity(
-                    Intent(Intent.ACTION_VIEW).apply {
-                        setDataAndType(uri, "application/vnd.android.package-archive")
-                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    },
-                )
-            }
-            return
-        }
-        if (downloadId != null) {
-            context.getSystemService(DownloadManager::class.java)?.remove(downloadId!!)
-            downloadId = null
-            downloadProgress = 0
-            downloaded = false
-            return
-        }
-        resolvingSource = true
-        downloadSource = ""
-        scope.launch {
-            val resolved = withContext(Dispatchers.IO) {
-                runCatching { AppUpdateManager.resolveDownloadUrl(info.apkUrl) }
-            }
-            resolvingSource = false
-            val (url, source) = resolved.getOrElse { error ->
-                Log.w("ClioUpdate", "No reachable download source for ${info.apkUrl}", error)
+            is ApkDownloadState.Preparing,
+            is ApkDownloadState.Downloading,
+            is ApkDownloadState.Switching,
+            -> {
+                downloadCoordinator?.cancel()
                 Toast.makeText(
                     context,
-                    tr(
-                        "update_network_unreachable",
-                        "无法连接 GitHub（直连与镜像均失败），请检查网络后重试",
-                    ),
-                    Toast.LENGTH_LONG,
+                    tr("update_download_cancelled", "已取消下载"),
+                    Toast.LENGTH_SHORT,
                 ).show()
-                return@launch
+                return
             }
-            downloadSource = source
-            Log.i("ClioUpdate", "Downloading ${info.apkUrl} via $source")
-            val request = DownloadManager.Request(Uri.parse(url)).apply {
-                setTitle("Clio Player v${info.versionName}")
-                setDescription(
-                    tr("update_downloading_description", "下载更新") + " · $source",
-                )
-                setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-                setDestinationInExternalFilesDir(
-                    context,
-                    Environment.DIRECTORY_DOWNLOADS,
-                    "ClioPlayer-v${info.versionName.replace(' ', '-')}.apk",
-                )
-                setMimeType("application/vnd.android.package-archive")
-            }
-            downloadId = context.getSystemService(DownloadManager::class.java)?.enqueue(request)
+            else -> Unit
         }
+        installPermissionMissing = false
+        downloadCoordinator?.start()
     }
 
     LazyColumn(
@@ -422,6 +378,63 @@ fun SoftwareUpdatePage(
                                 .clickable { open("update_log") },
                         )
                         if (hasUpdate) {
+                            val statusLine = when (val download = downloadState) {
+                                is ApkDownloadState.Preparing ->
+                                    "${tr("update_download_preparing", "正在连接下载源")} · ${download.source}（${download.attempt}/${download.totalSources}）"
+                                is ApkDownloadState.Switching ->
+                                    "${tr("update_download_switching", "当前源无响应，正在切换下载源")} · ${download.nextSource}（${download.attempt}/${download.totalSources}）"
+                                is ApkDownloadState.Downloading -> if (download.bytes == 0L) {
+                                    "${tr("update_download_preparing", "正在连接下载源")} · ${download.source}（${download.attempt}/${download.totalSources}）"
+                                } else {
+                                    buildString {
+                                        append(tr("update_download_source", "下载源"))
+                                        append(": ")
+                                        append(download.source)
+                                        append(" · ")
+                                        append(AppUpdateManager.formatApkSize(download.bytes))
+                                        if (download.total > 0L) {
+                                            append(" / ")
+                                            append(AppUpdateManager.formatApkSize(download.total))
+                                        }
+                                    }
+                                }
+                                is ApkDownloadState.Failed ->
+                                    tr("update_download_all_failed", "直连与镜像均下载失败，请检查网络后重试")
+                                is ApkDownloadState.Completed ->
+                                    "${tr("update_download_done", "下载完成")} · ${download.source}"
+                                ApkDownloadState.Idle -> ""
+                            }
+                            if (statusLine.isNotEmpty()) {
+                                Text(
+                                    statusLine,
+                                    style = MiuixTheme.textStyles.body2,
+                                    color = if (downloadState is ApkDownloadState.Failed) {
+                                        MiuixTheme.colorScheme.error
+                                    } else {
+                                        MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                    },
+                                    modifier = Modifier.padding(top = 14.dp),
+                                )
+                            }
+                            if (installPermissionMissing) {
+                                Text(
+                                    tr(
+                                        "update_install_permission_required",
+                                        "需要允许 Clio Player 安装未知应用",
+                                    ),
+                                    style = MiuixTheme.textStyles.body2,
+                                    color = MiuixTheme.colorScheme.error,
+                                    modifier = Modifier.padding(top = 10.dp),
+                                )
+                                Text(
+                                    tr("update_install_open_settings", "打开设置"),
+                                    color = if (useThemePrimary) MiuixTheme.colorScheme.primary else Color(0xFF1976D2),
+                                    style = MiuixTheme.textStyles.body1,
+                                    modifier = Modifier
+                                        .padding(top = 6.dp)
+                                        .clickable { AppUpdateManager.openInstallPermissionSettings(context) },
+                                )
+                            }
                             HorizontalDivider(modifier = Modifier.padding(top = 14.dp, bottom = 12.dp))
                             val buttonBackdrop = rememberLayerBackdrop()
                             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -433,14 +446,25 @@ fun SoftwareUpdatePage(
                                 )
                                 UpdateToolbarButton(
                                     onClick = ::startDownload,
-                                    text = when {
-                                        installing -> tr("update_installing", "安装中")
-                                        downloaded -> tr("update_install_now", "立即安装")
-                                        downloadId != null -> buildString {
-                                            append("${tr("update_downloading", "下载中")} $downloadProgress%")
-                                            downloadSource.takeIf(String::isNotEmpty)?.let { append(" · $it") }
+                                    text = if (installing) {
+                                        tr("update_installing", "安装中")
+                                    } else {
+                                        when (val download = downloadState) {
+                                            is ApkDownloadState.Completed -> tr("update_install_now", "立即安装")
+                                            is ApkDownloadState.Preparing ->
+                                                tr("update_download_preparing_button", "准备下载…")
+                                            is ApkDownloadState.Switching ->
+                                                tr("update_download_switching_button", "切换下载源…")
+                                            is ApkDownloadState.Downloading -> buildString {
+                                                append(tr("update_downloading", "下载中"))
+                                                download.percent?.let { append(" $it%") }
+                                                val speed = AppUpdateManager.formatDownloadSpeed(download.bytesPerSecond)
+                                                if (speed.isNotEmpty()) append(" · $speed")
+                                            }
+                                            is ApkDownloadState.Failed ->
+                                                tr("update_download_retry", "重试下载")
+                                            else -> tr("update_download_now", "立即下载")
                                         }
-                                        else -> tr("update_download_now", "立即下载")
                                     },
                                     primary = true,
                                     enabled = !installing,
