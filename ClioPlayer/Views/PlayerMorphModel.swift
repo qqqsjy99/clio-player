@@ -18,6 +18,14 @@ final class PlayerMorphModel: ObservableObject {
     /// 是否正在展示全屏播放页（供底栏淡出使用）。
     @Published private(set) var isPresenting: Bool = false
 
+    /// 是否处于「收起」阶段（按钮关闭或拖拽松手已决定收起）。
+    ///
+    /// 播放页自身已经按 progress 淡出，如果底栏迷你条再按 1 - progress 二次淡入，
+    /// 收起后半段迷你条几乎不可见，最后一帧会像闪了一下空白。
+    /// 收起阶段让迷你条保持完全不透明，由淡出的播放页自然把它「揭开」，
+    /// 形变封面落点前迷你条就已经在原位，卸载 overlay 时不会出现空档。
+    @Published private(set) var isCollapsing: Bool = false
+
     /// 底栏封面在全局坐标中的 frame 与圆角。
     @Published private(set) var miniCoverFrame: CGRect?
     @Published private(set) var miniCornerRadius: CGFloat = 12
@@ -31,15 +39,17 @@ final class PlayerMorphModel: ObservableObject {
         return mini.width > 1 && mini.height > 1 && full.width > 1 && full.height > 1
     }
 
-    /// 底栏淡出系数：展开时随进度消失，收起时随进度回来。
+    /// 底栏淡出系数：展开时随进度消失；收起时保持不透明，交给播放页淡出揭开。
     var miniBarOpacity: Double {
-        isPresenting ? Double(max(0, min(1, 1 - progress))) : 1
+        if isCollapsing { return 1 }
+        return isPresenting ? Double(max(0, min(1, 1 - progress))) : 1
     }
 
     // MARK: - 生命周期
 
     /// 在插入 PlayerOverlayHost 之前调用：先让页面以 0 进度布局，避免首帧闪一下全屏。
     func prepareForPresentation() {
+        isCollapsing = false
         progress = 0
     }
 
@@ -48,10 +58,22 @@ final class PlayerMorphModel: ObservableObject {
         isPresenting = true
     }
 
+    /// 收起动画开始、播放页还没卸载时调用。
+    ///
+    /// 必须在本帧（无动画）把迷你条恢复为完全不透明：此时播放页通常还盖在
+    /// 底栏上，所以看不到这次切换；随着播放页淡出，迷你条会从一开始就完整可见。
+    func beginCollapsing() {
+        isCollapsing = true
+    }
+
     /// 收起完成、播放页卸载后调用。
+    ///
+    /// 这里刻意不再把 progress 改回 1：overlay 卸载与模型更新即使被 SwiftUI
+    /// 拆到相邻两帧，也不会让已经淡出的播放页/形变封面瞬间跳回全屏态。
+    /// 下一次展开前 `prepareForPresentation()` 会把 progress 归零。
     func finishPresentation() {
         isPresenting = false
-        progress = 1
+        isCollapsing = false
     }
 
     // MARK: - 进度
