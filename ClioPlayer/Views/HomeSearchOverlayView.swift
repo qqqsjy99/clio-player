@@ -6,6 +6,7 @@ struct HomeSearchOverlayView: View {
     @Binding var isPresented: Bool
     @ObservedObject var search: SearchState
     @FocusState private var isFocused: Bool
+    @State private var submittedQuery: String?
     @State private var selectedCategory = "综合"
     @State private var actionSong: Song?
     @Namespace private var scopeNamespace
@@ -35,12 +36,14 @@ struct HomeSearchOverlayView: View {
                         .disableAutocorrection(true)
                         .submitLabel(.search)
                         .onSubmit {
+                            submittedQuery = trimmedQuery
                             appState.performSearch()
                             search.recordHistory(search.query)
                         }
                     if !search.query.isEmpty {
                         Button {
                             search.query = ""
+                            submittedQuery = nil
                             appState.performSearch()
                         } label: {
                             Image(systemName: "xmark")
@@ -103,13 +106,11 @@ struct HomeSearchOverlayView: View {
                 .clioGlass(Capsule(), shadowRadius: 8, tintOpacity: 0.12)
                 .padding(.horizontal, 18)
 
-                // 输入联想建议（有云端接口时实时展示；接口无结果时回退匹配本地搜索历史）
-                if !suggestionList.isEmpty {
+                // 输入联想建议：仅在搜索框聚焦且输入内容与已提交关键词不同时展示，避免遮挡搜索结果。
+                if isShowingSuggestions {
                     suggestionPanel(suggestionList)
-                }
-
-                // 搜索结果卡片流（外层已有全屏 .ultraThinMaterial，每行用轻量半透底板替代逐行实时液态玻璃模糊，确保长列表 120fps 滑动）
-                if search.isSearching {
+                    Spacer(minLength: 0)
+                } else if search.isSearching {
                     Spacer()
                     ProgressView("搜索中…")
                     Spacer()
@@ -213,6 +214,12 @@ struct HomeSearchOverlayView: View {
         search.query.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    /// 搜索框聚焦且尚未提交当前关键词时展示联想建议。
+    private var isShowingSuggestions: Bool {
+        guard isFocused, !trimmedQuery.isEmpty, submittedQuery != trimmedQuery else { return false }
+        return !suggestionList.isEmpty
+    }
+
     /// 优先使用云端联想结果；接口暂无结果时回退展示与输入匹配的本地搜索历史。
     private var suggestionList: [SearchSuggestion] {
         guard !trimmedQuery.isEmpty else { return [] }
@@ -235,6 +242,7 @@ struct HomeSearchOverlayView: View {
 
     private func applySuggestion(_ suggestion: SearchSuggestion) {
         search.query = suggestion.keyword
+        submittedQuery = suggestion.keyword
         search.recordHistory(suggestion.keyword)
         appState.performSearch()
         isFocused = true
@@ -314,6 +322,7 @@ struct HomeSearchOverlayView: View {
                             ForEach(search.history, id: \.self) { keyword in
                                 Button {
                                     search.query = keyword
+                                    submittedQuery = keyword
                                     search.recordHistory(keyword)
                                     appState.performSearch()
                                     isFocused = true
