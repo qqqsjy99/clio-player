@@ -52,7 +52,7 @@ final class AppState: ObservableObject {
     func allKnownSongs() -> [Song] {
         var seen = Set<String>()
         var out: [Song] = []
-        for s in (localSongs + favoriteSongs + recentSongs + recommendedSongs + qqRecommendedSongs + queue) {
+        for s in (localSongs + favoriteSongs + neteaseLikedSongs + recentSongs + recommendedSongs + qqRecommendedSongs + queue) {
             if seen.insert(s.id).inserted { out.append(s) }
         }
         return out
@@ -111,6 +111,8 @@ final class AppState: ObservableObject {
     @Published var neteaseUserPlaylists: [CloudPlaylist] = []
     // 云端「通用」服务端真实数据
     @Published var neteaseLikedSongs: [Song] = []
+    @Published var neteaseLikedIds: Set<String> = []
+    @Published var neteaseLikedIdsReady: Bool = false
     @Published var neteaseLikedCount: Int = 0
     @Published var neteaseSubscribedAlbums: [CloudAlbum] = []
     @Published var neteaseFollowedArtists: [CloudArtist] = []
@@ -151,6 +153,14 @@ final class AppState: ObservableObject {
     private var playTask: Task<Void, Never>?
     private var searchTask: Task<Void, Never>?
     private var fallbackRetrySongId: String?
+    /// 启动磁盘加载完成前记录用户的红心增删，避免 bootstrap() 回写旧磁盘快照冲掉刚点的喜欢。
+    private var favoritesBootstrapped = false
+    private var preBootstrapAddedFavorites: [Song] = []
+    private var preBootstrapRemovedFavoriteIds: Set<String> = []
+    /// 进行中的网易云红心目标态（key = song.id），避免并发刷新时发生红心状态回弹。
+    private var pendingNeteaseLikeTargets: [String: Bool] = [:]
+    private var pendingNeteaseLikeSongs: [String: Song] = [:]
+    private var neteaseSyncGeneration: Int = 0
 
     var currentSong: Song? {
         guard queue.indices.contains(currentIndex) else { return nil }
@@ -291,10 +301,7 @@ final class AppState: ObservableObject {
         lxScriptIsBuiltin = LxSourceEngine.shared.isBuiltinSource
         localSongs = loaded.local
         if let r = loaded.recent { recentSongs = r }
-        if let f = loaded.favorites {
-            favoriteSongs = f
-            favoriteIds = Set(f.map(\.id))
-        }
+        mergeLoadedFavorites(loaded.favorites)
         if let pl = loaded.playlists { userPlaylists = pl }
         blockedSongIds = Set(UserDefaults.standard.stringArray(forKey: "clio.blockedSongs") ?? [])
         if let snap = loaded.snapshot {
@@ -412,9 +419,105 @@ final class AppState: ObservableObject {
         if !payload.charts.isEmpty { qqCharts = payload.charts }
     }
 
+    private func mergeLoadedFavorites(_ diskFavorites: [Song]?) {
+        let baseDisk = diskFavorites ?? []
+        var merged: [Song] = []
+        var seen = Set<String>()
+
+        // 先放冷启动期间新点喜欢的歌曲（保持最新置顶）
+        for song in preBootstrapAddedFavorites where !preBootstrapRemovedFavoriteIds.contains(song.id) {
+            if seen.insert(song.id).inserted {
+                merged.append(song)
+            }
+        }
+        // 再合并磁盘已持久化的歌曲（过滤掉冷启动期间刚取消喜欢的歌曲）
+        for song in baseDisk where !preBootstrapRemovedFavoriteIds.contains(song.id) {
+            if seen.insert(song.id).inserted {
+                merged.append(song)
+            }
+        }
+        // 若历史版本仅存了 clio.favorites IDs 而无 favorite_songs.json，则尽力从已知曲库恢复
+        if diskFavorites == nil && !favoriteIds.isEmpty {
+            let known = songsMapById()
+            for id in favoriteIds where !preBootstrapRemovedFavoriteIds.contains(id) {
+                if let song = known[id], seen.insert(song.id).inserted {
+                    merged.append(song)
+                }
+            }
+        }
+
+        let hadPreBootstrapMutations = !preBootstrapAddedFavorites.isEmpty || !preBootstrapRemovedFavoriteIds.isEmpty
+        favoritesBootstrapped = true
+        preBootstrapAddedFavorites.removeAll()
+        preBootstrapRemovedFavoriteIds.removeAll()
+
+        favoriteSongs = merged
+        favoriteIds = Set(merged.map(\.id))
+
+        if hadPreBootstrapMutations || (diskFavorites == nil && !merged.isEmpty) {
+            persistFavoritesSnapshot()
+        }
+    }
+
+    private func persistFavoritesSnapshot() {
+        let idsSnapshot = Array(favoriteIds)
+        let songsSnapshot = favoriteSongs
+        let url = favoritesFileURL()
+        UserDefaults.standard.set(idsSnapshot, forKey: "clio.favorites")
+        persistenceQueue.async {
+            if let data = try? JSONEncoder().encode(songsSnapshot) {
+                try? data.write(to: url, options: .atomic)
+            }
+        }
+    }
+
     private func applyNeteaseLibrary(_ library: NeteaseCloudLibraryPayload) {
-        if !library.likedSongs.isEmpty { neteaseLikedSongs = library.likedSongs }
-        if library.likedCount > 0 { neteaseLikedCount = library.likedCount }
+        if library.likedIdsLoaded {
+            var nextIds = library.likedIds
+            for (songId, target) in pendingNeteaseLikeTargets {
+                if target {
+                    nextIds.insert(songId)
+                } else {
+                    nextIds.remove(songId)
+                }
+            }
+            neteaseLikedIds = nextIds
+            neteaseLikedIdsReady = true
+        } else if library.likedSongsLoaded {
+            var nextIds = Set(library.likedSongs.map(\.id))
+            for (songId, target) in pendingNeteaseLikeTargets {
+                if target {
+                    nextIds.insert(songId)
+                } else {
+                    nextIds.remove(songId)
+                }
+            }
+            neteaseLikedIds = nextIds
+        }
+
+        if library.likedSongsLoaded {
+            var nextSongs = library.likedSongs
+            for (songId, target) in pendingNeteaseLikeTargets {
+                if target {
+                    if let song = pendingNeteaseLikeSongs[songId] {
+                        nextSongs.removeAll { $0.id == songId }
+                        nextSongs.insert(song, at: 0)
+                    }
+                } else {
+                    nextSongs.removeAll { $0.id == songId }
+                }
+            }
+            neteaseLikedSongs = nextSongs
+        }
+
+        if library.likedSongsLoaded || library.likedIdsLoaded {
+            let baseCount = max(
+                library.likedCount,
+                neteaseLikedSongs.count,
+                neteaseLikedIdsReady ? neteaseLikedIds.count : 0
+            )
+            neteaseLikedCount = baseCount
+        }
         if !library.albums.isEmpty { neteaseSubscribedAlbums = library.albums }
         if !library.artists.isEmpty { neteaseFollowedArtists = library.artists }
     }
@@ -547,7 +650,7 @@ final class AppState: ObservableObject {
     }
 
     func songsMapById() -> [String: Song] {
-        let all = localSongs + favoriteSongs + recentSongs + recommendedSongs + qqRecommendedSongs
+        let all = localSongs + favoriteSongs + neteaseLikedSongs + recentSongs + recommendedSongs + qqRecommendedSongs + queue
         return Dictionary(all.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
     }
 
@@ -814,27 +917,168 @@ final class AppState: ObservableObject {
 
     // MARK: - Favorites & Local
 
+    /// 云端「通用 -> 喜欢的歌曲」合并列表（对齐 Android AuraViewModel.cloudLibraryFavorites）：
+    /// 本机收藏的在线歌曲 + 已登录网易云服务端的红心曲目（按 song.id 去重，最新点喜欢的排在最前）。
+    var cloudFavoriteSongs: [Song] {
+        var seen = Set<String>()
+        var out: [Song] = []
+        for song in favoriteSongs where !song.isLocal {
+            if seen.insert(song.id).inserted {
+                out.append(song)
+            }
+        }
+        if !neteaseCookie.isEmpty {
+            for song in neteaseLikedSongs {
+                if neteaseLikedIdsReady && !neteaseLikedIds.contains(song.id) { continue }
+                if seen.insert(song.id).inserted {
+                    out.append(song)
+                }
+            }
+        }
+        return out
+    }
+
+    /// 云端「通用 -> 喜欢的歌曲」展示总数（兼顾服务端红心数超过单页上限与非网易云本地收藏）。
+    var cloudFavoriteCount: Int {
+        let merged = cloudFavoriteSongs
+        guard !neteaseCookie.isEmpty else { return merged.count }
+        let extraLocalCount = favoriteSongs.filter { song in
+            guard !song.isLocal else { return false }
+            if song.provider == .netease && neteaseLikedIds.contains(song.id) {
+                return false
+            }
+            return true
+        }.count
+        let remoteTotal = max(
+            neteaseLikedCount,
+            neteaseLikedIdsReady ? neteaseLikedIds.count : neteaseLikedSongs.count
+        )
+        return max(merged.count, remoteTotal + extraLocalCount)
+    }
+
+    /// 全量收藏统计（本地歌曲收藏 + 云端喜欢总数）。
+    var totalFavoriteCount: Int {
+        let localOnlyCount = favoriteSongs.filter(\.isLocal).count
+        return localOnlyCount + cloudFavoriteCount
+    }
+
+    /// 判断歌单是否为当前已登录网易云账号的「我喜欢的音乐」。
+    func isNeteaseLikedPlaylist(_ playlist: CloudPlaylist) -> Bool {
+        guard !neteaseCookie.isEmpty, playlist.provider == .netease, playlist.specialType == 5 else {
+            return false
+        }
+        if let uid = neteaseProfile?.userId, !uid.isEmpty, !playlist.creatorId.isEmpty {
+            return playlist.creatorId == uid
+        }
+        return true
+    }
+
     func isFavorite(_ song: Song) -> Bool {
-        favoriteIds.contains(song.id)
+        if let pending = pendingNeteaseLikeTargets[song.id] {
+            return pending
+        }
+        if favoriteIds.contains(song.id) {
+            return true
+        }
+        if !neteaseCookie.isEmpty && song.provider == .netease && neteaseLikedIds.contains(song.id) {
+            return true
+        }
+        return false
     }
 
     func toggleFavorite(_ song: Song) {
-        if favoriteIds.contains(song.id) {
-            favoriteIds.remove(song.id)
-            favoriteSongs.removeAll { $0.id == song.id }
-        } else {
-            favoriteIds.insert(song.id)
-            favoriteSongs.insert(song, at: 0)
-        }
-        let idsSnapshot = Array(favoriteIds)
-        let songsSnapshot = favoriteSongs
-        let url = favoritesFileURL()
-        persistenceQueue.async {
-            UserDefaults.standard.set(idsSnapshot, forKey: "clio.favorites")
-            if let data = try? JSONEncoder().encode(songsSnapshot) {
-                try? data.write(to: url, options: .atomic)
+        let targetFavorite = !isFavorite(song)
+
+        if !favoritesBootstrapped {
+            if targetFavorite {
+                preBootstrapRemovedFavoriteIds.remove(song.id)
+                preBootstrapAddedFavorites.removeAll { $0.id == song.id }
+                preBootstrapAddedFavorites.insert(song, at: 0)
+            } else {
+                preBootstrapAddedFavorites.removeAll { $0.id == song.id }
+                preBootstrapRemovedFavoriteIds.insert(song.id)
             }
         }
+
+        if targetFavorite {
+            favoriteIds.insert(song.id)
+            favoriteSongs.removeAll { $0.id == song.id }
+            favoriteSongs.insert(song, at: 0)
+        } else {
+            favoriteIds.remove(song.id)
+            favoriteSongs.removeAll { $0.id == song.id }
+        }
+        persistFavoritesSnapshot()
+
+        // 已登录网易云且为网易云曲目：立即乐观同步内存红心列表，并异步同步至网易云服务端。
+        if !neteaseCookie.isEmpty && song.provider == .netease {
+            let wasInNetease = neteaseLikedIds.contains(song.id)
+                || neteaseLikedSongs.contains(where: { $0.id == song.id })
+            if targetFavorite {
+                neteaseLikedIds.insert(song.id)
+                neteaseLikedSongs.removeAll { $0.id == song.id }
+                neteaseLikedSongs.insert(song, at: 0)
+                if !wasInNetease {
+                    neteaseLikedCount = max(neteaseLikedCount + 1, neteaseLikedSongs.count)
+                    adjustNeteaseLikedPlaylistTrackCount(delta: 1)
+                }
+            } else {
+                neteaseLikedIds.remove(song.id)
+                neteaseLikedSongs.removeAll { $0.id == song.id }
+                if wasInNetease {
+                    neteaseLikedCount = max(0, neteaseLikedCount - 1)
+                    adjustNeteaseLikedPlaylistTrackCount(delta: -1)
+                }
+            }
+
+            pendingNeteaseLikeTargets[song.id] = targetFavorite
+            if targetFavorite {
+                pendingNeteaseLikeSongs[song.id] = song
+            } else {
+                pendingNeteaseLikeSongs.removeValue(forKey: song.id)
+            }
+            let cookieSnapshot = neteaseCookie
+            let generation = neteaseSyncGeneration
+            Task { [weak self] in
+                _ = await CloudMusicService.shared.setNeteaseSongLiked(
+                    trackId: song.trackId,
+                    like: targetFavorite,
+                    cookie: cookieSnapshot
+                )
+                guard let self, self.neteaseSyncGeneration == generation else { return }
+                if self.pendingNeteaseLikeTargets[song.id] == targetFavorite {
+                    self.pendingNeteaseLikeTargets.removeValue(forKey: song.id)
+                    self.pendingNeteaseLikeSongs.removeValue(forKey: song.id)
+                }
+            }
+        }
+    }
+
+    private func adjustNeteaseLikedPlaylistTrackCount(delta: Int) {
+        guard delta != 0,
+              let idx = neteaseUserPlaylists.firstIndex(where: { isNeteaseLikedPlaylist($0) }) else {
+            return
+        }
+        let old = neteaseUserPlaylists[idx]
+        let newCount = max(0, old.trackCount + delta)
+        let newSubtitle: String = {
+            if let range = old.subtitle.range(of: " 首 · ") {
+                let creator = old.subtitle[range.upperBound...]
+                return "\(newCount) 首 · \(creator)"
+            }
+            return old.subtitle
+        }()
+        neteaseUserPlaylists[idx] = CloudPlaylist(
+            id: old.id,
+            title: old.title,
+            subtitle: newSubtitle,
+            artworkURL: old.artworkURL,
+            provider: old.provider,
+            trackCount: newCount,
+            previewTracks: old.previewTracks,
+            specialType: old.specialType,
+            creatorId: old.creatorId
+        )
     }
 
     func importLocalAudio(urls: [URL]) {
@@ -853,6 +1097,11 @@ final class AppState: ObservableObject {
 
     func deleteLocalSong(_ song: Song) {
         localSongs.removeAll { $0.id == song.id }
+        if favoriteIds.contains(song.id) || favoriteSongs.contains(where: { $0.id == song.id }) {
+            favoriteIds.remove(song.id)
+            favoriteSongs.removeAll { $0.id == song.id }
+            persistFavoritesSnapshot()
+        }
         let snapshot = localSongs
         persistenceQueue.async {
             LocalLibraryManager.shared.deleteSong(song)
@@ -964,8 +1213,22 @@ final class AppState: ObservableObject {
     }
 
     func saveNeteaseCookie(_ cookie: String) {
+        let changed = (neteaseCookie != cookie)
         neteaseCookie = cookie
         UserDefaults.standard.set(cookie, forKey: "clio.netease.cookie")
+        if cookie.isEmpty || changed {
+            neteaseSyncGeneration += 1
+            neteaseProfile = nil
+            neteaseUserPlaylists = []
+            neteaseLikedSongs = []
+            neteaseLikedIds = []
+            neteaseLikedIdsReady = false
+            neteaseLikedCount = 0
+            neteaseSubscribedAlbums = []
+            neteaseFollowedArtists = []
+            pendingNeteaseLikeTargets.removeAll()
+            pendingNeteaseLikeSongs.removeAll()
+        }
         Task { await refreshHome() }
     }
 

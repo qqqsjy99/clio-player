@@ -161,7 +161,7 @@ private struct PlayerContentStage: View {
                                 .modifier(SurfaceContentRevealModifier(morph: morphModel))
                                 titleRow(song: song)
                                     .contentShape(Rectangle())
-                                    .highPriorityGesture(headerDismissGesture)
+                                    .simultaneousGesture(headerDismissGesture)
                                 PlayerProgressBar(song: song, settings: settings, audio: audio, clock: audio.clock)
                                 transportControls(settings: settings)
                                 if settings.showVolumeControl && geo.size.height >= 580 {
@@ -620,47 +620,53 @@ private struct PlayerContentStage: View {
             // 4. 常驻唯一歌名 / 歌手 / 收藏行：与封面同步连续上推到缩小封面右侧！
             if !controlsHiddenByImmerse {
                 HStack(spacing: 10) {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(song.title)
-                            .font(.system(size: 22, weight: .bold))
-                            .foregroundStyle(.white)
-                            .lineLimit(1)
-                        Text(song.artist)
-                            .font(.system(size: 15))
-                            .foregroundStyle(.white.opacity(0.76))
-                            .lineLimit(1)
+                    HStack(spacing: 0) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(song.title)
+                                .font(.system(size: 22, weight: .bold))
+                                .foregroundStyle(.white)
+                                .lineLimit(1)
+                            Text(song.artist)
+                                .font(.system(size: 15))
+                                .foregroundStyle(.white.opacity(0.76))
+                                .lineLimit(1)
+                        }
+                        .scaleEffect(showLyrics ? 0.84 : 1.0, anchor: .leading)
+                        Spacer(minLength: 8)
                     }
-                    .scaleEffect(showLyrics ? 0.84 : 1.0, anchor: .leading)
-
-                    Spacer(minLength: 8)
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        if showLyrics {
+                            withAnimation(springAnim) { showLyrics = false }
+                        }
+                    }
 
                     let isFav = appState.isFavorite(song)
                     Button {
                         ClioHaptics.light()
-                        appState.toggleFavorite(song)
+                        withAnimation(ClioSpring.bouncy) {
+                            appState.toggleFavorite(song)
+                        }
                     } label: {
                         Image(systemName: isFav ? "heart.fill" : "heart")
                             .font(.system(size: 20, weight: .semibold))
                             .foregroundStyle(isFav ? Color.red : Color.white.opacity(0.86))
-                            .frame(width: 38, height: 38)
+                            .frame(width: 40, height: 40)
                             .background(Color.white.opacity(0.14), in: Circle())
+                            .contentShape(Circle())
                     }
                     .buttonStyle(ClioPressScaleButtonStyle(scale: 0.88))
+                    .accessibilityLabel(isFav ? "取消喜欢" : "喜欢")
+                    .accessibilityIdentifier("player.favorite.button")
                 }
                 .frame(width: showLyrics ? max(120, colW - compactTitleX - 24) : titleW, height: titleH)
-                .contentShape(Rectangle())
                 .offset(
                     x: showLyrics ? compactTitleX : expandedTitleX,
                     y: showLyrics ? compactTitleY : expandedTitleY
                 )
                 .modifier(SurfaceContentRevealModifier(morph: morph))
                 .animation(springAnim, value: showLyrics)
-                .onTapGesture {
-                    if showLyrics {
-                        withAnimation(springAnim) { showLyrics = false }
-                    }
-                }
-                .highPriorityGesture(headerDismissGesture)
+                .simultaneousGesture(headerDismissGesture)
             }
 
             // 5. 底部控制区固定承托（支持下滑收起）
@@ -931,13 +937,17 @@ private struct PlayerContentStage: View {
                     appState.toggleFavorite(song)
                 }
             } label: {
-                Image(systemName: appState.isFavorite(song) ? "heart.fill" : "heart")
+                let isFav = appState.isFavorite(song)
+                Image(systemName: isFav ? "heart.fill" : "heart")
                     .font(.title2)
-                    .foregroundStyle(appState.isFavorite(song) ? Color(red: 1.0, green: 0.32, blue: 0.42) : .white.opacity(0.86))
+                    .foregroundStyle(isFav ? Color(red: 1.0, green: 0.32, blue: 0.42) : .white.opacity(0.86))
                     .frame(width: 40, height: 40)
                     .background(Color.white.opacity(0.14), in: Circle())
+                    .contentShape(Circle())
             }
             .buttonStyle(ClioPressScaleButtonStyle(scale: 0.85))
+            .accessibilityLabel(appState.isFavorite(song) ? "取消喜欢" : "喜欢")
+            .accessibilityIdentifier("player.favorite.button")
         }
         .padding(.horizontal, 26)
     }

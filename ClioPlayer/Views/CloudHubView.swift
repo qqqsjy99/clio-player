@@ -17,13 +17,13 @@ struct CloudHubView: View {
 
     private var isNeteaseLoggedIn: Bool { !appState.neteaseCookie.isEmpty }
 
-    /// 已登录时展示服务端「我喜欢的音乐」，未登录时回退到本地收藏（明确区分，不伪造云端数据）。
+    /// 合并本机收藏的在线歌曲与已登录网易云服务端红心，确保点击喜欢后列表与计数立刻同步。
     private var likedSongsForDisplay: [Song] {
-        isNeteaseLoggedIn ? appState.neteaseLikedSongs : appState.favoriteSongs
+        appState.cloudFavoriteSongs
     }
 
     private var likedCountForDisplay: Int {
-        isNeteaseLoggedIn ? appState.neteaseLikedCount : appState.favoriteSongs.count
+        appState.cloudFavoriteCount
     }
 
     private var allOnlinePlaylists: [CloudPlaylist] {
@@ -114,7 +114,8 @@ struct CloudHubView: View {
                         SongCollectionDetailView(
                             title: "喜欢的歌曲",
                             subtitle: "\(likedCountForDisplay) 首收藏曲目",
-                            songs: likedSongsForDisplay
+                            songs: likedSongsForDisplay,
+                            liveSource: .cloudFavorites
                         )
                     } label: {
                         quickTile(title: "喜欢的歌曲", count: "\(likedCountForDisplay) 首", icon: "heart.fill", color: .pink)
@@ -173,7 +174,8 @@ struct CloudHubView: View {
                                     title: "最近播放",
                                     subtitle: "\(appState.recentSongs.count) 首记录",
                                     songs: appState.recentSongs,
-                                    onClear: { appState.clearRecentSongs() }
+                                    onClear: { appState.clearRecentSongs() },
+                                    liveSource: .recent
                                 )
                             } label: {
                                 Text("查看全部")
@@ -232,7 +234,8 @@ struct CloudHubView: View {
                                         title: pl.name,
                                         subtitle: "\(plSongs.count) 首歌曲",
                                         songs: plSongs,
-                                        artworkURL: plSongs.first?.artworkURL ?? ""
+                                        artworkURL: plSongs.first?.artworkURL ?? "",
+                                        liveSource: .userPlaylist(id: pl.id)
                                     )
                                 } label: {
                                     HStack(spacing: 12) {
@@ -538,6 +541,14 @@ struct CloudHubView: View {
     }
 }
 
+/// 曲目合集详情页动态数据源：绑定后页内点喜欢/取消喜欢或切回播放页修改都能实时刷新。
+enum SongCollectionLiveSource: Equatable {
+    case localFavorites
+    case cloudFavorites
+    case recent
+    case userPlaylist(id: String)
+}
+
 // MARK: - 通用曲目合集详情页（歌单 / 专辑 / 艺人 / 收藏 / 最近播放复用）
 struct SongCollectionDetailView: View {
     @EnvironmentObject var appState: AppState
@@ -547,27 +558,60 @@ struct SongCollectionDetailView: View {
     let songs: [Song]
     var artworkURL: String? = nil
     var onClear: (() -> Void)? = nil
+    var liveSource: SongCollectionLiveSource? = nil
 
     @State private var searchText = ""
     @State private var actionSong: Song?
 
+    private var resolvedSongs: [Song] {
+        guard let liveSource else { return songs }
+        switch liveSource {
+        case .localFavorites:
+            return appState.favoriteSongs
+        case .cloudFavorites:
+            return appState.cloudFavoriteSongs
+        case .recent:
+            return appState.recentSongs
+        case .userPlaylist(let id):
+            guard let playlist = appState.userPlaylists.first(where: { $0.id == id }) else { return [] }
+            return appState.songs(forPlaylist: playlist)
+        }
+    }
+
+    private var resolvedSubtitle: String {
+        guard let liveSource else { return subtitle }
+        switch liveSource {
+        case .localFavorites:
+            return "\(resolvedSongs.count) 首歌曲"
+        case .cloudFavorites:
+            return "\(appState.cloudFavoriteCount) 首收藏曲目"
+        case .recent:
+            return "\(resolvedSongs.count) 首记录"
+        case .userPlaylist:
+            return "\(resolvedSongs.count) 首歌曲"
+        }
+    }
+
     private var filtered: [Song] {
         let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !q.isEmpty else { return songs }
-        return songs.filter {
+        let base = resolvedSongs
+        guard !q.isEmpty else { return base }
+        return base.filter {
             $0.title.lowercased().contains(q) || $0.artist.lowercased().contains(q)
         }
     }
 
     var body: some View {
+        let activeSongs = resolvedSongs
+        let activeSubtitle = resolvedSubtitle
         List {
-            if !songs.isEmpty {
+            if !activeSongs.isEmpty {
                 if isLandscapeWide {
                     // 横屏：头图压缩为 72pt，标题与操作区合并到同一行，纵向空间全部留给曲目列表。
                     Section {
                         HStack(spacing: 14) {
                             CoverArtworkView(
-                                urlString: artworkURL ?? songs.first?.artworkURL ?? "",
+                                urlString: artworkURL ?? activeSongs.first?.artworkURL ?? "",
                                 size: 72,
                                 cornerRadius: 14
                             )
@@ -575,7 +619,7 @@ struct SongCollectionDetailView: View {
                                 Text(title)
                                     .font(.title3.bold())
                                     .lineLimit(1)
-                                Text(subtitle)
+                                Text(activeSubtitle)
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                                     .lineLimit(1)
@@ -634,7 +678,7 @@ struct SongCollectionDetailView: View {
                 }
             }
 
-            Section(subtitle) {
+            Section(activeSubtitle) {
                 if filtered.isEmpty {
                     Text("暂无曲目").foregroundStyle(.secondary)
                 } else {
@@ -679,11 +723,16 @@ struct SongCollectionDetailView: View {
                 }
             }
         }
+        .refreshable {
+            if liveSource == .cloudFavorites {
+                await appState.refreshCloudLibrary()
+            }
+        }
         .searchable(text: $searchText, prompt: "在列表内搜索")
         .navigationTitle(isLandscapeWide ? "" : title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            if let onClear, !songs.isEmpty {
+            if let onClear, !activeSongs.isEmpty {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("清空", role: .destructive, action: onClear)
                 }

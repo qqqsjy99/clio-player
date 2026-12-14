@@ -1183,7 +1183,7 @@ struct ListeningReportSheet: View {
                 VStack(spacing: 18) {
                     HStack(spacing: 12) {
                         statTile("最近播放", "\(appState.recentSongs.count)", "music.note")
-                        statTile("我喜欢", "\(appState.favoriteSongs.count)", "heart.fill")
+                        statTile("我喜欢", "\(appState.totalFavoriteCount)", "heart.fill")
                         statTile("本地曲库", "\(appState.localSongs.count)", "folder.fill")
                     }
 
@@ -1310,10 +1310,21 @@ struct PlaylistDetailSheet: View {
     @State private var filterText = ""
     @State private var actionSong: Song?
 
+    private var displayTracks: [Song] {
+        if appState.isNeteaseLikedPlaylist(playlist) {
+            // 当前账号的「我喜欢的音乐」优先与实时红心列表保持同步。
+            if !appState.neteaseLikedSongs.isEmpty || !loading {
+                return appState.neteaseLikedSongs
+            }
+        }
+        return tracks
+    }
+
     private var filteredTracks: [Song] {
         let q = filterText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !q.isEmpty else { return tracks }
-        return tracks.filter {
+        let base = displayTracks
+        guard !q.isEmpty else { return base }
+        return base.filter {
             $0.title.lowercased().contains(q) || $0.artist.lowercased().contains(q)
         }
     }
@@ -1321,7 +1332,7 @@ struct PlaylistDetailSheet: View {
     var body: some View {
         NavigationStack {
             List {
-                if !tracks.isEmpty {
+                if !displayTracks.isEmpty {
                     if isLandscapeWide {
                         // 横屏：压缩封面头图，操作按钮并入同一行。
                         Section {
@@ -1444,6 +1455,16 @@ struct PlaylistDetailSheet: View {
                     .environmentObject(appState)
             }
             .task {
+                if appState.isNeteaseLikedPlaylist(playlist) {
+                    if !appState.neteaseLikedSongs.isEmpty {
+                        tracks = appState.neteaseLikedSongs
+                        loading = false
+                    }
+                    await appState.refreshCloudLibrary()
+                    tracks = appState.neteaseLikedSongs
+                    loading = false
+                    return
+                }
                 tracks = await CloudMusicService.shared.fetchPlaylistSongs(
                     playlist: playlist,
                     cookie: appState.neteaseCookie,

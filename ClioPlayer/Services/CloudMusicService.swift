@@ -1,3 +1,5 @@
+import CommonCrypto
+import CryptoKit
 import Foundation
 
 /// 一次拉齐 QQ 音乐首页所需的全部真实数据，避免 AppState 里堆叠大量请求。
@@ -15,7 +17,10 @@ struct QqHomePayload {
 /// 云端「通用」分栏的服务端真实数据（喜欢 / 收藏专辑 / 关注艺人）。
 struct NeteaseCloudLibraryPayload {
     var likedSongs: [Song] = []
+    var likedIds: Set<String> = []
     var likedCount: Int = 0
+    var likedSongsLoaded: Bool = false
+    var likedIdsLoaded: Bool = false
     var albums: [CloudAlbum] = []
     var artists: [CloudArtist] = []
 }
@@ -1949,11 +1954,26 @@ final class CloudMusicService {
         guard !cookie.isEmpty else { return NeteaseCloudLibraryPayload() }
         async let albumsTask = fetchNeteaseSubscribedAlbums(cookie: cookie)
         async let artistsTask = fetchNeteaseFollowedArtists(cookie: cookie)
+        async let likedIdsTask = fetchNeteaseLikedSongIds(uid: uid, cookie: cookie)
 
         var payload = NeteaseCloudLibraryPayload()
         if let likedPlaylist {
-            payload.likedSongs = await fetchNeteaseLikedSongs(playlist: likedPlaylist, cookie: cookie)
-            payload.likedCount = likedPlaylist.trackCount > 0 ? likedPlaylist.trackCount : payload.likedSongs.count
+            let songs = await fetchNeteaseLikedSongs(playlist: likedPlaylist, cookie: cookie)
+            if !songs.isEmpty || likedPlaylist.trackCount == 0 {
+                payload.likedSongs = songs
+                payload.likedSongsLoaded = true
+            }
+            payload.likedCount = likedPlaylist.trackCount > 0 ? likedPlaylist.trackCount : songs.count
+        }
+        let likedIdsRes = await likedIdsTask
+        if likedIdsRes.loaded {
+            payload.likedIds = likedIdsRes.ids
+            payload.likedIdsLoaded = true
+            if payload.likedCount == 0 {
+                payload.likedCount = likedIdsRes.ids.count
+            }
+        } else if payload.likedSongsLoaded {
+            payload.likedIds = Set(payload.likedSongs.map(\.id))
         }
         payload.albums = await albumsTask
         payload.artists = await artistsTask
@@ -1964,6 +1984,185 @@ final class CloudMusicService {
     func fetchNeteaseLikedSongs(playlist: CloudPlaylist, cookie: String) async -> [Song] {
         let rawId = playlist.id.replacingOccurrences(of: "netease:", with: "")
         return await fetchNeteasePlaylistSongs(rawId: rawId, cookie: cookie, limit: 1000)
+    }
+
+    /// 网易云当前账号红心歌曲 ID 全量列表（与 Android OfficialNeteaseClient likelist 对齐）。
+    func fetchNeteaseLikedSongIds(uid: String, cookie: String) async -> (ids: Set<String>, loaded: Bool) {
+        guard !uid.isEmpty, !cookie.isEmpty else { return ([], false) }
+        if let json = await postNeteaseEapi(
+            path: "/api/song/like/get",
+            payload: ["uid": uid],
+            cookie: cookie
+        ), let rawIds = json["ids"] as? [Any] {
+            let parsed = Set(rawIds.compactMap { item -> String? in
+                let id = jsonInt64(item)
+                return id > 0 ? "netease:\(id)" : nil
+            })
+            return (parsed, true)
+        }
+        // 降级直连 /api/song/like/get
+        guard let url = URL(string: "https://music.163.com/api/song/like/get?uid=\(uid)") else {
+            return ([], false)
+        }
+        var req = URLRequest(url: url)
+        req.setValue("https://music.163.com/", forHTTPHeaderField: "Referer")
+        req.setValue(sanitizedNeteaseCookie(cookie), forHTTPHeaderField: "Cookie")
+        guard let (data, _) = try? await session.data(for: req),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              (json["code"] as? Int ?? 200) == 200,
+              let rawIds = json["ids"] as? [Any] else {
+            return ([], false)
+        }
+        let parsed = Set(rawIds.compactMap { item -> String? in
+            let id = jsonInt64(item)
+            return id > 0 ? "netease:\(id)" : nil
+        })
+        return (parsed, true)
+    }
+
+    /// 网易云官方红心/取消红心同步接口（与 Android OfficialNeteaseClient like 对齐）。
+    @discardableResult
+    func setNeteaseSongLiked(trackId: String, like: Bool, cookie: String) async -> Bool {
+        guard !trackId.isEmpty, !cookie.isEmpty else { return false }
+        let payload: [String: Any] = [
+            "trackId": trackId,
+            "like": like,
+            "alg": "itembased",
+            "time": "3"
+        ]
+        if let json = await postNeteaseEapi(
+            path: "/api/radio/like",
+            payload: payload,
+            cookie: cookie
+        ), (json["code"] as? Int ?? -1) == 200 {
+            return true
+        }
+        // 降级直连 /api/radio/like
+        guard let url = URL(string: "https://music.163.com/api/radio/like?trackId=\(trackId)&like=\(like ? "true" : "false")&alg=itembased&time=3") else {
+            return false
+        }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("https://music.163.com/", forHTTPHeaderField: "Referer")
+        req.setValue(sanitizedNeteaseCookie(cookie), forHTTPHeaderField: "Cookie")
+        guard let (data, _) = try? await session.data(for: req),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return false
+        }
+        return (json["code"] as? Int ?? -1) == 200
+    }
+
+    // MARK: - 网易云 EAPI 请求辅助
+
+    private func parseCookieMap(_ cookie: String) -> [String: String] {
+        var map: [String: String] = [:]
+        for part in cookie.split(separator: ";") {
+            let trimmed = part.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let eq = trimmed.firstIndex(of: "=") else { continue }
+            let key = String(trimmed[..<eq]).trimmingCharacters(in: .whitespaces)
+            let val = String(trimmed[trimmed.index(after: eq)...]).trimmingCharacters(in: .whitespaces)
+            if !key.isEmpty && !val.isEmpty {
+                map[key] = val
+            }
+        }
+        // 已登录 MUSIC_U 会话不混发匿名 MUSIC_A（对齐 Android OfficialNeteaseClient）。
+        if let musicU = map["MUSIC_U"], !musicU.isEmpty {
+            map.removeValue(forKey: "MUSIC_A")
+        }
+        return map
+    }
+
+    private func sanitizedNeteaseCookie(_ cookie: String) -> String {
+        let map = parseCookieMap(cookie)
+        guard !map.isEmpty else { return cookie }
+        return map.map { "\($0.key)=\($0.value)" }.joined(separator: "; ")
+    }
+
+    private func postNeteaseEapi(path: String, payload: [String: Any], cookie: String) async -> [String: Any]? {
+        var cookies = parseCookieMap(cookie)
+        let csrf = cookies["__csrf"] ?? ""
+        let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+        let reqCounter = Int.random(in: 1000...9999)
+        var header: [String: Any] = [
+            "osver": "Microsoft-Windows-10-Professional-build-19045-64bit",
+            "deviceId": "CLIOIOSDEVICE0000000000000000000",
+            "os": "pc",
+            "appver": "3.1.17.204416",
+            "versioncode": "140",
+            "buildver": "\(nowMs / 1000)",
+            "resolution": "1920x1080",
+            "__csrf": csrf,
+            "channel": "netease",
+            "requestId": "\(nowMs)_\(reqCounter)"
+        ]
+        if let musicU = cookies["MUSIC_U"] { header["MUSIC_U"] = musicU }
+        if let nmtid = cookies["NMTID"] { header["NMTID"] = nmtid }
+
+        var bodyObj = payload
+        bodyObj["csrf_token"] = csrf
+        bodyObj["e_r"] = false
+        bodyObj["header"] = header
+
+        guard let jsonData = try? JSONSerialization.data(withJSONObject: bodyObj),
+              let jsonText = String(data: jsonData, encoding: .utf8),
+              let encryptedHex = encryptNeteaseEapi(path: path, text: jsonText) else {
+            return nil
+        }
+
+        let eapiPath = path.replacingOccurrences(of: "/api/", with: "/eapi/")
+        guard let url = URL(string: "https://interfacepc.music.163.com\(eapiPath)") else { return nil }
+
+        cookies["__remember_me"] = "true"
+        cookies["os"] = "pc"
+        cookies["appver"] = "3.1.17.204416"
+        cookies["channel"] = "netease"
+
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.httpBody = "params=\(encryptedHex)".data(using: .utf8)
+        req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        req.setValue("https://music.163.com/", forHTTPHeaderField: "Referer")
+        req.setValue("Mozilla/5.0 (Windows NT 10.0; WOW64) AppleWebKit/537.36 (KHTML, like Gecko) Safari/537.36 Chrome/91.0.4472.164 NeteaseMusicDesktop/3.1.29.205117", forHTTPHeaderField: "User-Agent")
+        req.setValue(cookies.map { "\($0.key)=\($0.value)" }.joined(separator: "; "), forHTTPHeaderField: "Cookie")
+
+        guard let (data, resp) = try? await session.data(for: req),
+              let http = resp as? HTTPURLResponse,
+              (200...299).contains(http.statusCode),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              (json["code"] as? Int ?? 200) == 200 else {
+            return nil
+        }
+        return json
+    }
+
+    private func encryptNeteaseEapi(path: String, text: String) -> String? {
+        let digestInput = Data("nobody\(path)use\(text)md5forencrypt".utf8)
+        let md5Hex = Insecure.MD5.hash(data: digestInput).map { String(format: "%02x", $0) }.joined()
+        let plain = Data("\(path)-36cd479b6b5-\(text)-36cd479b6b5-\(md5Hex)".utf8)
+        let key = Data("e82ckenh8dichen8".utf8)
+
+        let outCapacity = plain.count + kCCBlockSizeAES128
+        var outBytes = [UInt8](repeating: 0, count: outCapacity)
+        var outLength: Int = 0
+        let status: CCCryptorStatus = key.withUnsafeBytes { keyBuf in
+            plain.withUnsafeBytes { dataBuf in
+                CCCrypt(
+                    CCOperation(kCCEncrypt),
+                    CCAlgorithm(kCCAlgorithmAES),
+                    CCOptions(kCCOptionPKCS7Padding | kCCOptionECBMode),
+                    keyBuf.baseAddress,
+                    key.count,
+                    nil,
+                    dataBuf.baseAddress,
+                    plain.count,
+                    &outBytes,
+                    outCapacity,
+                    &outLength
+                )
+            }
+        }
+        guard status == kCCSuccess else { return nil }
+        return outBytes.prefix(outLength).map { String(format: "%02X", $0) }.joined()
     }
 
     /// 网易云收藏专辑（album/sublist，limit=50）。
