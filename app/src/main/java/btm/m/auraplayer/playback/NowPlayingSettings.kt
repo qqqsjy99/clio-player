@@ -195,6 +195,7 @@ class NowPlayingSettings(context: Context) {
         mutable.value = next
         prefs.edit().putString("config", NowPlayingCodec.encode(next)).apply()
         btm.m.auraplayer.widget.WidgetUpdateCoordinator.requestUpdate(appContext)
+        btm.m.auraplayer.widget.WidgetUpdateCoordinator.requestLyricUpdate(appContext, full = true)
     }
 }
 

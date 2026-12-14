@@ -85,6 +85,7 @@ class AuraApplication : Application(), SingletonImageLoader.Factory {
         btm.m.auraplayer.download.MusicDownloads.resume(this)
         if (btm.m.auraplayer.widget.WidgetUpdateCoordinator.hasActiveWidgets(this)) {
             btm.m.auraplayer.widget.WidgetUpdateCoordinator.requestUpdate(this)
+            btm.m.auraplayer.widget.WidgetUpdateCoordinator.requestLyricUpdate(this, full = true)
         }
     }
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -92,6 +93,7 @@ class AuraApplication : Application(), SingletonImageLoader.Factory {
         cutoutRingController.onConfigurationChanged()
         if (btm.m.auraplayer.widget.WidgetUpdateCoordinator.hasActiveWidgets(this)) {
             btm.m.auraplayer.widget.WidgetUpdateCoordinator.requestUpdate(this)
+            btm.m.auraplayer.widget.WidgetUpdateCoordinator.requestLyricUpdate(this, full = true)
         }
     }
     override fun newImageLoader(context: Context): ImageLoader = ImageLoader.Builder(context)

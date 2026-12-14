@@ -6,6 +6,7 @@ import android.appwidget.AppWidgetProvider
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import btm.m.auraplayer.playback.PlaybackService
 
 internal const val ACTION_MIUI_APPWIDGET_UPDATE = "miui.appwidget.action.APPWIDGET_UPDATE"
 
@@ -18,6 +19,7 @@ open class BaseAuraWidgetProvider : AppWidgetProvider() {
                 onUpdate(context, appWidgetManager, ids)
             } else {
                 WidgetUpdateCoordinator.requestUpdate(context)
+                WidgetUpdateCoordinator.requestLyricUpdate(context, full = true)
             }
             return
         }
@@ -27,6 +29,23 @@ open class BaseAuraWidgetProvider : AppWidgetProvider() {
     override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
         super.onUpdate(context, appWidgetManager, appWidgetIds)
         WidgetUpdateCoordinator.requestUpdate(context)
+        WidgetUpdateCoordinator.requestLyricUpdate(context, full = true)
+        PlaybackService.activeInstance?.onLyricWidgetsChanged()
+    }
+
+    override fun onDeleted(context: Context, appWidgetIds: IntArray) {
+        super.onDeleted(context, appWidgetIds)
+        WidgetUpdateCoordinator.requestLyricUpdate(context, full = true)
+        PlaybackService.activeInstance?.onLyricWidgetsChanged()
+    }
+
+    override fun onDisabled(context: Context) {
+        super.onDisabled(context)
+        // 只有最后一个歌词组件也没了才释放歌词大图缓存；其它类型组件被删不影响。
+        if (!WidgetUpdateCoordinator.hasLyricWidgets(context)) {
+            WidgetUpdateCoordinator.releaseLyricResources()
+        }
+        PlaybackService.activeInstance?.onLyricWidgetsChanged()
     }
 
     override fun onAppWidgetOptionsChanged(
@@ -43,6 +62,7 @@ open class BaseAuraWidgetProvider : AppWidgetProvider() {
             appWidgetManager.updateAppWidgetOptions(appWidgetId, newOptions)
         }
         WidgetUpdateCoordinator.requestUpdate(context)
+        WidgetUpdateCoordinator.requestLyricUpdate(context, full = true)
     }
 }
 
@@ -57,3 +77,6 @@ class AuraPlayerWidget4x3Provider : BaseAuraWidgetProvider()
 class AuraPlayerWidget4x4Provider : BaseAuraWidgetProvider()
 
 class AuraCoverWidgetProvider : BaseAuraWidgetProvider()
+
+/** 独立 4×2 桌面逐字歌词组件。 */
+class AuraLyricWidgetProvider : BaseAuraWidgetProvider()

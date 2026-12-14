@@ -11,6 +11,9 @@ import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.os.Build
 import android.os.Bundle
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
 import android.util.LruCache
 import android.util.SizeF
 import android.view.View
@@ -20,14 +23,18 @@ import btm.m.auraplayer.AuraApplication
 import btm.m.auraplayer.MainActivity
 import btm.m.auraplayer.R
 import btm.m.auraplayer.data.Appearance
+import btm.m.auraplayer.lyrics.LyricOffsetPreferences
+import btm.m.auraplayer.lyrics.lyricClockMs
 import btm.m.auraplayer.playback.NowPlayingCodec
 import btm.m.auraplayer.playback.NowPlayingConfig
+import btm.m.auraplayer.playback.PlaybackService
 import btm.m.auraplayer.playback.PlayerTheme
 import coil3.SingletonImageLoader
 import coil3.request.ImageRequest
 import coil3.request.SuccessResult
 import coil3.request.allowHardware
 import coil3.toBitmap
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -38,9 +45,15 @@ import kotlinx.coroutines.withContext
 internal object WidgetUpdateCoordinator {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val updateSignals = Channel<Context>(Channel.CONFLATED)
+    private val lyricUpdateSignals = Channel<Context>(Channel.CONFLATED)
+    private val lyricFullPending = AtomicBoolean(false)
 
     private val artworkBitmapCache = object : LruCache<String, Bitmap>(6) {}
     private val artworkSeedCache = object : LruCache<String, Int>(24) {}
+    // 逐字歌词只做局部文本更新；背景大图仅在曲目/主题/尺寸变化时重建并复用。
+    private val lyricBackgroundCache = object : LruCache<String, Bitmap>(3) {}
+    private val lyricSignatures = HashMap<Int, String>()
+    @Volatile private var lyricColors: WidgetThemeColors? = null
 
     private data class PlayerProviderSpec(
         val cls: Class<*>,
@@ -61,10 +74,25 @@ internal object WidgetUpdateCoordinator {
                 runCatching { performUpdate(ctx.applicationContext) }
             }
         }
+        scope.launch {
+            for (ctx in lyricUpdateSignals) {
+                val full = lyricFullPending.getAndSet(false)
+                runCatching { performLyricUpdate(ctx.applicationContext, full) }
+            }
+        }
+    }
+
+    private fun lyricComponent(context: Context): ComponentName =
+        ComponentName(context, AuraLyricWidgetProvider::class.java)
+
+    fun hasLyricWidgets(context: Context): Boolean {
+        val manager = AppWidgetManager.getInstance(context) ?: return false
+        return manager.getAppWidgetIds(lyricComponent(context)).isNotEmpty()
     }
 
     fun hasActiveWidgets(context: Context): Boolean {
         val manager = AppWidgetManager.getInstance(context) ?: return false
+        if (hasLyricWidgets(context)) return true
         if (manager.getAppWidgetIds(ComponentName(context, AuraCoverWidgetProvider::class.java)).isNotEmpty()) {
             return true
         }
@@ -75,6 +103,23 @@ internal object WidgetUpdateCoordinator {
 
     fun requestUpdate(context: Context) {
         updateSignals.trySend(context.applicationContext)
+    }
+
+    /**
+     * 请求刷新逐字歌词组件。full=true 时重建背景/标题/点击区；
+     * 字词边界推进只走局部更新，同名请求自动合并。
+     */
+    fun requestLyricUpdate(context: Context, full: Boolean) {
+        if (full) lyricFullPending.set(true)
+        lyricUpdateSignals.trySend(context.applicationContext)
+    }
+
+    /** 最后一个歌词组件移除后立即释放歌词专用缓存，不保留大图。 */
+    fun releaseLyricResources() {
+        synchronized(lyricSignatures) { lyricSignatures.clear() }
+        synchronized(lyricBackgroundCache) { lyricBackgroundCache.evictAll() }
+        lyricColors = null
+        lyricFullPending.set(false)
     }
 
     private suspend fun performUpdate(context: Context) {
@@ -209,6 +254,238 @@ internal object WidgetUpdateCoordinator {
                 manager.updateAppWidget(appWidgetId, coverViews)
             }
         }
+    }
+
+    private suspend fun performLyricUpdate(context: Context, forceFull: Boolean) {
+        val manager = AppWidgetManager.getInstance(context) ?: return
+        val ids = manager.getAppWidgetIds(lyricComponent(context))
+        if (ids.isEmpty()) {
+            releaseLyricResources()
+            return
+        }
+        synchronized(lyricSignatures) { lyricSignatures.keys.retainAll(ids.toHashSet()) }
+
+        val snapshot = WidgetPlaybackState.readSnapshot(context)
+        val lyricState = LyricWidgetState.snapshot()
+        val track = snapshot.current
+        val songKey = track?.songKey
+        val lines = if (songKey != null && lyricState.songKey == songKey) lyricState.lines else emptyList()
+        val hasLiveService = PlaybackService.activeInstance != null
+        val loading = when {
+            lines.isNotEmpty() -> false
+            songKey == null -> false
+            lyricState.songKey == songKey -> lyricState.loading
+            else -> hasLiveService
+        }
+        val offsetMs = LyricOffsetPreferences(context).effectiveMs(songKey)
+        val clockMs = lyricClockMs(snapshot.positionMs, offsetMs)
+            .coerceAtMost(Int.MAX_VALUE.toLong())
+            .toInt()
+        val display = LyricWidgetTimeline.display(lines, clockMs)
+
+        val appearance = readAppearance(context)
+        val config = readNowPlayingConfig(context)
+        val isSystemDark =
+            (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+                Configuration.UI_MODE_NIGHT_YES
+        val appDark = when (appearance.theme) {
+            "dark" -> true
+            "light" -> false
+            else -> isSystemDark
+        }
+        val advancedMaterial = !appearance.disableAdvancedMaterial
+        val lang = appearance.language
+        // 播放/暂停只改歌词进度，不重建背景，避免桌面组件在暂停恢复时整块闪烁。
+        val themeSignature = "${appearance.hashCode()}#${config.hashCode()}#$appDark"
+
+        val title = track?.title?.takeIf { it.isNotBlank() }
+            ?: widgetText(lang, "暂无播放歌曲", "Nothing Playing", "再生中の曲はありません")
+        val artist = track?.artist?.takeIf { it.isNotBlank() }
+            ?: widgetText(lang, "轻触打开 Clio Player", "Tap to open Clio Player", "タップして Clio Player を開く")
+        val lyricFallback = when {
+            track == null || !hasLiveService ->
+                widgetText(lang, "打开 Clio Player 播放", "Open Clio Player to play", "Clio Player で再生")
+            loading -> widgetText(lang, "歌词加载中…", "Loading lyrics…", "歌詞を読み込み中…")
+            else -> widgetText(lang, "暂无歌词", "No lyrics", "歌詞はありません")
+        }
+        val nextText = display.nextText
+            ?.takeIf { it.isNotBlank() && display.activeText.isNotBlank() && it != display.activeText }
+
+        val signatures = HashMap<Int, String>(ids.size)
+        val fullIds = HashSet<Int>()
+        for (id in ids) {
+            val (widthDp, heightDp) = lyricWidgetSize(manager, id)
+            val signature = "$songKey#${track?.title}#${track?.artist}#${track?.artworkUri}#" +
+                "${widthDp}x$heightDp#$themeSignature#${lines.isNotEmpty()}#$loading"
+            signatures[id] = signature
+            val knownSignature = synchronized(lyricSignatures) { lyricSignatures[id] }
+            if (forceFull || knownSignature != signature) fullIds.add(id)
+        }
+
+        var artwork: Bitmap? = null
+        var colors = lyricColors
+        if (fullIds.isNotEmpty() || colors == null) {
+            // 局部更新还没有可用配色时，必须至少完整刷新一次，否则文字会落到透明/默认色。
+            if (colors == null) ids.forEach { fullIds.add(it) }
+            artwork = loadArtworkBitmap(context, track?.artworkUri.orEmpty(), targetSizePx = 400)
+            val seed = if (artwork != null) {
+                resolveSeed(track?.artworkUri.orEmpty(), artwork, appearance.isOklabColor)
+            } else {
+                DEFAULT_WIDGET_SEED
+            }
+            colors = if (artwork != null) {
+                WidgetThemeEngine.darkGlassColors()
+            } else {
+                WidgetThemeEngine.resolveThemeColors(
+                    config = config,
+                    appDark = appDark,
+                    seedArgb = seed,
+                    isPlaying = snapshot.isPlaying,
+                    useOklab = appearance.isOklabColor,
+                    paletteIndex = appearance.palette,
+                )
+            }
+            lyricColors = colors
+        }
+        val activeColors: WidgetThemeColors = colors
+
+        val styledCurrent = lyricSpannable(display, lyricFallback, activeColors)
+        for (id in ids) {
+            val (widthDp, heightDp) = lyricWidgetSize(manager, id)
+            runCatching {
+                if (id in fullIds) {
+                    val seed = if (artwork != null) {
+                        resolveSeed(track?.artworkUri.orEmpty(), artwork, appearance.isOklabColor)
+                    } else {
+                        DEFAULT_WIDGET_SEED
+                    }
+                    val background = lyricBackgroundBitmap(
+                        context = context,
+                        artworkUri = track?.artworkUri.orEmpty(),
+                        artwork = artwork,
+                        widthDp = widthDp,
+                        heightDp = heightDp,
+                        config = config,
+                        advancedMaterial = advancedMaterial,
+                        appDark = appDark,
+                        seedArgb = seed,
+                        useOklab = appearance.isOklabColor,
+                        paletteIndex = appearance.palette,
+                    )
+                    val views = RemoteViews(context.packageName, R.layout.widget_lyric_4x2)
+                    views.setImageViewBitmap(R.id.widget_lyric_bg, background)
+                    views.setTextViewText(R.id.widget_lyric_title, title)
+                    views.setTextViewText(R.id.widget_lyric_artist, artist)
+                    views.setTextColor(R.id.widget_lyric_title, activeColors.titleColor)
+                    views.setTextColor(R.id.widget_lyric_artist, activeColors.artistColor)
+                    views.setTextViewText(R.id.widget_lyric_current, styledCurrent)
+                    views.setTextColor(R.id.widget_lyric_current, activeColors.titleColor)
+                    views.setTextViewText(R.id.widget_lyric_next, nextText.orEmpty())
+                    views.setTextColor(R.id.widget_lyric_next, activeColors.mutedColor)
+                    // 用 INVISIBLE 保留下一行的高度，换行时当前行不会上下跳动。
+                    views.setViewVisibility(
+                        R.id.widget_lyric_next,
+                        if (nextText != null) View.VISIBLE else View.INVISIBLE,
+                    )
+                    views.setOnClickPendingIntent(
+                        R.id.widget_lyric_content,
+                        openPlayerPendingIntent(context),
+                    )
+                    views.setContentDescription(
+                        R.id.widget_lyric_content,
+                        "$title - $artist - ${display.activeText.ifBlank { lyricFallback }}",
+                    )
+                    manager.updateAppWidget(id, views)
+                    synchronized(lyricSignatures) { lyricSignatures[id] = signatures.getValue(id) }
+                } else {
+                    val views = RemoteViews(context.packageName, R.layout.widget_lyric_4x2)
+                    views.setTextViewText(R.id.widget_lyric_current, styledCurrent)
+                    views.setTextColor(R.id.widget_lyric_current, activeColors.titleColor)
+                    views.setTextViewText(R.id.widget_lyric_next, nextText.orEmpty())
+                    // 用 INVISIBLE 保留下一行的高度，换行时当前行不会上下跳动。
+                    views.setViewVisibility(
+                        R.id.widget_lyric_next,
+                        if (nextText != null) View.VISIBLE else View.INVISIBLE,
+                    )
+                    manager.partiallyUpdateAppWidget(id, views)
+                }
+            }
+        }
+    }
+
+    private fun lyricWidgetSize(manager: AppWidgetManager, appWidgetId: Int): Pair<Int, Int> {
+        val options = manager.getAppWidgetOptions(appWidgetId)
+        val width = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 0)
+            .takeIf { it > 0 } ?: 250
+        val height = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 0)
+            .takeIf { it > 0 } ?: 110
+        return width to height
+    }
+
+    private fun lyricSpannable(
+        display: LyricWidgetDisplay,
+        fallback: String,
+        colors: WidgetThemeColors,
+    ): CharSequence {
+        if (display.activeText.isBlank()) return fallback
+        val text = display.activeText
+        val lit = display.highlightedChars.coerceIn(0, text.length)
+        if (lit >= text.length) return text
+        // 已唱部分保持标题色，未唱部分压暗；行级歌词同样整行开关。
+        return SpannableString(text).apply {
+            setSpan(
+                ForegroundColorSpan(colors.mutedColor),
+                lit,
+                text.length,
+                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+            )
+        }
+    }
+
+    private fun lyricBackgroundBitmap(
+        context: Context,
+        artworkUri: String,
+        artwork: Bitmap?,
+        widthDp: Int,
+        heightDp: Int,
+        config: NowPlayingConfig,
+        advancedMaterial: Boolean,
+        appDark: Boolean,
+        seedArgb: Int,
+        useOklab: Boolean,
+        paletteIndex: Int,
+    ): Bitmap {
+        val density = context.resources.displayMetrics.density.coerceAtLeast(1f)
+        val widthPx = (widthDp * density).toInt().coerceIn(320, 960)
+        val heightPx = (heightDp * density).toInt().coerceIn(160, 560)
+        val key = "$artworkUri#${widthPx}x$heightPx#$seedArgb#${config.hashCode()}#" +
+            "$advancedMaterial#$appDark#$useOklab#$paletteIndex"
+        synchronized(lyricBackgroundCache) {
+            lyricBackgroundCache.get(key)?.takeIf { !it.isRecycled }?.let { return it }
+        }
+        val bitmap = if (artwork != null) {
+            WidgetThemeEngine.renderBlurredArtworkBackground(
+                widthPx = widthPx,
+                heightPx = heightPx,
+                artwork = artwork,
+            )
+        } else {
+            WidgetThemeEngine.renderThemeBackgroundBitmap(
+                widthPx = widthPx,
+                heightPx = heightPx,
+                artwork = null,
+                config = config,
+                advancedMaterial = advancedMaterial,
+                appDark = appDark,
+                seedArgb = seedArgb,
+                useOklab = useOklab,
+                paletteIndex = paletteIndex,
+            )
+        }
+        synchronized(lyricBackgroundCache) {
+            lyricBackgroundCache.put(key, bitmap)
+        }
+        return bitmap
     }
 
     private fun resolveTierFromOptions(options: Bundle, fallbackTier: WidgetLayoutTier): WidgetLayoutTier {

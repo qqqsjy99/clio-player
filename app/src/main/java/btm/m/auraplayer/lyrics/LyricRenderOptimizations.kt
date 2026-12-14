@@ -12,6 +12,22 @@ internal val LYRIC_EDGE_MASK_COLORS = intArrayOf(
 )
 
 /**
+ * 当前时钟下已经唱到的字符数（含音节内部的小数进度）。
+ * 与播放页逐字渲染共用 [LyricLine.sungChars] 的同一套字词时间戳，
+ * 行级歌词在没有字词时间戳时退化为「开始前 0、开始后整行」。
+ */
+internal fun LyricLine.sungCharacterCount(clockMs: Int): Float = sungChars(clockMs)
+
+/** 该行是否带有真实字词时间戳。 */
+internal fun LyricLine.hasWordTiming(): Boolean = hasWords()
+
+/** 该行的字词起始时间（毫秒，文件原始时钟）；行级歌词返回 null。 */
+internal fun LyricLine.wordStartTimes(): IntArray? = if (hasWords()) sylStart else null
+
+/** 每个字词结束处的字符下标，与 [wordStartTimes] 一一对应；行级歌词返回 null。 */
+internal fun LyricLine.wordEndCharacters(): IntArray? = if (hasWords()) charEnd else null
+
+/**
  * 检查歌词行列表是否按起唱时间 [LyricLine.start] 非降序排列。
  */
 internal fun isLyricLinesSortedByStart(lines: List<LyricLine>): Boolean {

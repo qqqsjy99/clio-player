@@ -146,6 +146,18 @@
             </intent-filter>
         </receiver>
         <receiver
+            android:name=".widget.AuraLyricWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_lyric_label">
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/clio_lyric_widget_info" />
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="miui.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+        </receiver>
+        <receiver
             android:name=".widget.WidgetActionReceiver"
             android:exported="false">
             <intent-filter>

@@ -4,7 +4,9 @@ package btm.m.auraplayer.widget
 import android.content.Context
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
 import btm.m.auraplayer.playback.PlaybackService
+import btm.m.auraplayer.playback.toPlaybackSong
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -14,12 +16,16 @@ internal data class WidgetTrackInfo(
     val title: String,
     val artist: String,
     val artworkUri: String,
+    /** 与播放页歌词偏移（全局/单曲）使用的 Song.key 完全一致。 */
+    val songKey: String,
 )
 
 internal data class WidgetPlaybackSnapshot(
     val current: WidgetTrackInfo?,
     val isPlaying: Boolean,
     val upcoming: List<WidgetTrackInfo>,
+    val positionMs: Long = 0L,
+    val playbackSpeed: Float = 1f,
 )
 
 internal object WidgetPlaybackState {
@@ -53,7 +59,13 @@ internal object WidgetPlaybackState {
             if (idx in 0 until count) trackFromMediaItem(idx, player.getMediaItemAt(idx)) else null
         }
         val playing = playRequested && player.playbackState != Player.STATE_ENDED
-        return WidgetPlaybackSnapshot(current = current, isPlaying = playing, upcoming = upcoming)
+        return WidgetPlaybackSnapshot(
+            current = current,
+            isPlaying = playing,
+            upcoming = upcoming,
+            positionMs = player.currentPosition.coerceAtLeast(0L),
+            playbackSpeed = player.playbackParameters.speed,
+        )
     }
 
     internal fun readPersistedSnapshot(context: Context): WidgetPlaybackSnapshot {
@@ -76,6 +88,7 @@ internal object WidgetPlaybackState {
             current = current,
             isPlaying = false,
             upcoming = upcoming,
+            positionMs = prefs.getLong("position", 0L).coerceAtLeast(0L),
         )
     }
 
@@ -83,15 +96,18 @@ internal object WidgetPlaybackState {
         val raw = prefs.getString("item.$index", null) ?: return null
         return runCatching {
             val obj = JSONObject(raw)
+            val mediaId = obj.optString("id").ifBlank { obj.optString("uri") }
             WidgetTrackInfo(
                 queueIndex = index,
                 title = obj.optString("title").ifBlank { "" },
                 artist = obj.optString("artist").ifBlank { "" },
                 artworkUri = obj.optString("artwork").ifBlank { "" },
+                songKey = songKeyForMediaId(mediaId),
             )
         }.getOrNull()
     }
 
+    @UnstableApi
     private fun trackFromMediaItem(index: Int, item: MediaItem): WidgetTrackInfo {
         val md = item.mediaMetadata
         return WidgetTrackInfo(
@@ -99,6 +115,13 @@ internal object WidgetPlaybackState {
             title = md.title?.toString().orEmpty(),
             artist = md.artist?.toString().orEmpty(),
             artworkUri = md.artworkUri?.toString().orEmpty(),
+            songKey = runCatching { item.toPlaybackSong().key }.getOrDefault(item.mediaId),
         )
     }
+
+    @UnstableApi
+    private fun songKeyForMediaId(mediaId: String): String =
+        runCatching {
+            MediaItem.Builder().setMediaId(mediaId).build().toPlaybackSong().key
+        }.getOrDefault(mediaId)
 }

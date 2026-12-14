@@ -36,6 +36,7 @@ import btm.m.auraplayer.auramix.AuraMixManager
 import btm.m.auraplayer.data.LocalAudioArtwork
 import btm.m.auraplayer.data.PROVIDER_NETEASE
 import btm.m.auraplayer.data.PROVIDER_QQ
+import btm.m.auraplayer.widget.LyricWidgetController
 import btm.m.auraplayer.widget.WidgetActionReceiver
 import btm.m.auraplayer.widget.WidgetPlaybackSnapshot
 import btm.m.auraplayer.widget.WidgetPlaybackState
@@ -72,6 +73,7 @@ class PlaybackService : MediaSessionService() {
     private val lyricNotificationProvider by lazy { LyricMediaNotificationProvider(this) }
     private var lyriconBridge: LyriconPlaybackBridge? = null
     private var mediaChannelLyricBridge: MediaChannelLyricBridge? = null
+    private var lyricWidgetController: LyricWidgetController? = null
     private var usbAudioSink: btm.m.auraplayer.audio.usb.UsbExclusiveAudioSink? = null
     private var usbReceiver: BroadcastReceiver? = null
     private var audioDeviceCallback: AudioDeviceCallback? = null
@@ -328,6 +330,8 @@ class PlaybackService : MediaSessionService() {
                     WidgetUpdateCoordinator.requestUpdate(this@PlaybackService)
                     app.cutoutRingController.notifyPlaybackChanged()
                 }
+                // 逐字歌词组件只在实例存在时工作；这里只做事件分发，没有组件时控制器立即退出。
+                lyricWidgetController?.onPlayerEvents(events)
             }
         })
         val activity = PendingIntent.getActivity(this, 1, Intent(this, MainActivity::class.java)
@@ -352,6 +356,7 @@ class PlaybackService : MediaSessionService() {
             notificationProvider = lyricNotificationProvider,
             requestNotificationUpdate = ::triggerNotificationUpdate,
         )
+        lyricWidgetController = LyricWidgetController(app, player, serviceScope).also { it.sync() }
         WidgetUpdateCoordinator.requestUpdate(this)
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
@@ -485,6 +490,11 @@ class PlaybackService : MediaSessionService() {
         return WidgetPlaybackState.fromLivePlayer(player, playRequested)
     }
 
+    /** 桌面歌词组件新增/删除/尺寸变化时由广播转交给控制器。 */
+    internal fun onLyricWidgetsChanged() {
+        lyricWidgetController?.onWidgetsChanged()
+    }
+
     internal fun currentPlaybackRequest(): Boolean? = transportInstance?.isPlayRequested
 
     internal fun currentCutoutRingPlayback(): btm.m.auraplayer.ui.CutoutRingPlaybackSnapshot? {
@@ -583,6 +593,8 @@ class PlaybackService : MediaSessionService() {
         lyriconBridge = null
         mediaChannelLyricBridge?.release()
         mediaChannelLyricBridge = null
+        lyricWidgetController?.release()
+        lyricWidgetController = null
         serviceScope.cancel()
         auraMix?.close(); auraMix = null
         (application as AuraApplication).effects.audioSessionId = 0

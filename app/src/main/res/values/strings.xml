@@ -12,4 +12,7 @@
     <string name="widget_next_track">下一首</string>
     <string name="widget_play">播放</string>
     <string name="widget_pause">暂停</string>
+    <string name="widget_lyric_label">逐字歌词</string>
+    <string name="widget_lyric_description">4×2 桌面歌词，按字词时间同步高亮</string>
+    <string name="widget_lyric_loading">歌词加载中…</string>
 </resources>

@@ -12,4 +12,7 @@
     <string name="widget_next_track">Next track</string>
     <string name="widget_play">Play</string>
     <string name="widget_pause">Pause</string>
+    <string name="widget_lyric_label">Word Lyrics</string>
+    <string name="widget_lyric_description">4×2 desktop lyrics highlighted with word timings</string>
+    <string name="widget_lyric_loading">Loading lyrics…</string>
 </resources>

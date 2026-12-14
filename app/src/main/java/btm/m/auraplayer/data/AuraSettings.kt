@@ -487,6 +487,7 @@ class AuraSettings(context: Context) {
             .apply()
         value = v
         btm.m.auraplayer.widget.WidgetUpdateCoordinator.requestUpdate(appContext)
+        btm.m.auraplayer.widget.WidgetUpdateCoordinator.requestLyricUpdate(appContext, full = true)
     }
 
     companion object {
