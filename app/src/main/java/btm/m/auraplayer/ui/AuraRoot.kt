@@ -424,15 +424,22 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
     }, animationSpec = if (!revealingBase && (rootBackGesture || (topEntry != null && pages.size == 1))) snap() else tween(220, easing = AuraNavigationEase))
     val rootLabels = listOf(tr("home", "首页"), tr("cloud", "云端"), tr("local", "本地"))
     val saveableTabs = rememberSaveableStateHolder()
+    val atMiniPlayer by remember { derivedStateOf { playerExpansion <= .001f } }
+    val playerTabsReady by remember { derivedStateOf { playerExpansion < .01f } }
     val rootTabsAvailable = pages.isEmpty() &&
-        secondaryProgress < .01f && !playerOpen && playerExpansion < .01f && bannerOverviewRequest == null
+        secondaryProgress < .01f && !playerOpen && playerTabsReady && bannerOverviewRequest == null
     val rootTabIds = if (model.cloudEnabled) listOf(0, 1, 2) else listOf(0, 2)
     val rootSlot = rootTabIds.indexOf(selected.intValue).coerceAtLeast(0)
     val rootMotion = remember(rootTabIds) {
         btm.m.auraplayer.ui.navigation.RootTabMotion(scope, rootSlot, rootTabIds.size)
     }
     val capsuleMotion = if (settings.navigation == CLIO_CAPSULE_NAVIGATION) rememberCapsuleScrollMotion() else null
-    if (capsuleMotion != null) LaunchedEffect(capsuleMotion, rootSlot) { capsuleMotion.reset() }
+    if (capsuleMotion != null) {
+        LaunchedEffect(capsuleMotion, rootSlot) { capsuleMotion.reset() }
+        LaunchedEffect(capsuleMotion, playerOpen || !atMiniPlayer) {
+            capsuleMotion.holdForPlayer(playerOpen || !atMiniPlayer)
+        }
+    }
     CompositionLocalProvider(LocalSeamlessNavigation provides seamless, LocalDialogBackdrop provides backdrop,
         LocalLyricShareTransition provides lyricShareTransition,
         LocalTagEditorExitGuard provides tagEditorExitGuard,
@@ -908,14 +915,18 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                         // 手势收起结束时 playerOpen 要等 spring 结束才翻转，若此时按 playerOpen
                         // 隐藏，就会出现「收尾一帧消失、下一帧又出现」的闪烁。
                         val fullyExpanded = landscapeHomeSplit && playerExpansion >= .999f
-                        val reveal = if (landscapeHomeSplit) {
+                        val reveal = if (capsuleMotion != null) {
+                            capsuleChromeReveal(playerExpansion)
+                        } else if (landscapeHomeSplit) {
                             if (fullyExpanded) 0f
                             else ((1f - playerExpansion) / .7f).coerceIn(0f, 1f)
                         } else {
                             1f - playerHide
                         }
                         alpha = reveal * (1f - bannerOverviewProgress * 0.45f)
-                        translationY = if (landscapeHomeSplit && playerCollapsing) {
+                        translationY = if (capsuleMotion != null) {
+                            (1f - reveal) * 16.dp.toPx()
+                        } else if (landscapeHomeSplit && playerCollapsing) {
                             (1f - reveal) * 10.dp.toPx()
                         } else {
                             0f
@@ -923,7 +934,9 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                         val radius = (bannerOverviewProgress * 18f).dp.toPx()
                         renderEffect = if (playerHide < 1f && radius > .01f) BlurEffect(radius, radius, TileMode.Clamp) else null
                     }.drawWithContent {
-                        val show = if (landscapeHomeSplit) {
+                        val show = if (capsuleMotion != null) {
+                            capsuleChromeReveal(playerExpansion) > 0f
+                        } else if (landscapeHomeSplit) {
                             // 与 alpha 同一个条件：只有真正展开时不绘制，避免收尾帧因
                             // playerOpen 翻转而整块消失/重现。
                             playerExpansion < .999f
@@ -945,6 +958,8 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                     tabsEnabled = rootTabsAvailable,
                     rootMotion = rootMotion,
                     capsuleMotion = capsuleMotion,
+                    capsuleHasMini = playerSong != null,
+                    capsuleSearchEnabled = !playerOpen && atMiniPlayer,
                     onTabSelected = { tab ->
                         searchOpen = false
                         rootMotion.settle(rootTabIds.indexOf(tab))
@@ -971,6 +986,9 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                 ) {
                     btm.m.auraplayer.ui.player.PlayerHost(model, backdrop, song = playerSong,
                         landscapeMiniWidth = landscapeBarWidth,
+                        capsuleMotion = capsuleMotion,
+                        capsuleTabCount = rootTabIds.size,
+                        landscapeEndInset = landscapeChromeEnd,
                         miniInset = if (landscapeHomeSplit) landscapePanelWidth else 0.dp,
                         miniBottomAlign = landscapeChromeBottom,
                         secondaryProgress = secondaryProgress,
@@ -990,7 +1008,10 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                             playerExpansion = progress
                         },
                         open = playerOpen, onOpenChange = { opened ->
-                            if (opened) searchOpen = false
+                            if (opened) {
+                                searchOpen = false
+                                capsuleMotion?.holdForPlayer(true)
+                            }
                             playerOpen = opened
                         }, openPage = openFromPlayer)
                 }
@@ -1773,6 +1794,8 @@ internal fun AuraBottomBar(selected: MutableIntState, model: AuraViewModel, back
     tabsEnabled: Boolean = secondaryProgress < .01f,
     rootMotion: btm.m.auraplayer.ui.navigation.RootTabMotion? = null,
     capsuleMotion: CapsuleScrollMotion? = null,
+    capsuleHasMini: Boolean = false,
+    capsuleSearchEnabled: Boolean = true,
     landscapeWidth: Dp? = null,
     landscapeEndInset: Dp = 0.dp,
     landscapeBottomInset: Dp = 0.dp,
@@ -1791,12 +1814,23 @@ internal fun AuraBottomBar(selected: MutableIntState, model: AuraViewModel, back
     navSelected.intValue = tabIds.indexOf(selected.intValue).coerceAtLeast(0)
     val landscape = landscapeWidth != null
     val navOffsetY = if (landscape) 0.dp else settings.navigationOffsetDp.dp
+    if (capsuleMotion != null) {
+        ClioCapsuleDock(
+            backdrop, tabIds, labels, navSelected.intValue, settings.labels, tabsEnabled,
+            capsuleSearchEnabled && searchExitProgress < .01f,
+            searchPhase(searchProgress, .15f, .85f), navExit, searchExitProgress,
+            if (landscape) landscapeBottomInset else navInset,
+            landscapeWidth, landscapeEndInset, capsuleHasMini, capsuleMotion,
+            Modifier.offset(y = -navOffsetY).then(modifier)
+                .fillMaxWidth().height(100.dp + navInset),
+            onTabSelected, onSearch,
+        )
+        return
+    }
     BoxWithConstraints(Modifier.offset(y = -navOffsetY).then(modifier).fillMaxWidth().height(100.dp + navInset)) {
         val buttonSize = barHeight
         val gap = btm.m.auraplayer.ui.player.PlayerNavigationGeometry.searchGap
         val barWidth = PlayerNavigationGeometry.bodyWidth(maxWidth)
-        val capsuleWidth = (landscapeWidth ?: barWidth).coerceAtLeast(1.dp)
-        val capsuleReduction = if (capsuleMotion != null && !landscape) capsuleWidthReduction(capsuleWidth, tabIds.size) else 0.dp
         val shift = if (landscape) 0.dp else -(buttonSize + gap) / 2
         val right = maxWidth / 2 + barWidth / 2 + shift
         val centerY = maxHeight - navInset - (8f * .82f).dp - barHeight / 2
@@ -1811,7 +1845,7 @@ internal fun AuraBottomBar(selected: MutableIntState, model: AuraViewModel, back
         )
         val accent by animateColorAsState(MiuixTheme.colorScheme.primary, tween(420, easing = FastOutSlowInEasing))
         Box(Modifier.fillMaxSize().graphicsLayer {
-            translationX = shift.toPx() + capsuleReduction.toPx() * (capsuleMotion?.progress ?: 0f) / 4f
+            translationX = shift.toPx()
             translationY = navExit * (barHeight + navInset + 24.dp).toPx() + if (liquid && !landscape) .44.dp.toPx() else 0f
             alpha = 1f - navExit
         }.blur(if (navExit < .999f) (navExit * 10f).dp else 0.dp).drawWithContent {
@@ -1824,54 +1858,22 @@ internal fun AuraBottomBar(selected: MutableIntState, model: AuraViewModel, back
                     .fillMaxHeight()
             } else Modifier.fillMaxSize()
             Box(dockModifier) {
-                if (capsuleMotion != null) {
-                    ClioCapsuleNavigation(
-                        tabIds = tabIds,
-                        labels = labels,
-                        selected = navSelected.intValue,
-                        labelMode = settings.labels,
-                        enabled = tabsEnabled,
-                        width = capsuleWidth,
-                        height = barHeight,
-                        motion = capsuleMotion,
-                        modifier = Modifier.align(Alignment.BottomCenter).padding(
-                            bottom = if (landscape) 0.dp else navInset + PlayerNavigationGeometry.bottomSpacing,
-                        ),
-                        onSelect = onTabSelected,
-                    )
-                } else {
-                    CompositionLocalProvider(
-                        btm.m.auraplayer.ui.navigation.LocalMainNavigationEnabled provides tabsEnabled,
-                        btm.m.auraplayer.ui.navigation.LocalRootTabMotion provides rootMotion,
-                    ) {
-                        CustomNavigation(view, tabs = labels.mapIndexed { index, label -> HostTab(label, "aura.${tabIds[index]}") {
-                            if (tabsEnabled) onTabSelected(tabIds[index])
-                        } }, selectedIndex = navSelected, blurRadius = if (liquid) 3 else 18, labelMode = settings.labels,
-                            navigationStyle = navigationStyle, advancedMaterial = LocalAdvancedMaterialEnabled.current, colorMode = settings.theme,
-                            accentColorOverride = accent, material = rememberModuleNavigationMaterial(navigationStyle),
-                            dimensionScale = dimensions, liquidBottomSpacingDp = 7, fillDockWidth = landscape,
-                            onHostPreDraw = {}, backdropOverride = backdrop,
-                            tabIconContent = { index, color -> AuraTabIcon(tabIds.getOrElse(index) { index }, color) })
-                    }
+                CompositionLocalProvider(
+                    btm.m.auraplayer.ui.navigation.LocalMainNavigationEnabled provides tabsEnabled,
+                    btm.m.auraplayer.ui.navigation.LocalRootTabMotion provides rootMotion,
+                ) {
+                    CustomNavigation(view, tabs = labels.mapIndexed { index, label -> HostTab(label, "aura.${tabIds[index]}") {
+                        if (tabsEnabled) onTabSelected(tabIds[index])
+                    } }, selectedIndex = navSelected, blurRadius = if (liquid) 3 else 18, labelMode = settings.labels,
+                        navigationStyle = navigationStyle, advancedMaterial = LocalAdvancedMaterialEnabled.current, colorMode = settings.theme,
+                        accentColorOverride = accent, material = rememberModuleNavigationMaterial(navigationStyle),
+                        dimensionScale = dimensions, liquidBottomSpacingDp = 7, fillDockWidth = landscape,
+                        onHostPreDraw = {}, backdropOverride = backdrop,
+                        tabIconContent = { index, color -> AuraTabIcon(tabIds.getOrElse(index) { index }, color) })
                 }
             }
         }
-        if (!landscape && capsuleMotion != null) {
-            ClioCapsuleSearch(
-                size = buttonSize,
-                searchPhase = searchPhase(searchProgress, .15f, .85f),
-                enabled = searchExitProgress < .01f,
-                modifier = Modifier.offset(right + gap, centerY - buttonSize / 2).graphicsLayer {
-                    val compact = capsuleMotion.progress
-                    translationX = -capsuleReduction.toPx() * compact / 4f
-                    translationY = searchExitProgress * (barHeight + navInset + 24.dp).toPx()
-                    scaleX = 1f - .09f * compact
-                    scaleY = scaleX
-                    alpha = 1f - searchExitProgress
-                }.blur((searchExitProgress * 10f).dp),
-                onClick = onSearch,
-            )
-        } else if (!landscape) SearchRoundButton(backdrop, buttonSize, false, searchPhase(searchProgress, .15f, .85f), navigationStyle,
+        if (!landscape) SearchRoundButton(backdrop, buttonSize, false, searchPhase(searchProgress, .15f, .85f), navigationStyle,
             icon = appleMusicTabIcon(4),
             // The button's padded motion layer leaves room for glass deformation and
             // shadows. A blur on this fixed-size anchor clips them even at radius zero.

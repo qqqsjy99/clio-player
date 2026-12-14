@@ -67,6 +67,10 @@ import btm.m.auraplayer.playback.CoverAnimation
 import btm.m.auraplayer.playback.CoverTheme
 import btm.m.auraplayer.ui.*
 import btm.m.auraplayer.ui.GlassIconDropdownMenu
+import btm.m.auraplayer.ui.navigation.CapsuleScrollMotion
+import btm.m.auraplayer.ui.navigation.ClioDockGeometry
+import btm.m.auraplayer.ui.navigation.clioCapsuleGlass
+import btm.m.auraplayer.ui.navigation.dockPhase
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.size.Precision
@@ -141,6 +145,9 @@ internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, song: Song?,
                         chromeExitProgress: Float = 0f,
                         restoreLyricsRequest: Int = 0,
                         landscapeMiniWidth: Dp? = null,
+                        capsuleMotion: CapsuleScrollMotion? = null,
+                        capsuleTabCount: Int = 0,
+                        landscapeEndInset: Dp = 0.dp,
                         // 横屏左侧栏宽度：迷你播放器只在右侧区域里居中，展开时归零铺满。
                         miniInset: Dp = 0.dp,
                         // 横屏：按「距窗口底边多少」定位，和左侧栏底边严格对齐。
@@ -394,9 +401,27 @@ internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, song: Song?,
         val miniTrackTravelPx = with(density) { MiniTrackTravel.toPx() }
         val miniThresholdPx = with(density) { 42.dp.toPx() }
         val dock = secondaryProgress.coerceIn(0f, 1f)
-        val compactMini = landscapeMiniWidth != null
-        val miniHeight = if (compactMini) metrics.barHeight else lerp(metrics.miniHeight, metrics.barHeight, dock)
-        val miniWidth = landscapeMiniWidth ?: lerp(screenWidth - metrics.outerInset * 2, metrics.bodyWidth(screenWidth), dock)
+        val landscapeMini = landscapeMiniWidth != null
+        val capsuleGeometry = if (capsuleMotion != null) {
+            remember(screenWidth, miniInset, capsuleTabCount, landscapeMiniWidth, landscapeEndInset) {
+                ClioDockGeometry(screenWidth - miniInset, capsuleTabCount, landscapeMiniWidth, landscapeEndInset, hasMini = true)
+            }
+        } else null
+        val compact = capsuleMotion?.progress ?: 0f
+        val capsuleMini = capsuleGeometry?.mini(compact)
+        val miniHeight = when {
+            capsuleMini != null && landscapeMini -> capsuleMini.height
+            capsuleMini != null -> lerp(capsuleMini.height, metrics.barHeight, dock)
+            landscapeMini -> metrics.barHeight
+            else -> lerp(metrics.miniHeight, metrics.barHeight, dock)
+        }
+        val miniWidth = when {
+            capsuleMini != null && landscapeMini -> capsuleMini.width
+            capsuleMini != null -> lerp(capsuleMini.width, metrics.bodyWidth(screenWidth), dock)
+            else -> landscapeMiniWidth ?: lerp(screenWidth - metrics.outerInset * 2, metrics.bodyWidth(screenWidth), dock)
+        }
+        val transportDock = maxOf(dock, dockPhase(compact, .10f, .65f))
+        val miniControlClearance = 110.dp - 50.dp * transportDock
         val miniWidthPx = with(density) { miniWidth.toPx() }
         val miniTrackMotion = remember(miniTrackTravelPx) {
             derivedStateOf {
@@ -404,10 +429,14 @@ internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, song: Song?,
                 else miniTrackDragFraction(miniDrag.horizontalOffset, miniTrackTravelPx)
             }
         }
-        val miniY = if (compactMini) {
-            screenHeight - maxOf(nav, miniBottomAlign ?: 12.dp) - miniHeight
-        } else {
-            screenHeight - nav - metrics.topInset(dock, hasMiniPlayer = true) - model.settings.value.navigationOffsetDp.dp
+        val navigationOffset = model.settings.value.navigationOffsetDp.dp
+        val miniY = when {
+            landscapeMini -> screenHeight - maxOf(nav, miniBottomAlign ?: 12.dp) - miniHeight
+            capsuleMini != null -> {
+                val bottom = lerp(capsuleMini.bottom, metrics.bottomSpacing, dock)
+                screenHeight - nav - navigationOffset - bottom - miniHeight
+            }
+            else -> screenHeight - nav - metrics.topInset(dock, hasMiniPlayer = true) - navigationOffset
         }
         val swipeRange = with(LocalDensity.current) { miniY.toPx().coerceAtLeast(1f) }
         val morphProgress = remember(swipeRange) {
@@ -449,18 +478,20 @@ internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, song: Song?,
         val restingCorner by animateDpAsState(if (settledFullScreen) 0.dp else screenCorner,
             animationSpec = if (settledFullScreen) tween(180, easing = FastOutSlowInEasing) else snap(),
             label = "playerRestingCorner")
-        val radius = if (settledFullScreen) restingCorner else playerMorphCornerRadius(e, miniHeight / 2, screenCorner)
-        val shape = if (radius <= 0.dp) RectangleShape else RoundedCornerShape(radius)
-        val miniStartX = if (compactMini) {
-            miniInset + metrics.outerInset
-        } else {
-            metrics.outerInset
+        val morphRadius = playerMorphCornerRadius(e, miniHeight / 2, screenCorner)
+        val radius = when {
+            capsuleMotion != null -> morphRadius * (1f - dockPhase(e, .88f, 1f))
+            settledFullScreen -> restingCorner
+            else -> morphRadius
         }
+        val shape = if (radius <= 0.dp) RectangleShape else RoundedCornerShape(radius)
+        val miniStartX = miniInset + (capsuleMini?.start ?: metrics.outerInset)
         Box(Modifier.offset(miniStartX * (1f - e), miniY * (1f - e))
             .size(lerp(miniWidth, screenWidth, e), lerp(miniHeight, screenHeight, e))
             .then(when {
                 shareActive && e > .995f -> Modifier
                 settledFullScreen -> Modifier.background(playerBaseColor, shape)
+                capsuleMotion != null -> Modifier.clioCapsuleGlass(backdrop, shape, e, playerBaseColor)
                 else -> Modifier.miniPlayerMaterial(backdrop, style, shape, e, playerBaseColor)
             })
             .clip(shape)
@@ -468,7 +499,10 @@ internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, song: Song?,
                 allowTrackSwipe = appearance.swipeTracks,
                 onStart = { axis ->
                     miniDrag.begin(axis, expansion.value)
-                    if (axis == MiniPlayerDragAxis.EXPAND) gesturing = true
+                    if (axis == MiniPlayerDragAxis.EXPAND) {
+                        capsuleMotion?.holdForPlayer(true)
+                        gesturing = true
+                    }
                 },
                 onDelta = { miniDrag.update(it, swipeRange, miniWidthPx) },
                 onEnd = { released ->
@@ -486,6 +520,9 @@ internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, song: Song?,
                                 miniDrag.reset()
                                 settlingSwipe = false
                                 gesturing = false
+                                if (!released && !open && releaseProgress <= .001f) {
+                                    capsuleMotion?.holdForPlayer(false)
+                                }
                             }
                         }
                     } else if (miniDrag.axis == MiniPlayerDragAxis.TRACK) {
@@ -550,7 +587,8 @@ internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, song: Song?,
                     FullPlayer(model, lyricProgress.value, expansion = morphProgress, miniColor = miniColor, miniTrackMotion = miniTrackMotion,
                         miniTrackPreview = miniTrackPreview.takeIf { e == 0f },
                         miniWidth = miniWidth, miniHeight = miniHeight,
-                        miniControlClearance = 110.dp - 50.dp * dock,
+                        miniControlClearance = miniControlClearance,
+                        capsuleMini = capsuleMotion != null,
                         appearance = appearance, active = open && foreground && !shareActive, controlsUnobscured = !actionsBusy && !lyricMenuOpen && !shareActive,
                         landscapeDock = isLandscapePlayerLayout(screenWidth, screenHeight) &&
                             resolveActiveCoverTheme(appearance.coverTheme, true, appearance.landscapeAutoCoverflow) != CoverTheme.SQUARE,
@@ -627,10 +665,20 @@ internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, song: Song?,
                 }
             }
             val miniAlpha = (1f - e / .34f).coerceIn(0f, 1f)
+            val compactTransport = capsuleMotion != null && transportDock >= .98f
             if (miniAlpha > 0f) {
                 Box(Modifier.matchParentSize()
                     .clickable(enabled = !open && !shareOpening, interactionSource = remember { MutableInteractionSource() }, indication = null,
-                        onClick = { onOpenChange(true) }))
+                        role = if (capsuleMotion != null) Role.Button else null,
+                        onClickLabel = if (capsuleMotion != null) tr("now_playing_page", "播放页") else null,
+                        onClick = { onOpenChange(true) })
+                    .then(if (compactTransport && !open) Modifier.semantics {
+                        contentDescription = listOf(song.title, song.artist).filter(String::isNotBlank).joinToString(", ")
+                        customActions = listOf(CustomAccessibilityAction(tr("next_track", "下一首")) {
+                            model.next()
+                            true
+                        })
+                    } else Modifier))
             }
             if (miniAlpha > 0f) Box(Modifier.fillMaxWidth().height(miniHeight)
                 .graphicsLayer {
@@ -638,19 +686,19 @@ internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, song: Song?,
                     alpha = (1f - progress / .34f).coerceIn(0f, 1f)
                     setPlayerLayerBlur((progress * 24f).dp)
                 }
-                .padding(end = 10.dp)) {
+                .padding(end = if (capsuleMotion != null) lerp(10.dp, 4.dp, transportDock) else 10.dp)) {
                 // Share the page morph's progress so interrupted/predictive back reverses both
                 // the play button's movement and the next button's disappearance in place.
-                Box(Modifier.align(Alignment.CenterEnd).offset(x = (-50.dp) * (1f - dock))) {
+                Box(Modifier.align(Alignment.CenterEnd).offset(x = (-50.dp) * (1f - transportDock))) {
                     PlayerButton(if (model.playbackRequested) R.drawable.ic_player_pause else R.drawable.ic_player_play,
                         if (model.playbackRequested) tr("pause", "暂停") else tr("play", "播放"), miniColor,
-                        38.dp * .8f * .92f, 40.dp, model::togglePlayback)
+                        38.dp * .8f * .92f, if (capsuleMotion != null) 48.dp else 40.dp, model::togglePlayback)
                 }
-                if (dock < .999f) Box(Modifier.align(Alignment.CenterEnd).graphicsLayer {
-                    alpha = 1f - dock
-                    scaleX = 1f - dock
-                    scaleY = 1f - dock
-                }.blur((dock * 12f).dp)) {
+                if (transportDock < .999f && !compactTransport) Box(Modifier.align(Alignment.CenterEnd).graphicsLayer {
+                    alpha = 1f - transportDock
+                    scaleX = 1f - transportDock
+                    scaleY = 1f - transportDock
+                }.blur((transportDock * 12f).dp)) {
                     PlayerButton(R.drawable.ic_player_next, tr("next_track", "下一首"), miniColor,
                         38.dp * .8f * .92f, 40.dp, model::next)
                 }
@@ -694,7 +742,7 @@ private fun FullPlayer(model: AuraViewModel, progress: Float, expansion: State<F
                        mixVisual: btm.m.auraplayer.auramix.AuraMixVisualTransition?,
                        shareTransition: LyricShareTransitionState? = null,
                        miniColor: Color, miniTrackMotion: State<Float>, miniTrackPreview: MiniTrackPreview?, miniWidth: Dp, miniHeight: Dp,
-                       miniControlClearance: Dp, onExpand: () -> Unit,
+                       miniControlClearance: Dp, capsuleMini: Boolean, onExpand: () -> Unit,
                        swipeEnabled: Boolean, onSwipeStart: () -> Unit, onSwipeDelta: (Float) -> Unit,
                        onSwipeRelease: (Float) -> Unit, onSwipeCancel: () -> Unit,
                        onClose: () -> Unit, onLyrics: () -> Unit, queueOpen: Boolean,
@@ -826,6 +874,7 @@ private fun FullPlayer(model: AuraViewModel, progress: Float, expansion: State<F
             miniTrackMotion = miniTrackMotion,
             miniTrackPreview = miniTrackPreview,
             miniControlClearance = miniControlClearance,
+            capsuleMini = capsuleMini,
             queueCount = model.queue.size,
             queueBlend = queueBlend,
             motionVideoPath = motionVideoPath,
@@ -1020,6 +1069,7 @@ private class FullPlayerMetrics(
     val miniWidth: Dp,
     val miniHeight: Dp,
     val miniControlClearance: Dp,
+    val capsuleMini: Boolean,
     val miniTrackMotion: State<Float>,
     val miniTrackPreview: MiniTrackPreview?,
     val baseCoverRadius: Dp,
@@ -1083,6 +1133,7 @@ private fun rememberFullPlayerMetrics(
     miniTrackMotion: State<Float>,
     miniTrackPreview: MiniTrackPreview?,
     miniControlClearance: Dp,
+    capsuleMini: Boolean,
     queueCount: Int,
     queueBlend: Float,
     motionVideoPath: String?,
@@ -1338,6 +1389,7 @@ private fun rememberFullPlayerMetrics(
         miniWidth = miniWidth,
         miniHeight = miniHeight,
         miniControlClearance = miniControlClearance,
+        capsuleMini = capsuleMini,
         miniTrackMotion = miniTrackMotion,
         miniTrackPreview = miniTrackPreview,
         baseCoverRadius = baseCoverRadius,
@@ -2196,7 +2248,12 @@ private fun FullPlayerMetadataAndActionsLayer(
     val metadataSize = if (m.squareCardFullscreen && !m.landscape) 1f - .12f * m.e * (1f - m.p) else 1f
     val measuredTextHeight = with(m.density) { if (textHeight > 0) textHeight.toDp() else (50.sp * metadataSize).toDp() }
     val miniTextX = 66.dp * m.miniScale
-    val miniTextWidth = (m.miniWidth - miniTextX - m.miniControlClearance).coerceAtLeast(24.dp)
+    val miniTextSpace = m.miniWidth - miniTextX - m.miniControlClearance
+    val miniTextWidth = miniTextSpace.coerceAtLeast(24.dp)
+    val metadataAlpha = if (m.capsuleMini) {
+        val visible = dockPhase(miniTextSpace.value, 10f, 28f)
+        visible + (1f - visible) * dockPhase(m.e, 0f, .18f)
+    } else 1f
     val miniTextY = (m.miniHeight - measuredTextHeight * .7f * m.miniScale) / 2
     val coverThemeDockLayout = if (m.usesStageDock) {
         resolveCoverThemeDockLayout(
@@ -2327,7 +2384,7 @@ private fun FullPlayerMetadataAndActionsLayer(
             .graphicsLayer {
                 val motion = if (m.e == 0f) m.miniTrackMotion.value else 0f
                 translationX = motion * MiniTrackTravel.toPx()
-                this.alpha = (1f - miniTrackIncomingAlpha(motion)) * m.shareChromeAlpha * landscapeMetaChrome * tiledChromeAlpha
+                this.alpha = (1f - miniTrackIncomingAlpha(motion)) * m.shareChromeAlpha * landscapeMetaChrome * tiledChromeAlpha * metadataAlpha
             }
             .blur(m.shareChromeBlur + if (landscapeGeom != null || m.usesStageDock) ((1f - landscapeMetaChrome) * (if (m.coverflowActive) 6f else 14f)).dp else 0.dp),
     ) {

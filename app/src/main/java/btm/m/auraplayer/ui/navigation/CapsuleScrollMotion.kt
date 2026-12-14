@@ -20,7 +20,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
@@ -35,8 +34,10 @@ import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
+import kotlin.math.sign
 
 @Composable
 internal fun rememberCapsuleScrollMotion(): CapsuleScrollMotion {
@@ -54,7 +55,7 @@ internal fun rememberCapsuleScrollMotion(): CapsuleScrollMotion {
         onDispose { resolver.unregisterContentObserver(observer) }
     }
     val motion = remember(scope, density) {
-        with(density) { CapsuleScrollMotion(scope, 76.dp.toPx(), 10.dp.toPx(), 720.dp.toPx()) }
+        with(density) { CapsuleScrollMotion(scope, 88.dp.toPx(), 10.dp.toPx(), 700.dp.toPx()) }
     }
     SideEffect { motion.reduceMotion = reduced }
     return motion
@@ -89,17 +90,20 @@ internal class CapsuleScrollMotion(
     var reduceMotion by mutableStateOf(false)
     private var target = 0f
     private var dragging = false
+    private var touching = false
+    private var heldForPlayer = false
     private var dragProgress = 0f
-    private var travelled = 0f
+    private var directionTravel = 0f
     private var reachedTop = false
     private var animation: Job? = null
     private var release: Job? = null
 
     override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+        if (heldForPlayer) return Offset.Zero
         val horizontal = abs(consumed.x) + abs(available.x)
         val topRemainder = available.y > 1f && available.y > horizontal
         if (source != NestedScrollSource.UserInput) {
-            if (topRemainder && !dragging && target != 0f) settle(0f)
+            if (topRemainder && !touching && !dragging && target != 0f) settle(0f)
             return Offset.Zero
         }
         val vertical = abs(consumed.y) > horizontal
@@ -110,43 +114,73 @@ internal class CapsuleScrollMotion(
             release?.cancel()
             dragging = true
             dragProgress = progress
-            travelled = 0f
+            directionTravel = 0f
             reachedTop = false
         }
         if (vertical) {
-            travelled += abs(consumed.y)
-            dragProgress = (dragProgress - consumed.y / travelPx).coerceIn(0f, 1f)
-            if (consumed.y < 0f) reachedTop = false
+            val delta = -consumed.y
+            directionTravel = if (delta.sign == directionTravel.sign) directionTravel + delta else delta
+            dragProgress = (dragProgress + delta / travelPx).coerceIn(0f, 1f)
+            if (delta > 0f) reachedTop = false
         }
         if (topRemainder) reachedTop = true
         if (!reduceMotion) progress = dragProgress
+        if (!touching) settleAfterRelease()
         return Offset.Zero
     }
 
     override suspend fun onPreFling(available: Velocity): Velocity {
         val vertical = if (abs(available.y) > abs(available.x)) -available.y else 0f
-        finish(vertical, cancelled = false)
+        // Compose also emits a zero-velocity fling while cancelling a scrollable. Let the
+        // final pointer pass distinguish cancellation from release before settling at rest.
+        if (!touching || vertical != 0f) finish(vertical, cancelled = false)
         return Velocity.Zero
     }
 
     override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
-        if (available.y > 1f && available.y > abs(available.x) + abs(consumed.x) && !dragging && target != 0f) settle(0f)
+        if (!heldForPlayer && !touching && !dragging && target != 0f &&
+            available.y > 1f && available.y > abs(available.x) + abs(consumed.x)
+        ) settle(0f)
         return Velocity.Zero
     }
 
+    fun beginTouch() {
+        touching = true
+        animation?.cancel()
+        release?.cancel()
+    }
+
     fun finishTouch(cancelled: Boolean) {
-        if (!dragging) return
+        touching = false
+        if (heldForPlayer) return
         if (cancelled) {
-            finish(0f, cancelled = true)
-            return
+            if (dragging) finish(0f, cancelled = true) else settle(target)
+        } else {
+            settleAfterRelease()
         }
-        // Scrollables normally dispatch a fling, including release at rest. Supply a fallback
-        // when the particular scrollable ends a drag without dispatching one.
+    }
+
+    private fun settleAfterRelease() {
+        // Give scrollables time to deliver their measured release velocity. This also handles
+        // wheel and accessibility input and containers that never dispatch a fling.
         release?.cancel()
         release = scope.launch {
-            withFrameNanos { }
+            delay(40)
             release = null
-            finish(0f, cancelled = false)
+            if (dragging) finish(0f, cancelled = false) else if (animation?.isActive != true) settle(target)
+        }
+    }
+
+    /** Keep the mini player anchored at the same point throughout its full-screen morph. */
+    fun holdForPlayer(held: Boolean) {
+        if (heldForPlayer == held) return
+        heldForPlayer = held
+        if (held) {
+            animation?.cancel()
+            release?.cancel()
+            dragging = false
+        } else {
+            settle(target)
         }
     }
 
@@ -161,7 +195,9 @@ internal class CapsuleScrollMotion(
         if (!dragging) return
         dragging = false
         release?.cancel()
-        val direction = if (travelled >= minimumFlingTravelPx && abs(velocity) >= flingVelocityPx) velocity else 0f
+        val direction = if (abs(directionTravel) >= minimumFlingTravelPx &&
+            abs(velocity) >= flingVelocityPx && directionTravel.sign == velocity.sign
+        ) velocity else 0f
         val next = capsuleSettleTarget(target, dragProgress, direction, reachedTop, cancelled)
         settle(next, if (direction != 0f && !cancelled) direction / travelPx else 0f)
     }
@@ -169,6 +205,7 @@ internal class CapsuleScrollMotion(
     private fun settle(next: Float, velocity: Float = 0f) {
         animation?.cancel()
         target = next
+        if (heldForPlayer) return
         if (reduceMotion || progress == next) {
             progress = next
             return
@@ -186,12 +223,14 @@ internal fun Modifier.observeCapsuleScroll(motion: CapsuleScrollMotion): Modifie
     nestedScroll(motion).pointerInput(motion) {
         awaitEachGesture {
             awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            motion.beginTouch()
             var released = false
             try {
                 do {
                     val event = awaitPointerEvent(PointerEventPass.Final)
-                    released = event.type == PointerEventType.Release
-                } while (event.changes.any { it.pressed })
+                    val pressed = event.changes.any { it.pressed }
+                    released = !pressed && event.type == PointerEventType.Release
+                } while (pressed)
             } finally {
                 motion.finishTouch(cancelled = !released)
             }
