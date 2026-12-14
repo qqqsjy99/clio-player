@@ -431,6 +431,8 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
     val rootMotion = remember(rootTabIds) {
         btm.m.auraplayer.ui.navigation.RootTabMotion(scope, rootSlot, rootTabIds.size)
     }
+    val capsuleMotion = if (settings.navigation == CLIO_CAPSULE_NAVIGATION) rememberCapsuleScrollMotion() else null
+    if (capsuleMotion != null) LaunchedEffect(capsuleMotion, rootSlot) { capsuleMotion.reset() }
     CompositionLocalProvider(LocalSeamlessNavigation provides seamless, LocalDialogBackdrop provides backdrop,
         LocalLyricShareTransition provides lyricShareTransition,
         LocalTagEditorExitGuard provides tagEditorExitGuard,
@@ -486,7 +488,10 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                 Box(
                     Modifier.fillMaxSize()
                         .then(landscapeContentOffset)
-                        .blur(baseBlur.dp),
+                        .blur(baseBlur.dp)
+                        .then(if (capsuleMotion != null && rootTabsAvailable && !searchVisible && !localSelectionMode) {
+                            Modifier.observeCapsuleScroll(capsuleMotion)
+                        } else Modifier),
                 ) {
                     btm.m.auraplayer.ui.navigation.RootTabPages(rootMotion, rootSlot, forwardDirection, surface) { slot ->
                         val tab = rootTabIds[slot]
@@ -939,6 +944,7 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                     landscapeBottomInset = landscapeChromeBottom ?: 0.dp,
                     tabsEnabled = rootTabsAvailable,
                     rootMotion = rootMotion,
+                    capsuleMotion = capsuleMotion,
                     onTabSelected = { tab ->
                         searchOpen = false
                         rootMotion.settle(rootTabIds.indexOf(tab))
@@ -1766,6 +1772,7 @@ internal fun AuraBottomBar(selected: MutableIntState, model: AuraViewModel, back
     navigationStyle: String = model.settings.value.navigation, searchExitProgress: Float = 0f,
     tabsEnabled: Boolean = secondaryProgress < .01f,
     rootMotion: btm.m.auraplayer.ui.navigation.RootTabMotion? = null,
+    capsuleMotion: CapsuleScrollMotion? = null,
     landscapeWidth: Dp? = null,
     landscapeEndInset: Dp = 0.dp,
     landscapeBottomInset: Dp = 0.dp,
@@ -1788,6 +1795,8 @@ internal fun AuraBottomBar(selected: MutableIntState, model: AuraViewModel, back
         val buttonSize = barHeight
         val gap = btm.m.auraplayer.ui.player.PlayerNavigationGeometry.searchGap
         val barWidth = PlayerNavigationGeometry.bodyWidth(maxWidth)
+        val capsuleWidth = (landscapeWidth ?: barWidth).coerceAtLeast(1.dp)
+        val capsuleReduction = if (capsuleMotion != null && !landscape) capsuleWidthReduction(capsuleWidth, tabIds.size) else 0.dp
         val shift = if (landscape) 0.dp else -(buttonSize + gap) / 2
         val right = maxWidth / 2 + barWidth / 2 + shift
         val centerY = maxHeight - navInset - (8f * .82f).dp - barHeight / 2
@@ -1802,7 +1811,7 @@ internal fun AuraBottomBar(selected: MutableIntState, model: AuraViewModel, back
         )
         val accent by animateColorAsState(MiuixTheme.colorScheme.primary, tween(420, easing = FastOutSlowInEasing))
         Box(Modifier.fillMaxSize().graphicsLayer {
-            translationX = shift.toPx()
+            translationX = shift.toPx() + capsuleReduction.toPx() * (capsuleMotion?.progress ?: 0f) / 4f
             translationY = navExit * (barHeight + navInset + 24.dp).toPx() + if (liquid && !landscape) .44.dp.toPx() else 0f
             alpha = 1f - navExit
         }.blur(if (navExit < .999f) (navExit * 10f).dp else 0.dp).drawWithContent {
@@ -1815,22 +1824,54 @@ internal fun AuraBottomBar(selected: MutableIntState, model: AuraViewModel, back
                     .fillMaxHeight()
             } else Modifier.fillMaxSize()
             Box(dockModifier) {
-                CompositionLocalProvider(
-                    btm.m.auraplayer.ui.navigation.LocalMainNavigationEnabled provides tabsEnabled,
-                    btm.m.auraplayer.ui.navigation.LocalRootTabMotion provides rootMotion,
-                ) {
-                    CustomNavigation(view, tabs = labels.mapIndexed { index, label -> HostTab(label, "aura.${tabIds[index]}") {
-                        if (tabsEnabled) onTabSelected(tabIds[index])
-                    } }, selectedIndex = navSelected, blurRadius = if (liquid) 3 else 18, labelMode = settings.labels,
-                        navigationStyle = navigationStyle, advancedMaterial = LocalAdvancedMaterialEnabled.current, colorMode = settings.theme,
-                        accentColorOverride = accent, material = rememberModuleNavigationMaterial(navigationStyle),
-                        dimensionScale = dimensions, liquidBottomSpacingDp = 7, fillDockWidth = landscape,
-                        onHostPreDraw = {}, backdropOverride = backdrop,
-                        tabIconContent = { index, color -> AuraTabIcon(tabIds.getOrElse(index) { index }, color) })
+                if (capsuleMotion != null) {
+                    ClioCapsuleNavigation(
+                        tabIds = tabIds,
+                        labels = labels,
+                        selected = navSelected.intValue,
+                        labelMode = settings.labels,
+                        enabled = tabsEnabled,
+                        width = capsuleWidth,
+                        height = barHeight,
+                        motion = capsuleMotion,
+                        modifier = Modifier.align(Alignment.BottomCenter).padding(
+                            bottom = if (landscape) 0.dp else navInset + PlayerNavigationGeometry.bottomSpacing,
+                        ),
+                        onSelect = onTabSelected,
+                    )
+                } else {
+                    CompositionLocalProvider(
+                        btm.m.auraplayer.ui.navigation.LocalMainNavigationEnabled provides tabsEnabled,
+                        btm.m.auraplayer.ui.navigation.LocalRootTabMotion provides rootMotion,
+                    ) {
+                        CustomNavigation(view, tabs = labels.mapIndexed { index, label -> HostTab(label, "aura.${tabIds[index]}") {
+                            if (tabsEnabled) onTabSelected(tabIds[index])
+                        } }, selectedIndex = navSelected, blurRadius = if (liquid) 3 else 18, labelMode = settings.labels,
+                            navigationStyle = navigationStyle, advancedMaterial = LocalAdvancedMaterialEnabled.current, colorMode = settings.theme,
+                            accentColorOverride = accent, material = rememberModuleNavigationMaterial(navigationStyle),
+                            dimensionScale = dimensions, liquidBottomSpacingDp = 7, fillDockWidth = landscape,
+                            onHostPreDraw = {}, backdropOverride = backdrop,
+                            tabIconContent = { index, color -> AuraTabIcon(tabIds.getOrElse(index) { index }, color) })
+                    }
                 }
             }
         }
-        if (!landscape) SearchRoundButton(backdrop, buttonSize, false, searchPhase(searchProgress, .15f, .85f), navigationStyle,
+        if (!landscape && capsuleMotion != null) {
+            ClioCapsuleSearch(
+                size = buttonSize,
+                searchPhase = searchPhase(searchProgress, .15f, .85f),
+                enabled = searchExitProgress < .01f,
+                modifier = Modifier.offset(right + gap, centerY - buttonSize / 2).graphicsLayer {
+                    val compact = capsuleMotion.progress
+                    translationX = -capsuleReduction.toPx() * compact / 4f
+                    translationY = searchExitProgress * (barHeight + navInset + 24.dp).toPx()
+                    scaleX = 1f - .09f * compact
+                    scaleY = scaleX
+                    alpha = 1f - searchExitProgress
+                }.blur((searchExitProgress * 10f).dp),
+                onClick = onSearch,
+            )
+        } else if (!landscape) SearchRoundButton(backdrop, buttonSize, false, searchPhase(searchProgress, .15f, .85f), navigationStyle,
             icon = appleMusicTabIcon(4),
             // The button's padded motion layer leaves room for glass deformation and
             // shadows. A blur on this fixed-size anchor clips them even at radius zero.
