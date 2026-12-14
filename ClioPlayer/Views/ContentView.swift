@@ -382,12 +382,16 @@ private struct PlayerPageContainer: View, Equatable {
     let appState: AppState
     let morph: PlayerMorphModel
     let forcedLandscape: Bool
+    let windowInsets: EdgeInsets
     let onDismiss: () -> Void
     let onDragChanged: (CGFloat) -> Void
     let onDragEnded: (CGFloat, CGFloat) -> Void
 
     static func == (lhs: PlayerPageContainer, rhs: PlayerPageContainer) -> Bool {
-        lhs.appState === rhs.appState && lhs.morph === rhs.morph && lhs.forcedLandscape == rhs.forcedLandscape
+        lhs.appState === rhs.appState
+            && lhs.morph === rhs.morph
+            && lhs.forcedLandscape == rhs.forcedLandscape
+            && lhs.windowInsets == rhs.windowInsets
     }
 
     var body: some View {
@@ -396,7 +400,8 @@ private struct PlayerPageContainer: View, Equatable {
             onDragChanged: onDragChanged,
             onDragEnded: onDragEnded,
             morph: morph,
-            forcedLandscape: forcedLandscape
+            forcedLandscape: forcedLandscape,
+            windowInsets: windowInsets
         )
         .environmentObject(appState)
     }
@@ -459,6 +464,7 @@ private struct PlayerSurfaceHost: View {
                     appState: appState,
                     morph: morph,
                     forcedLandscape: forcedLandscape,
+                    windowInsets: insets,
                     onDismiss: performClose,
                     onDragChanged: handleDragChanged,
                     onDragEnded: handleDragEnded
@@ -541,24 +547,25 @@ private struct PlayerSurfaceHost: View {
         )
     }
 
+    /// 优先取当前窗口稳定安全区（避免卡片位移跨越底部 Home 条安全区时 `geo.safeAreaInsets`
+    /// 短暂返回 `top == 0, bottom > 0` 导致展开末段 59pt 顶边跳变与封面抖动）。
     private func resolvedWindowInsets(geoInsets: EdgeInsets) -> EdgeInsets {
-        if geoInsets.top > 0.5 || geoInsets.bottom > 0.5
-            || geoInsets.leading > 0.5 || geoInsets.trailing > 0.5 {
-            return geoInsets
-        }
         #if canImport(UIKit)
-        if let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene,
-           let window = scene.windows.first(where: { $0.isKeyWindow }) ?? scene.windows.first {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let scene = scenes.first(where: { $0.activationState == .foregroundActive }) ?? scenes.first
+        if let window = scene?.windows.first(where: { $0.isKeyWindow }) ?? scene?.windows.first {
             let insets = window.safeAreaInsets
-            return EdgeInsets(
-                top: insets.top,
-                leading: insets.left,
-                bottom: insets.bottom,
-                trailing: insets.right
-            )
+            if insets.top > 0.5 || insets.bottom > 0.5 || insets.left > 0.5 || insets.right > 0.5 {
+                return EdgeInsets(
+                    top: insets.top,
+                    leading: insets.left,
+                    bottom: insets.bottom,
+                    trailing: insets.right
+                )
+            }
         }
         #endif
-        return EdgeInsets()
+        return geoInsets
     }
 
     /// 普通方图主题（居中圆角卡片）与沉浸封面主题（上半屏全宽羽化画布）均由播放页内部

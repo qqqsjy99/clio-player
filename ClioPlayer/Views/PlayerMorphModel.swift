@@ -75,9 +75,9 @@ final class PlayerMorphModel: ObservableObject {
     private var springCompletion: (() -> Void)?
     private var lastSetProgressTime: CFTimeInterval = 0
 
-    /// 接近 Apple Music 的平滑阻尼弹簧参数（几乎无过冲、收尾干净）。
-    private var springResponse: CGFloat = 0.44
-    private var springDamping: CGFloat = 0.88
+    /// 临界阻尼弹簧参数（damping = 1.0）：零过冲、零撞墙回弹、末段平滑收束至零速度。
+    private var springResponse: CGFloat = 0.38
+    private var springDamping: CGFloat = 1.0
 
     /// 中途打断收起、重新展开的信号计数（供宿主复位 isClosing）。
     @Published private(set) var reopenSignal: Int = 0
@@ -100,10 +100,21 @@ final class PlayerMorphModel: ObservableObject {
         stopAnimation()
         springTarget = max(0, min(1, target))
         springStart = progress
-        springStartVelocity = max(-8, min(8, inheritedVelocity))
-        springVelocity = springStartVelocity
         // 验收慢放：clioMorphSlowMo = 响应时间倍率（2.0 ≈ 2 秒收敛）。
-        springResponse = 0.44 * currentSlowMoMultiplier()
+        springResponse = 0.38 * currentSlowMoMultiplier()
+        let w0 = 2 * CGFloat.pi / max(0.05, springResponse)
+        let clampedVel = max(-8, min(8, inheritedVelocity))
+        // 临界阻尼零过冲解析上界：沿朝向 target 方向的初速度不超过 w0 * |y0|，
+        // 数学上严格保证任意快滑或中途打断下都不会冲过 0 / 1 边界产生末端回弹或硬截断。
+        let y0 = springStart - springTarget
+        if y0 < 0 {
+            springStartVelocity = min(clampedVel, w0 * abs(y0))
+        } else if y0 > 0 {
+            springStartVelocity = max(clampedVel, -w0 * abs(y0))
+        } else {
+            springStartVelocity = 0
+        }
+        springVelocity = springStartVelocity
         springCompletion = completion
         if abs(springTarget - springStart) < 0.0003 && abs(springStartVelocity) < 0.015 {
             progressState.progress = springTarget
@@ -155,10 +166,10 @@ final class PlayerMorphModel: ObservableObject {
         let raw = springTarget + y
         let clamped = max(0, min(1, raw))
         springVelocity = v
-        let settled = (abs(clamped - springTarget) < 0.0003 && abs(v) < 0.01 && t > springResponse * 0.4)
-            || t > springResponse * 3.2
+        let settled = (abs(clamped - springTarget) < 0.00035 && abs(v) < 0.015 && t > springResponse * 0.4)
+            || t > springResponse * 3.0
         let nextProgress = settled ? springTarget : clamped
-        if abs(nextProgress - progressState.progress) > 0.0001 || settled {
+        if abs(nextProgress - progressState.progress) > 0.00005 || settled {
             progressState.progress = nextProgress
         }
         if settled {
@@ -178,7 +189,9 @@ final class PlayerMorphModel: ObservableObject {
                 link.invalidate()
                 return
             }
-            model.stepFrame(CACurrentMediaTime())
+            // 使用 vsync 目标呈现时间戳，消除主线程调度抖动造成的步长不均。
+            let ts = link.targetTimestamp > 0 ? link.targetTimestamp : CACurrentMediaTime()
+            model.stepFrame(ts)
         }
     }
 

@@ -14,6 +14,9 @@ struct PlayerView: View {
     /// 由表面宿主根据整块窗口决定的布局方向，避免展开途中卡片尺寸跨过横屏阈值时
     /// 内容在竖屏 / 双栏之间来回切换。
     var forcedLandscape: Bool? = nil
+    /// 由表面宿主透传的稳定窗口安全区，保证形变全程与裁切形状共享完全一致的顶部出血量，
+    /// 避免展开最后 5% 跨越底部安全区时 `geo.safeAreaInsets` 抖动导致 59pt 顶边跳变。
+    var windowInsets: EdgeInsets? = nil
 
     var body: some View {
         if let song = appState.currentSong {
@@ -38,7 +41,8 @@ struct PlayerView: View {
                     }
                 },
                 morph: morph,
-                forcedLandscape: forcedLandscape
+                forcedLandscape: forcedLandscape,
+                windowInsets: windowInsets
             )
             .environmentObject(appState)
         }
@@ -62,6 +66,7 @@ private struct PlayerContentStage: View {
     let onDragEnded: (CGFloat, CGFloat) -> Void
     let morph: PlayerMorphModel?
     let forcedLandscape: Bool?
+    let windowInsets: EdgeInsets?
 
     @State private var showLyrics = false
     @State private var activeSheet: PlayerSheet?
@@ -111,7 +116,7 @@ private struct PlayerContentStage: View {
             }()
             // 沉浸式大封面仅在未选“全屏封面”背景且开启沉浸式大封面时铺顶，避免与全屏背景双重叠加
             let showImmersiveCover = settings.immersiveCover && settings.playerBackground != .fullscreen && !isLandscape && effectiveCoverTheme == .square
-            let insets = Self.resolvedWindowInsets(geo.safeAreaInsets)
+            let insets = windowInsets ?? Self.resolvedWindowInsets(geo.safeAreaInsets)
             let safeTop = max(0, insets.top)
             let fullW = geo.size.width + insets.leading + insets.trailing
             let fullH = geo.size.height + insets.top + insets.bottom
@@ -287,23 +292,22 @@ private struct PlayerContentStage: View {
     }
 
     private static func resolvedWindowInsets(_ geoInsets: EdgeInsets) -> EdgeInsets {
-        if geoInsets.top > 0.5 || geoInsets.bottom > 0.5
-            || geoInsets.leading > 0.5 || geoInsets.trailing > 0.5 {
-            return geoInsets
-        }
         #if canImport(UIKit)
-        if let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene,
-           let window = scene.windows.first(where: { $0.isKeyWindow }) ?? scene.windows.first {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let scene = scenes.first(where: { $0.activationState == .foregroundActive }) ?? scenes.first
+        if let window = scene?.windows.first(where: { $0.isKeyWindow }) ?? scene?.windows.first {
             let insets = window.safeAreaInsets
-            return EdgeInsets(
-                top: insets.top,
-                leading: insets.left,
-                bottom: insets.bottom,
-                trailing: insets.right
-            )
+            if insets.top > 0.5 || insets.bottom > 0.5 || insets.left > 0.5 || insets.right > 0.5 {
+                return EdgeInsets(
+                    top: insets.top,
+                    leading: insets.left,
+                    bottom: insets.bottom,
+                    trailing: insets.right
+                )
+            }
         }
         #endif
-        return EdgeInsets()
+        return geoInsets
     }
 
     private func triggerSafeDismiss() {
@@ -3228,9 +3232,136 @@ struct SurfaceMorphCoverModifier: ViewModifier {
     }
 }
 
+/// 沉浸式封面顶部状态栏过渡式模糊层（Progressive Blur）：
+/// 使用与清晰封面严格 1:1 同尺寸对齐的两档预渲染高斯模糊纹理（中度过渡模糊 + 顶部状态栏强模糊），
+/// 配合单段连续垂直渐变遮罩跨过 `safeTop` 平滑衰减至 0，零实时 GPU `.blur()` 开销、
+/// 零 59pt 硬切线，并在 `morphProgress` 后半段平滑淡入。
+private struct ImmersiveTopProgressiveBlurLayer: View {
+    let urlString: String
+    let width: CGFloat
+    let height: CGFloat
+    let safeTop: CGFloat
+    let opacity: Double
+
+    static let mediumBlurRadius: CGFloat = 6
+    static let mediumSaturation: Double = 1.16
+    static let deepBlurRadius: CGFloat = 12
+    static let deepSaturation: Double = 1.18
+
+    @State private var loadedKey: String = ""
+    @State private var mediumImage: UIImage?
+    @State private var deepImage: UIImage?
+
+    var body: some View {
+        let cachedMed = ClioImageCache.shared.blurredImage(
+            for: urlString,
+            radius: Self.mediumBlurRadius,
+            saturation: Self.mediumSaturation
+        )
+        let cachedDeep = ClioImageCache.shared.blurredImage(
+            for: urlString,
+            radius: Self.deepBlurRadius,
+            saturation: Self.deepSaturation
+        )
+        let medImg = cachedMed ?? (loadedKey == urlString ? mediumImage : nil)
+        let deepImg = cachedDeep ?? (loadedKey == urlString ? deepImage : nil)
+
+        let safeH = max(1, height)
+        let safeBand = max(safeTop, 24)
+
+        // 中度过渡模糊：覆盖状态栏至顶部按钮下方，柔化清晰封面的入场过渡。
+        let medEnd = min(0.56, (safeBand + 78) / safeH)
+        let medMid = min(medEnd * 0.72, (safeBand + 38) / safeH)
+        let medHold = min(medMid * 0.78, (safeBand + 8) / safeH)
+
+        // 顶部状态栏强模糊：聚焦灵动岛与状态栏文字区域，向下无缝汇入中度模糊层。
+        let deepEnd = min(0.42, (safeBand + 44) / safeH)
+        let deepMid = min(deepEnd * 0.70, (safeBand + 12) / safeH)
+        let deepHold = min(deepMid * 0.72, (safeBand * 0.80) / safeH)
+
+        ZStack(alignment: .top) {
+            if opacity > 0.004 {
+                if let medImg {
+                    Image(uiImage: medImg)
+                        .resizable()
+                        .aspectRatio(contentMode: .fill)
+                        .frame(width: width, height: height)
+                        .clipped()
+                        .mask {
+                            LinearGradient(
+                                stops: [
+                                    .init(color: .white, location: 0.0),
+                                    .init(color: .white.opacity(0.94), location: max(0.001, medHold)),
+                                    .init(color: .white.opacity(0.48), location: max(medHold + 0.001, medMid)),
+                                    .init(color: .clear, location: max(medMid + 0.001, medEnd))
+                                ],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                        }
+                        .opacity(opacity)
+                }
+
+                if let deepImg {
+                    Image(uiImage: deepImg)
+                        .resizable()
+                        .aspectRatio(contentMode: .fill)
+                        .frame(width: width, height: height)
+                        .clipped()
+                        .mask {
+                            LinearGradient(
+                                stops: [
+                                    .init(color: .white, location: 0.0),
+                                    .init(color: .white, location: max(0.001, deepHold)),
+                                    .init(color: .white.opacity(0.56), location: max(deepHold + 0.001, deepMid)),
+                                    .init(color: .clear, location: max(deepMid + 0.001, deepEnd))
+                                ],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                        }
+                        .opacity(opacity)
+                }
+            }
+        }
+        .frame(width: width, height: height, alignment: .top)
+        .allowsHitTesting(false)
+        .task(id: urlString) {
+            guard !urlString.isEmpty else { return }
+            let hasMed = ClioImageCache.shared.blurredImage(
+                for: urlString,
+                radius: Self.mediumBlurRadius,
+                saturation: Self.mediumSaturation
+            ) != nil
+            let hasDeep = ClioImageCache.shared.blurredImage(
+                for: urlString,
+                radius: Self.deepBlurRadius,
+                saturation: Self.deepSaturation
+            ) != nil
+            if hasMed && hasDeep { return }
+            async let medTask = ClioImageCache.shared.loadBlurred(
+                urlString,
+                radius: Self.mediumBlurRadius,
+                saturation: Self.mediumSaturation
+            )
+            async let deepTask = ClioImageCache.shared.loadBlurred(
+                urlString,
+                radius: Self.deepBlurRadius,
+                saturation: Self.deepSaturation
+            )
+            let (m, d) = await (medTask, deepTask)
+            if !Task.isCancelled {
+                loadedKey = urlString
+                if let m { mediumImage = m }
+                if let d { deepImage = d }
+            }
+        }
+    }
+}
+
 /// 沉浸式封面单层形变叶子视图：
 /// 直接从迷你条小封面（`PlayerSurfaceGeometry.miniCoverInCard`）连续形变到
-/// 全宽上半屏画布（顶边延伸至安全区顶缘以上物理屏顶、全宽铺满、底部平滑羽化融入背景）。
+/// 全宽上半屏画布（顶边延伸至安全区顶缘以上物理屏顶、全宽铺满、顶部过渡式模糊、底部平滑羽化融入背景）。
 /// 与外层卡片共享同一 `MorphProgressState` 实现 120fps 同帧步进，全程零双层交接、
 /// 零顶部 59pt 半透明割裂带、圆角与羽化遮罩均随 `progress` 平滑收敛。
 struct ImmersiveMorphCoverView: View {
@@ -3264,8 +3395,9 @@ struct ImmersiveMorphCoverView: View {
         let coverRadius = clioImmersiveCoverCornerRadius(mini: miniRadius, progress: p)
         // 底部羽化遮罩：迷你态（p <= 0.30）保持 100% 实心，后半程平滑羽化融入播放页背景。
         let feather = clioSmoothstep(0.30, 0.94, p)
-        // 顶部状态栏与按钮轻柔对比度压暗：单段连续梯度跨越 safeTop，杜绝 59pt 水平断层。
-        let topScrimAlpha = Double(clioSmoothstep(0.45, 0.92, p))
+        // 顶部过渡式模糊与轻柔对比度压暗：随 progress 后半段平滑淡入并在 0.92 前完成收敛，
+        // 单段连续梯度跨越 safeTop，杜绝 59pt 水平断层与末帧闪变。
+        let topBlurAlpha = Double(clioSmoothstep(0.45, 0.92, p))
 
         ZStack(alignment: .top) {
             ClioRemoteImage(urlString: urlString, contentMode: .fill, tier: .hero) {
@@ -3274,16 +3406,24 @@ struct ImmersiveMorphCoverView: View {
             .frame(width: w, height: h)
             .clipped()
 
+            ImmersiveTopProgressiveBlurLayer(
+                urlString: urlString,
+                width: w,
+                height: h,
+                safeTop: safeTop,
+                opacity: topBlurAlpha
+            )
+
             LinearGradient(
                 stops: [
-                    .init(color: Color.black.opacity(0.34 * topScrimAlpha), location: 0.0),
-                    .init(color: Color.black.opacity(0.14 * topScrimAlpha), location: 0.54),
+                    .init(color: Color.black.opacity(0.28 * topBlurAlpha), location: 0.0),
+                    .init(color: Color.black.opacity(0.11 * topBlurAlpha), location: 0.52),
                     .init(color: .clear, location: 1.0)
                 ],
                 startPoint: .top,
                 endPoint: .bottom
             )
-            .frame(width: w, height: min(h, safeTop + 96))
+            .frame(width: w, height: min(h, max(safeTop, 24) + 92))
         }
         .frame(width: w, height: h, alignment: .top)
         .clipShape(RoundedRectangle(cornerRadius: coverRadius, style: .continuous))

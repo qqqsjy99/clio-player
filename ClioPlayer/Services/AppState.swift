@@ -667,10 +667,15 @@ final class AppState: ObservableObject {
                 let artURL = song.artworkURL
                 let bgStyle = settings.playerBackground
                 let blurAmt = settings.playerBlurAmount
+                let warmImmersiveBlur = settings.immersiveCover && bgStyle != .fullscreen
                 Task.detached(priority: .utility) {
                     _ = await ClioImageCache.shared.load(artURL, tier: .hero)
                     if bgStyle == .blur || bgStyle == .fluidBlur {
                         _ = await ClioImageCache.shared.loadBlurred(artURL, radius: 18 * max(0.4, blurAmt), saturation: 1.30)
+                    }
+                    if warmImmersiveBlur {
+                        _ = await ClioImageCache.shared.loadBlurred(artURL, radius: 6, saturation: 1.16)
+                        _ = await ClioImageCache.shared.loadBlurred(artURL, radius: 12, saturation: 1.18)
                     }
                 }
             }
