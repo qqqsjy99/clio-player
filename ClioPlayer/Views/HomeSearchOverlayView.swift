@@ -34,7 +34,10 @@ struct HomeSearchOverlayView: View {
                         .textInputAutocapitalization(.never)
                         .disableAutocorrection(true)
                         .submitLabel(.search)
-                        .onSubmit { appState.performSearch() }
+                        .onSubmit {
+                            appState.performSearch()
+                            search.recordHistory(search.query)
+                        }
                     if !search.query.isEmpty {
                         Button {
                             search.query = ""
@@ -100,6 +103,11 @@ struct HomeSearchOverlayView: View {
                 .clioGlass(Capsule(), shadowRadius: 8, tintOpacity: 0.12)
                 .padding(.horizontal, 18)
 
+                // 输入联想建议（有云端接口时实时展示；接口无结果时回退匹配本地搜索历史）
+                if !suggestionList.isEmpty {
+                    suggestionPanel(suggestionList)
+                }
+
                 // 搜索结果卡片流（外层已有全屏 .ultraThinMaterial，每行用轻量半透底板替代逐行实时液态玻璃模糊，确保长列表 120fps 滑动）
                 if search.isSearching {
                     Spacer()
@@ -107,52 +115,65 @@ struct HomeSearchOverlayView: View {
                     Spacer()
                 } else if search.results.isEmpty {
                     Spacer()
-                    Text(search.query.isEmpty ? "输入歌名或歌手开始搜索" : "没有找到匹配歌曲")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                    if search.query.isEmpty {
+                        emptySearchHint
+                    } else {
+                        Text("没有找到匹配歌曲")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
                     Spacer()
                 } else {
                     ScrollView {
                         LazyVStack(spacing: 10) {
                             ForEach(Array(search.results.enumerated()), id: \.element.id) { idx, song in
-                                Button {
-                                    appState.play(songs: search.results, startIndex: idx)
-                                } label: {
-                                    HStack(spacing: 12) {
-                                        CoverArtworkView(urlString: song.artworkURL, size: 46, cornerRadius: 12)
-                                        VStack(alignment: .leading, spacing: 3) {
-                                            Text(song.title)
-                                                .font(.body.weight(.semibold))
-                                                .foregroundStyle(.primary)
-                                                .lineLimit(1)
-                                            Text("\(song.artist) · \(song.provider.displayName)")
-                                                .font(.caption)
-                                                .foregroundStyle(.secondary)
-                                                .lineLimit(1)
+                                HStack(spacing: 8) {
+                                    // 行主体可播放；「...」作为同级独立按钮，避免被外层按钮吞掉点击。
+                                    Button {
+                                        search.recordHistory(search.query)
+                                        appState.play(songs: search.results, startIndex: idx)
+                                    } label: {
+                                        HStack(spacing: 12) {
+                                            CoverArtworkView(urlString: song.artworkURL, size: 46, cornerRadius: 12)
+                                            VStack(alignment: .leading, spacing: 3) {
+                                                Text(song.title)
+                                                    .font(.body.weight(.semibold))
+                                                    .foregroundStyle(.primary)
+                                                    .lineLimit(1)
+                                                Text("\(song.artist) · \(song.provider.displayName)")
+                                                    .font(.caption)
+                                                    .foregroundStyle(.secondary)
+                                                    .lineLimit(1)
+                                            }
+                                            Spacer(minLength: 4)
                                         }
-                                        Spacer()
-                                        Button {
-                                            actionSong = song
-                                        } label: {
-                                            Image(systemName: "ellipsis")
-                                                .font(.subheadline.weight(.semibold))
-                                                .foregroundStyle(.secondary)
-                                                .frame(width: 32, height: 32)
-                                        }
-                                        .buttonStyle(.plain)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .contentShape(Rectangle())
                                     }
-                                    .padding(.horizontal, 12)
-                                    .padding(.vertical, 10)
-                                    .background(
-                                        Color(.secondarySystemGroupedBackground).opacity(0.80),
-                                        in: RoundedRectangle(cornerRadius: 20, style: .continuous)
-                                    )
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 20, style: .continuous)
-                                            .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.6)
-                                    )
+                                    .buttonStyle(ClioPressScaleButtonStyle(scale: 0.97))
+
+                                    Button {
+                                        actionSong = song
+                                    } label: {
+                                        Image(systemName: "ellipsis")
+                                            .font(.subheadline.weight(.semibold))
+                                            .foregroundStyle(.secondary)
+                                            .frame(width: 34, height: 34)
+                                            .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.plain)
+                                    .accessibilityLabel("歌曲操作")
                                 }
-                                .buttonStyle(ClioPressScaleButtonStyle(scale: 0.97))
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 10)
+                                .background(
+                                    Color(.secondarySystemGroupedBackground).opacity(0.80),
+                                    in: RoundedRectangle(cornerRadius: 20, style: .continuous)
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 20, style: .continuous)
+                                        .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.6)
+                                )
                             }
                         }
                         .padding(.horizontal, 18)
@@ -188,6 +209,138 @@ struct HomeSearchOverlayView: View {
         }
     }
 
+    private var trimmedQuery: String {
+        search.query.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// 优先使用云端联想结果；接口暂无结果时回退展示与输入匹配的本地搜索历史。
+    private var suggestionList: [SearchSuggestion] {
+        guard !trimmedQuery.isEmpty else { return [] }
+        if !search.suggestions.isEmpty {
+            return Array(search.suggestions.prefix(6))
+        }
+        return search.history
+            .filter { $0.localizedCaseInsensitiveContains(trimmedQuery) }
+            .prefix(6)
+            .map {
+                SearchSuggestion(
+                    id: "history:\($0)",
+                    keyword: $0,
+                    title: $0,
+                    subtitle: "最近搜索",
+                    kind: .history
+                )
+            }
+    }
+
+    private func applySuggestion(_ suggestion: SearchSuggestion) {
+        search.query = suggestion.keyword
+        search.recordHistory(suggestion.keyword)
+        appState.performSearch()
+        isFocused = true
+    }
+
+    private func suggestionPanel(_ items: [SearchSuggestion]) -> some View {
+        VStack(spacing: 0) {
+            ForEach(Array(items.enumerated()), id: \.element.id) { idx, suggestion in
+                Button {
+                    applySuggestion(suggestion)
+                } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: suggestion.kind.iconName)
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(Color.accentColor)
+                            .frame(width: 20)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(suggestion.title)
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
+                            if !suggestion.subtitle.isEmpty {
+                                Text(suggestion.subtitle)
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+                        }
+                        Spacer(minLength: 4)
+                        Image(systemName: "arrow.up.left")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.tertiary)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 9)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+
+                if idx < items.count - 1 {
+                    Divider().padding(.leading, 44)
+                }
+            }
+        }
+        .background(
+            Color(.secondarySystemGroupedBackground).opacity(0.88),
+            in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.6)
+        )
+        .padding(.horizontal, 18)
+    }
+
+    /// 搜索空态：展示最近搜索标签（可清除），没有历史时给出输入提示。
+    private var emptySearchHint: some View {
+        VStack(spacing: 16) {
+            if !search.history.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Text("最近搜索")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Button {
+                            withAnimation(ClioSpring.snappy) { search.clearHistory() }
+                        } label: {
+                            Text("清除")
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(Color.accentColor)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(search.history, id: \.self) { keyword in
+                                Button {
+                                    search.query = keyword
+                                    search.recordHistory(keyword)
+                                    appState.performSearch()
+                                    isFocused = true
+                                } label: {
+                                    Text(keyword)
+                                        .font(.footnote.weight(.medium))
+                                        .foregroundStyle(.primary)
+                                        .lineLimit(1)
+                                        .padding(.horizontal, 12)
+                                        .padding(.vertical, 7)
+                                        .background(Color.primary.opacity(0.08), in: Capsule())
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 18)
+            }
+
+            Text("输入歌名或歌手开始搜索")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+        }
+    }
+
     private func filterPill(
         title: String,
         selected: Bool,
@@ -218,6 +371,24 @@ struct NativeSearchTabView: View {
     @EnvironmentObject var appState: AppState
     @ObservedObject var search: SearchState
     @State private var actionSong: Song?
+
+    private var nativeSuggestions: [SearchSuggestion] {
+        let query = search.query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if query.isEmpty {
+            return search.history.prefix(6).map {
+                SearchSuggestion(id: "history:\($0)", keyword: $0, title: $0, subtitle: "最近搜索", kind: .history)
+            }
+        }
+        if !search.suggestions.isEmpty {
+            return Array(search.suggestions.prefix(6))
+        }
+        return search.history
+            .filter { $0.localizedCaseInsensitiveContains(query) }
+            .prefix(6)
+            .map {
+                SearchSuggestion(id: "history:\($0)", keyword: $0, title: $0, subtitle: "最近搜索", kind: .history)
+            }
+    }
 
     var body: some View {
         NavigationStack {
@@ -252,15 +423,48 @@ struct NativeSearchTabView: View {
                     Spacer()
                 } else if search.results.isEmpty {
                     Spacer()
-                    Text(search.query.isEmpty ? "输入歌名或歌手开始搜索" : "没有找到匹配歌曲")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                    VStack(spacing: 14) {
+                        if search.query.isEmpty && !search.history.isEmpty {
+                            VStack(alignment: .leading, spacing: 8) {
+                                HStack {
+                                    Text("最近搜索")
+                                        .font(.footnote.weight(.semibold))
+                                        .foregroundStyle(.secondary)
+                                    Spacer()
+                                    Button("清除") {
+                                        withAnimation(ClioSpring.snappy) { search.clearHistory() }
+                                    }
+                                    .font(.caption.weight(.medium))
+                                    .buttonStyle(.plain)
+                                }
+                                ScrollView(.horizontal, showsIndicators: false) {
+                                    HStack(spacing: 8) {
+                                        ForEach(search.history, id: \.self) { keyword in
+                                            Button(keyword) {
+                                                search.query = keyword
+                                                search.recordHistory(keyword)
+                                                appState.performSearch()
+                                            }
+                                            .font(.footnote.weight(.medium))
+                                            .buttonStyle(.bordered)
+                                            .buttonBorderShape(.capsule)
+                                        }
+                                    }
+                                }
+                            }
+                            .padding(.horizontal, 18)
+                        }
+                        Text(search.query.isEmpty ? "输入歌名或歌手开始搜索" : "没有找到匹配歌曲")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
                     Spacer()
                 } else {
                     List {
                         ForEach(Array(search.results.enumerated()), id: \.element.id) { idx, song in
                             HStack(spacing: 12) {
                                 Button {
+                                    search.recordHistory(search.query)
                                     appState.play(songs: search.results, startIndex: idx)
                                 } label: {
                                     HStack(spacing: 12) {
@@ -295,6 +499,22 @@ struct NativeSearchTabView: View {
             }
             .navigationTitle("搜索")
             .searchable(text: $search.query, prompt: "搜索歌曲、歌手")
+            .searchSuggestions {
+                ForEach(nativeSuggestions) { suggestion in
+                    Button {
+                        search.query = suggestion.keyword
+                        search.recordHistory(suggestion.keyword)
+                        appState.performSearch()
+                    } label: {
+                        Label("\(suggestion.title)  \(suggestion.subtitle)", systemImage: suggestion.kind.iconName)
+                    }
+                    .searchCompletion(suggestion.keyword)
+                }
+            }
+            .onSubmit(of: .search) {
+                appState.performSearch()
+                search.recordHistory(search.query)
+            }
             .onChange(of: search.query) { _ in
                 appState.performSearch()
             }

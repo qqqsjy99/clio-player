@@ -336,3 +336,31 @@ enum SearchScope: String, CaseIterable, Identifiable {
         }
     }
 }
+
+/// 搜索输入联想建议条目（历史 / 单曲 / 歌手 / 专辑）。
+struct SearchSuggestion: Identifiable, Hashable {
+    enum Kind: String, Hashable {
+        case history
+        case song
+        case artist
+        case album
+
+        var iconName: String {
+            switch self {
+            case .history: return "clock.arrow.circlepath"
+            case .song: return "music.note"
+            case .artist: return "person.fill"
+            case .album: return "square.stack.fill"
+            }
+        }
+    }
+
+    let id: String
+    /// 点击后写入搜索框并执行的关键词。
+    let keyword: String
+    /// 主展示文案。
+    let title: String
+    /// 次级说明（如歌手名或类型标签）。
+    let subtitle: String
+    let kind: Kind
+}

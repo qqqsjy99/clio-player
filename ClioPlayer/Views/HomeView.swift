@@ -52,6 +52,9 @@ struct HomeView: View {
                     hasMiniPlayer: appState.currentSong != nil
                 ))
             }
+            .overlay(alignment: .top) {
+                statusBarFadeMask
+            }
             .background(Color(.systemGroupedBackground))
             .navigationBarHidden(true)
             .refreshable {
@@ -110,6 +113,23 @@ struct HomeView: View {
         )
         let trimmed = stripped.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? raw : trimmed
+    }
+
+    /// 顶部状态栏渐变遮罩：滚动内容经过状态栏时淡出，避免文字与时间 / 灵动岛重叠。
+    private var statusBarFadeMask: some View {
+        LinearGradient(
+            stops: [
+                .init(color: Color(.systemGroupedBackground), location: 0.0),
+                .init(color: Color(.systemGroupedBackground).opacity(0.92), location: 0.55),
+                .init(color: Color(.systemGroupedBackground).opacity(0.0), location: 1.0)
+            ],
+            startPoint: .top,
+            endPoint: .bottom
+        )
+        .frame(height: ClioAdaptive.windowTopSafeAreaInset + 14)
+        .frame(maxWidth: .infinity)
+        .ignoresSafeArea(edges: .top)
+        .allowsHitTesting(false)
     }
 
     // MARK: - 顶部精简标题栏（当横幅设置为「不显示」时）
@@ -385,19 +405,39 @@ struct HomeView: View {
         }()
         let visibleIds = rawOrder.filter { !hidden.contains($0) }
 
+        let hasAnyContent = !appState.qqBanners.isEmpty
+            || !appState.qqRecommendedSongs.isEmpty
+            || !appState.qqNewSongs.isEmpty
+            || !appState.qqHotPlaylists.isEmpty
+            || !appState.qqNewAlbums.isEmpty
+            || !appState.qqCharts.isEmpty
+            || !appState.qqRecommendedPlaylists.isEmpty
+
         if appState.qqCookie.isEmpty {
+            // 对齐 Android QqHomePage：未登录仍展示公开内容，仅个人歌单需要登录。
             HStack(spacing: 12) {
-                Image(systemName: "person.crop.circle.badge.checkmark")
+                Image(systemName: "person.crop.circle.badge.exclamationmark")
                     .font(.title2)
                     .foregroundStyle(Color.accentColor)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("QQ 音乐云端已就绪")
+                    Text("未登录 QQ 音乐 · 正在展示公开内容")
                         .font(.subheadline.weight(.semibold))
-                    Text("可在「设置 → 云端 → QQ音乐」登录账号同步个人歌单")
+                    Text("新歌、热门歌单与排行榜可直接浏览；登录后可同步个人歌单")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
-                Spacer()
+                Spacer(minLength: 8)
+                Button {
+                    onOpenSettings()
+                } label: {
+                    Text("登录")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Color.accentColor)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(Color.accentColor.opacity(0.14), in: Capsule())
+                }
+                .buttonStyle(.plain)
             }
             .padding(14)
             .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
@@ -452,6 +492,31 @@ struct HomeView: View {
                 }
             default:
                 EmptyView()
+            }
+        }
+
+        if !visibleIds.isEmpty && !hasAnyContent {
+            if appState.isLoadingHome {
+                HStack(spacing: 10) {
+                    ProgressView()
+                    Text("正在加载 QQ 音乐公开内容…")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(18)
+            } else {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("QQ 音乐公开内容暂未加载")
+                        .font(.subheadline.weight(.semibold))
+                    Text("请下拉刷新重试；登录后可同步个人歌单")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(14)
+                .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .padding(.horizontal, 18)
             }
         }
     }
@@ -1094,13 +1159,14 @@ struct HomeView: View {
         )
     }
 
-    // MARK: - 发现专辑（含换一批按钮）
+    // MARK: - 发现专辑（真实网易云新碟 + 换一批）
     private var discoverAlbumsSection: some View {
-        let source = appState.recommendedSongs
-        let rotated: [Song] = {
-            guard !source.isEmpty else { return [] }
-            let start = (albumPageOffset * 6) % source.count
-            return Array(source[start...] + source[..<start]).prefix(8).map { $0 }
+        let albums = appState.discoverAlbums
+        let pageSize = 8
+        let rotated: [CloudAlbum] = {
+            guard !albums.isEmpty else { return [] }
+            let start = (albumPageOffset * pageSize) % albums.count
+            return Array(albums[start...] + albums[..<start]).prefix(pageSize).map { $0 }
         }()
 
         return VStack(alignment: .leading, spacing: 10) {
@@ -1113,6 +1179,10 @@ struct HomeView: View {
                     withAnimation(ClioSpring.snappy) {
                         albumPageOffset += 1
                     }
+                    // 轮完当前批次后向服务端取下一批新碟，避免长期只在同一批里打转。
+                    if !albums.isEmpty && albumPageOffset % max(1, (albums.count + pageSize - 1) / pageSize) == 0 {
+                        Task { await appState.refreshDiscoverAlbums(offset: albumPageOffset * pageSize) }
+                    }
                 } label: {
                     Label("换一批", systemImage: "arrow.triangle.2.circlepath")
                         .font(.caption.weight(.medium))
@@ -1122,21 +1192,37 @@ struct HomeView: View {
             }
             .padding(.horizontal, 18)
 
-            if !rotated.isEmpty {
+            if rotated.isEmpty {
+                if appState.isLoadingHome {
+                    HStack(spacing: 14) {
+                        ForEach(0..<3, id: \.self) { _ in
+                            RoundedRectangle(cornerRadius: 16)
+                                .fill(Color.secondary.opacity(0.12))
+                                .frame(width: 124, height: 158)
+                        }
+                    }
+                    .padding(.horizontal, 18)
+                } else {
+                    Text("暂无新碟，下拉刷新试试")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 18)
+                }
+            } else {
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(spacing: 14) {
-                        ForEach(Array(rotated.enumerated()), id: \.element.id) { idx, song in
+                        ForEach(rotated) { album in
                             Button {
-                                appState.play(songs: rotated, startIndex: idx)
+                                selectedAlbum = album
                             } label: {
                                 VStack(alignment: .leading, spacing: 6) {
-                                    CoverArtworkView(urlString: song.artworkURL, size: 124, cornerRadius: 16)
-                                    Text(song.album.isEmpty ? song.title : song.album)
+                                    CoverArtworkView(urlString: album.artworkURL, size: 124, cornerRadius: 16)
+                                    Text(album.title)
                                         .font(.caption.weight(.semibold))
                                         .foregroundStyle(.primary)
                                         .lineLimit(1)
                                         .frame(width: 124, alignment: .leading)
-                                    Text(song.artist)
+                                    Text(album.artist.isEmpty ? " " : album.artist)
                                         .font(.caption2)
                                         .foregroundStyle(.secondary)
                                         .lineLimit(1)
@@ -1174,7 +1260,11 @@ struct ListeningReportSheet: View {
             let name = song.artist.isEmpty ? "未知艺人" : song.artist
             counts[name, default: 0] += 1
         }
-        return counts.sorted { $0.value > $1.value }.prefix(5).map { ($0.key, $0.value) }
+        return counts.sorted { lhs, rhs in
+            if lhs.value != rhs.value { return lhs.value > rhs.value }
+            // 曲目数并列时按艺人名稳定排序，避免 SwiftUI 每次重绘随机跳序。
+            return lhs.key.localizedStandardCompare(rhs.key) == .orderedAscending
+        }.prefix(5).map { ($0.key, $0.value) }
     }
 
     var body: some View {
@@ -1248,7 +1338,8 @@ struct AllChartsSheet: View {
     @Environment(\.dismiss) private var dismiss
     let onSelect: (CloudPlaylist) -> Void
 
-    private let extraCharts: [CloudPlaylist] = [
+    /// 曲风 / 全球榜的固定榜单 ID（封面由官方 toplist 元数据补齐）。
+    private let baseExtraCharts: [CloudPlaylist] = [
         CloudPlaylist(id: "netease:5453912201", title: "黑胶 VIP 爱听榜", subtitle: "每周更新", artworkURL: "", provider: .netease, trackCount: 100),
         CloudPlaylist(id: "netease:991319590", title: "云音乐说唱榜", subtitle: "每周五更新", artworkURL: "", provider: .netease, trackCount: 100),
         CloudPlaylist(id: "netease:71385702", title: "云音乐ACG榜", subtitle: "每周四更新", artworkURL: "", provider: .netease, trackCount: 100),
@@ -1256,6 +1347,8 @@ struct AllChartsSheet: View {
         CloudPlaylist(id: "netease:60198", title: "美国 Billboard 榜", subtitle: "每周三更新", artworkURL: "", provider: .netease, trackCount: 100),
         CloudPlaylist(id: "netease:60131", title: "日本 Oricon 榜", subtitle: "每周三更新", artworkURL: "", provider: .netease, trackCount: 100)
     ]
+
+    @State private var extraCharts: [CloudPlaylist] = []
 
     var body: some View {
         NavigationStack {
@@ -1266,10 +1359,16 @@ struct AllChartsSheet: View {
                     }
                 }
                 Section("曲风与全球榜") {
-                    ForEach(extraCharts) { chart in
+                    ForEach(extraCharts.isEmpty ? baseExtraCharts : extraCharts) { chart in
                         chartRow(chart)
                     }
                 }
+            }
+            .task {
+                extraCharts = await CloudMusicService.shared.enrichNeteaseChartCovers(
+                    baseCharts: baseExtraCharts,
+                    cookie: appState.neteaseCookie
+                )
             }
             .navigationTitle("全部排行榜")
             .navigationBarTitleDisplayMode(.inline)
