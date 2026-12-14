@@ -711,7 +711,8 @@ struct LibraryView: View {
                         SongCollectionDetailView(
                             title: "我的喜欢",
                             subtitle: "\(appState.favoriteSongs.count) 首歌曲",
-                            songs: appState.favoriteSongs
+                            songs: appState.favoriteSongs,
+                            liveSource: .localFavorites
                         )
                     } label: {
                         HStack(spacing: 12) {
@@ -751,7 +752,8 @@ struct LibraryView: View {
                                     title: pl.name,
                                     subtitle: "\(plSongs.count) 首歌曲",
                                     songs: plSongs,
-                                    artworkURL: plSongs.first?.artworkURL ?? ""
+                                    artworkURL: plSongs.first?.artworkURL ?? "",
+                                    liveSource: .userPlaylist(id: pl.id)
                                 )
                             } label: {
                                 HStack(spacing: 12) {
