@@ -8,7 +8,7 @@ internal fun initialLyricMaskDepths(
 ): List<Pair<Int, Int>> {
     if (lines.isEmpty() || heights.size != lines.size || viewportHeight <= 0f) return emptyList()
     val focus = LyricFocus()
-    val fallback = lines.indexOfLast { it.start <= positionMs }.coerceAtLeast(0)
+    val fallback = findActiveLyricLineIndex(lines, positionMs)
     focus.update(lines, positionMs, LyricFocus.DEFAULT_LIMIT, fallback)
     var top = 0f
     val base = FloatArray(lines.size) { i -> top.also { top += heights[i] + gap } }

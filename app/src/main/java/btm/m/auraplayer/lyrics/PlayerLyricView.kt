@@ -128,6 +128,7 @@ class PlayerLyricView(context: Context) : View(context) {
     private var buildJob: Job? = null
     private var rows = emptyList<Row>()
     private var source = emptyList<LyricLine>()
+    private var sourceSortedByStart = true
     private var requestedSource = emptyList<LyricLine>()
     private var below = 3
     private var lyricScale = 1f
@@ -181,6 +182,8 @@ class PlayerLyricView(context: Context) : View(context) {
     private var browseSelected = -1
     private val browsePaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val edgeMaskPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val edgeMaskXfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN)
+    private val edgeMaskCache = LyricEdgeMaskCache<LinearGradient>()
     private val pvPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val pvStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private val pvTextPaint = TextPaint(Paint.ANTI_ALIAS_FLAG)
@@ -332,6 +335,7 @@ class PlayerLyricView(context: Context) : View(context) {
         lyricClockMs(playhead + if (playing) now - sampledAt else 0L, lyricOffsetMs)
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
+        if (w != oldw || h != oldh) edgeMaskCache.invalidate()
         if (w != oldw) rebuild()
     }
     private fun themedTypeface(weight: Int, italic: Boolean): Typeface {
@@ -414,7 +418,7 @@ class PlayerLyricView(context: Context) : View(context) {
                 built to prepared
             }
             if (gen != generation) return@launch
-            source = lines; rows = built; masks.evictAll(); pending.clear()
+            source = lines; sourceSortedByStart = isLyricLinesSortedByStart(lines); rows = built; masks.evictAll(); pending.clear()
             prepared.forEach { (key, bitmap) -> masks.put(key, bitmap) }
             maskBlend.reset(prepared.keys)
             builtWidth = targetWidth; builtMode = mode; builtScale = scale; builtBgScale = bgScale
@@ -440,7 +444,7 @@ class PlayerLyricView(context: Context) : View(context) {
         val dt = if (lastFrame == 0L) 1f / 60f else ((now - lastFrame) / 1000f).coerceIn(0f, .05f)
         lastFrame = now
         val ms = lyricClock(now).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
-        val index = source.indexOfLast { it.start <= ms }.coerceAtLeast(0)
+        val index = findActiveLyricLineIndex(source, ms, sourceSortedByStart)
         val previousCount = singing.count
         val groupChanged = singing.update(source, ms, LyricFocus.DEFAULT_LIMIT, index)
         if (groupChanged || focus < 0) {
@@ -763,21 +767,21 @@ class PlayerLyricView(context: Context) : View(context) {
         }
         val feather = min(26f * d, height * .24f)
         if (feather > 0f) {
-            edgeMaskPaint.shader = LinearGradient(
-                0f, 0f, 0f, height.toFloat(),
-                intArrayOf(
-                    0x00000000,
-                    0xFFFFFFFF.toInt(),
-                    0xFFFFFFFF.toInt(),
-                    0x00000000,
-                ),
-                floatArrayOf(0f, feather / height, 1f - feather / height, 1f),
-                Shader.TileMode.CLAMP,
-            )
-            edgeMaskPaint.xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN)
-            canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), edgeMaskPaint)
-            edgeMaskPaint.xfermode = null
-            edgeMaskPaint.shader = null
+            val shader = edgeMaskCache.getOrCreate(width, height, d, feather) { h, f ->
+                LinearGradient(
+                    0f, 0f, 0f, h.toFloat(),
+                    LYRIC_EDGE_MASK_COLORS,
+                    floatArrayOf(0f, f / h, 1f - f / h, 1f),
+                    Shader.TileMode.CLAMP,
+                )
+            }
+            if (shader != null) {
+                edgeMaskPaint.shader = shader
+                edgeMaskPaint.xfermode = edgeMaskXfermode
+                canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), edgeMaskPaint)
+                edgeMaskPaint.xfermode = null
+                edgeMaskPaint.shader = null
+            }
         }
         canvas.restoreToCount(lyricLayer)
         lastPosition = ms.toLong()

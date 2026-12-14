@@ -1331,9 +1331,12 @@ private fun DetailPage(route: String, model: AuraViewModel, back: () -> Unit, op
     var playlistAddSongs by remember(effectiveCollection?.key) { mutableStateOf(false) }
     var playlistSearchQuery by rememberSaveable { mutableStateOf("") }
     var playlistSearchExpanded by rememberSaveable { mutableStateOf(false) }
-    val playlistDisplayedTracks = remember(playlistSortedTracks, playlistSearchQuery) {
-        filterPlaylistSongs(playlistSortedTracks, playlistSearchQuery)
-    }
+    val playlistDisplayedTracks = rememberFilteredPlaylistSongs(
+        tracks = playlistSortedTracks,
+        query = playlistSearchQuery,
+        paginationVersion = playlistCloud?.songs?.size ?: playlistSortedTracks.size,
+        scopeKey = effectiveCollection?.key,
+    )
     var playlistSelectionMode by remember(effectiveCollection?.key) { mutableStateOf(false) }
     var playlistSelectedKeys by remember(effectiveCollection?.key) { mutableStateOf<Set<String>>(emptySet()) }
     var playlistConfirmDelete by remember(effectiveCollection?.key) { mutableStateOf(false) }

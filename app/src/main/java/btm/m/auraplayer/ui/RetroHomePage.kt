@@ -68,17 +68,15 @@ fun HomePage(
 ) {
     val songs = model.songs
     val settings = model.settings.value
-    val revision = model.history.revision
-    val library by produceState(HomeLibrary(), songs, revision) {
-        value = withContext(Dispatchers.IO) {
-        val favorites = model.history.favorites()
-        val lastPlayed = songs.associate { it.key to model.history.recent(it) }
-        val counts = songs.associate { it.key to model.history.count(it) }
-        val month = Calendar.getInstance().apply {
-            set(Calendar.DAY_OF_MONTH, 1); set(Calendar.HOUR_OF_DAY, 0)
-            set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
-        }.timeInMillis
-            HomeLibrary.from(songs, favorites, lastPlayed, counts, month / 1000L, month)
+    val homeRevision = model.history.homeRevision
+    val library by produceState(HomeLibrary(), songs, homeRevision) {
+        value = withContext(Dispatchers.Default) {
+            val stats = model.history.playbackStatsSnapshot()
+            val month = Calendar.getInstance().apply {
+                set(Calendar.DAY_OF_MONTH, 1); set(Calendar.HOUR_OF_DAY, 0)
+                set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
+            }.timeInMillis
+            HomeLibrary.from(songs, stats.favorites, stats.lastPlayed, stats.counts, month / 1000L, month)
         }
     }
     var suggestionSeed by remember { mutableIntStateOf(0) }

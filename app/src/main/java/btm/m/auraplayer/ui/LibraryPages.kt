@@ -1256,16 +1256,9 @@ fun AlbumsArtistsPage(model: AuraViewModel, padding: PaddingValues, tab: Int) {
 }
 
 internal fun filterPlaylistSongs(songs: List<Song>, query: String): List<Song> {
-    val terms = query.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+    val terms = splitPlaylistSearchTerms(query)
     if (terms.isEmpty()) return songs
-    return songs.filter { song ->
-        terms.all { term ->
-            song.title.contains(term, ignoreCase = true) ||
-                song.artist.contains(term, ignoreCase = true) ||
-                song.album.contains(term, ignoreCase = true) ||
-                song.albumArtist.contains(term, ignoreCase = true)
-        }
-    }
+    return songs.filter { song -> matchesPlaylistSearchTerms(song, terms) }
 }
 
 internal fun shouldAutoLoadRemainingPlaylistTracks(
@@ -1850,7 +1843,12 @@ internal fun CollectionPage(
             model.loadMoreCloudSongsFor(cloud)
         }
     }
-    val filteredTracks = remember(tracks, searchQuery) { filterPlaylistSongs(tracks, searchQuery) }
+    val filteredTracks = rememberFilteredPlaylistSongs(
+        tracks = tracks,
+        query = searchQuery,
+        paginationVersion = cloud?.songs?.size ?: tracks.size,
+        scopeKey = collection.key,
+    )
     val isLocalUserPlaylist = localPlaylist != null
     val isOwnedCloudPlaylist = model.isOwnedNeteasePlaylist(cloud)
     val canReorder = !filtering && sortOrder == SongSort.DEFAULT && (isLocalUserPlaylist || isOwnedCloudPlaylist || unifiedPlaylistId != null)

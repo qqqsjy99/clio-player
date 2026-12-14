@@ -76,7 +76,9 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
     private val localCache = LocalLibraryCache(application)
     private val cloudHomeSnapshotStore = btm.m.auraplayer.data.CloudHomeSnapshotStore(application)
     private var scanGeneration = 0
+    private var librarySnapshotVersion = 0L
     private val downloadsDuringScan = linkedMapOf<String, Song>()
+    private val importsDuringScan = linkedMapOf<String, Song>()
     var selectedFolders by mutableStateOf(selectedFolderStore.list()); private set
     var hasPermission by mutableStateOf(false); private set
     var error by mutableStateOf<String?>(null); private set
@@ -590,10 +592,12 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
     private val prefetchedArtists = mutableSetOf<Long>()
     private var lastCurrentKey: String? = null
     private var lastRecordedCloudKey: String? = null
+    private var queueSyncedOnce = false
     private val future = MediaController.Builder(app, SessionToken(app, ComponentName(app, PlaybackService::class.java))).buildAsync()
     private val listener = object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) {
-            current = player.currentMediaItem?.let(::songFor)
+            val mappedCurrent = player.currentMediaItem?.let(::songFor)
+            current = mappedCurrent
             if (current?.key != lastCurrentKey) {
                 lastCurrentKey = current?.key
                 // 切歌后先把上一首的歌词撤下来，再等新歌词到达时补发。
@@ -607,8 +611,27 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
                 qualityDetails = emptyList()
                 streamInfo = current?.let(btm.m.auraplayer.playback.PlaybackStreams::forSong)
             }
-            queue = (0 until player.mediaItemCount).map { songFor(player.getMediaItemAt(it)) }
-            queueIndex = player.currentMediaItemIndex
+            val newQueueIndex = player.currentMediaItemIndex
+            val needsQueueRemap = btm.m.auraplayer.playback.shouldRemapPlaybackQueue(
+                syncedOnce = queueSyncedOnce,
+                timelineOrMetadataChanged = events.size() == 0 || events.containsAny(
+                    Player.EVENT_TIMELINE_CHANGED,
+                    Player.EVENT_MEDIA_METADATA_CHANGED,
+                ),
+                playerItemCount = player.mediaItemCount,
+                currentQueueSize = queue.size,
+                currentIndex = newQueueIndex,
+                currentSong = mappedCurrent,
+                cachedSongAtIndex = queue.getOrNull(newQueueIndex),
+            )
+            if (needsQueueRemap) {
+                val mappedQueue = List(player.mediaItemCount) { songFor(player.getMediaItemAt(it)) }
+                if (mappedQueue != queue) {
+                    queue = mappedQueue
+                }
+                queueSyncedOnce = true
+            }
+            queueIndex = newQueueIndex
             playbackMode = when {
                 originalHeartbeatQueue != null -> HEARTBEAT_PLAYBACK_MODE
                 roamingModeActive -> ROAMING_PLAYBACK_MODE
@@ -979,6 +1002,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         scanJob?.cancel()
         val generation = ++scanGeneration
         downloadsDuringScan.clear()
+        importsDuringScan.clear()
         scanning = true
         scanJob = viewModelScope.launch {
             try {
@@ -990,8 +1014,13 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 val manual = withContext(Dispatchers.IO) { ManualImportStore(app).load() }
                 if (generation != scanGeneration) return@launch
-                manualImportCount = manual.size
-                val scanned = mergeSongLists(summary.songs, manual)
+                val combinedManual = if (importsDuringScan.isEmpty()) {
+                    manual
+                } else {
+                    mergeSongLists(manual, importsDuringScan.values.toList())
+                }
+                manualImportCount = combinedManual.size
+                val scanned = mergeSongLists(summary.songs, combinedManual)
                 val pending = downloadsDuringScan.values.filter { it.uri !in summary.blockedUris }
                 val preserve = scanned.isEmpty() && summary.failed > 0 && (preserveCachedOnEmpty || summary.succeeded == 0)
                 val base = if (preserve) songs else scanned
@@ -1001,9 +1030,10 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
                     songs = effective
                     updateSortedSongs()
                 }
+                val commitVersion = ++librarySnapshotVersion
                 val folders = selectedFolders.map { it.uri }
                 withContext(Dispatchers.IO) {
-                    localCache.save(effective, folders)
+                    localCache.saveIfLatest(commitVersion, effective, folders)
                 }
                 error = folderScanError(summary) ?: if (preserve && effective.isNotEmpty()) {
                     tr("scan_keep_cached", "本次未读取到歌曲，已保留上次扫描结果")
@@ -1021,6 +1051,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
                 } else {
                     manual
                 }
+                librarySnapshotVersion++
                 updateSortedSongs()
                 knownSongs.putAll(songs.associateBy { it.key })
                 onComplete?.invoke(songs.size)
@@ -1030,6 +1061,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
                 if (generation == scanGeneration) {
                     scanning = false
                     downloadsDuringScan.clear()
+                    importsDuringScan.clear()
                 }
             }
         }
@@ -1048,22 +1080,29 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
      * Nothing outside those trees is queried or added automatically.
      */
     private suspend fun scanSelectedFolders(): FolderScanSummary {
-        val (blockedUris, pendingAudio) = withContext(Dispatchers.IO) {
-            blockedSongsStore.blockedUris() to MusicDownloads.pendingAudioUris(app)
-        }
+        val settingsSnapshot = settings.value
         val previous = songs
+        val folders = selectedFolderStore.list()
+        val scanContext = withContext(Dispatchers.IO) {
+            val blockedUris = blockedSongsStore.blockedUris()
+            val pendingAudio = MusicDownloads.pendingAudioUris(app)
+            MediaLibrary.ScanContext(
+                settings = settingsSnapshot,
+                previousByUri = previous.associateBy { it.uri },
+                blockedUris = blockedUris,
+                pendingDownloads = pendingAudio,
+            )
+        }
+        val mediaLibrary = MediaLibrary(app)
         val collected = mutableListOf<Song>()
         val marks = mutableListOf<Pair<String, Int>>()
         var succeeded = 0
         var failed = 0
-        for (folder in selectedFolderStore.list()) {
+        for (folder in folders) {
             try {
-                val result = MediaLibrary(app).scanTree(
+                val result = mediaLibrary.scanTree(
                     android.net.Uri.parse(folder.uri),
-                    settings.value,
-                    blockedUris,
-                    previous,
-                    pendingAudio,
+                    scanContext,
                 )
                 collected += result.folderSongs
                 marks += folder.uri to result.folderSongs.size
@@ -1077,7 +1116,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         }
         return FolderScanSummary(
             songs = collected.distinctBy { it.key },
-            blockedUris = blockedUris,
+            blockedUris = scanContext.blockedUris,
             succeeded = succeeded,
             failed = failed,
             marks = marks,
@@ -1096,17 +1135,24 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         viewModelScope.launch {
-            val (addedCount, manualSongs, blockedUris) = withContext(Dispatchers.IO) {
+            val (importResult, blockedUris) = withContext(Dispatchers.IO) {
                 val store = ManualImportStore(app)
-                val count = store.addAll(drafts)
-                Triple(count, store.load(), blockedSongsStore.blockedUris())
+                store.addAllAndLoad(drafts) to blockedSongsStore.blockedUris()
             }
+            val addedCount = importResult.addedCount
+            val manualSongs = importResult.songs
             manualImportCount = manualSongs.size
-            val merged = mergeSongLists(songs, manualSongs).filterNot { it.uri in blockedUris }
+            val visibleManual = manualSongs.filterNot { it.uri in blockedUris }
+            if (scanning) {
+                visibleManual.forEach { importsDuringScan[it.uri] = it }
+            }
+            val merged = mergeSongLists(songs, visibleManual).filterNot { it.uri in blockedUris }
             songs = merged
+            val commitVersion = ++librarySnapshotVersion
+            val folders = selectedFolders.map { it.uri }
             updateSortedSongs()
             withContext(Dispatchers.IO) {
-                localCache.save(merged, selectedFolders.map { it.uri })
+                localCache.saveIfLatest(commitVersion, merged, folders)
             }
             knownSongs.putAll(merged.associateBy { it.key })
             onComplete(addedCount)
@@ -1153,6 +1199,9 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         val targetUris = targets.mapTo(hashSetOf()) { it.uri }
         val targetKeys = targets.mapTo(hashSetOf()) { it.key }
         songs = songs.filterNot { it.uri in targetUris }
+        val commitVersion = ++librarySnapshotVersion
+        val songsSnapshot = songs
+        val foldersSnapshot = selectedFolders.map { it.uri }
         updateSortedSongs()
         searchResults = searchResults.filterNot { !it.cloud && it.uri in targetUris }
         searchHits = searchHits.filterNot { !it.cloud && it.song?.uri in targetUris }
@@ -1169,7 +1218,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
                     val fileName = blockedSongsStore.resolveFileName(song)
                     latest = blockedSongsStore.add(song, fileName)
                 }
-                localCache.save(songs, selectedFolders.map { it.uri })
+                localCache.saveIfLatest(commitVersion, songsSnapshot, foldersSnapshot)
                 latest
             }
             if (updated != null) blockedSongs = updated
@@ -1652,6 +1701,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
             val updated = mergeSongLists(songs.filterNot { old -> accepted.any { sameLibraryFile(old, it) } }, accepted)
             if (updated != songs) {
                 songs = updated
+                librarySnapshotVersion++
                 knownSongs.putAll(accepted.associateBy { it.key })
                 updateSortedSongs()
             }

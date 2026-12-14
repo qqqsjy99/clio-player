@@ -162,7 +162,12 @@ internal fun CloudLibraryPage(model: AuraViewModel, padding: PaddingValues, tab:
         CloudLibraryFavoriteTab -> rememberUnifiedFavorites(model)
         else -> emptyList()
     }
-    val tracksShown = remember(tracks, query) { filterPlaylistSongs(tracks, query) }
+    val tracksShown = rememberFilteredPlaylistSongs(
+        tracks = tracks,
+        query = query,
+        paginationVersion = tracks.size,
+        scopeKey = tab to model.account?.userId,
+    )
     val albums = remember(tab, revision, model.subscribedAlbums) { if (tab == CloudLibraryAlbumTab) model.cloudLibraryAlbums() else emptyList() }
     val artists = remember(tab, revision, model.cloudFollowedArtists) { if (tab == CloudLibraryArtistTab) model.cloudLibraryArtists() else emptyList() }
     val playlists = remember(tab, revision) { if (tab == CloudLibraryPlaylistTab) model.cloudLibrary.playlists() else emptyList() }
@@ -456,7 +461,12 @@ internal fun CloudPlaylistTrackPicker(model: AuraViewModel, playlistId: String, 
     }
     var query by rememberSaveable { mutableStateOf("") }
     var selected by remember { mutableStateOf(emptySet<String>()) }
-    val visible = remember(candidates, query) { filterPlaylistSongs(candidates, query) }
+    val visible = rememberFilteredPlaylistSongs(
+        tracks = candidates,
+        query = query,
+        paginationVersion = candidates.size,
+        scopeKey = playlistId to model.account?.userId,
+    )
     WindowDialog(true, title = tr("add_songs", "添加歌曲"), summary = tr("cloud_picker_scope", "最近播放和喜欢的歌曲"), onDismissRequest = onDismiss) {
         if (candidates.isNotEmpty()) AuraTextField(query, { query = it }, label = tr("search_song", "搜索歌曲"), singleLine = true, modifier = Modifier.fillMaxWidth())
         if (visible.isEmpty()) CloudLibraryEmpty(tr("cloud_picker_empty", "没有可添加的歌曲"))

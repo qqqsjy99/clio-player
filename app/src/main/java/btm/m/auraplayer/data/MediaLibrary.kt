@@ -20,20 +20,47 @@ data class PartialScanResult(
 )
 
 class MediaLibrary(private val context: Context) {
+    /**
+     * 多目录扫描期间共享的不可变上下文，避免对每个目录重复构建 previousByUri 索引与文件名规则编译。
+     */
+    internal class ScanContext(
+        val settings: Appearance,
+        val previousByUri: Map<String, Song>,
+        val blockedUris: Set<String> = emptySet(),
+        val pendingDownloads: Set<String> = emptySet(),
+        val filenameMatcher: FilenameBlockMatcher = settings.filenameBlockRules.compile(),
+    )
+
     suspend fun scanTree(
         treeUri: Uri,
         settings: Appearance,
         blockedUris: Set<String> = emptySet(),
         previous: List<Song> = emptyList(),
         pendingDownloads: Set<String> = emptySet(),
+    ): PartialScanResult = scanTree(
+        treeUri = treeUri,
+        scanContext = ScanContext(
+            settings = settings,
+            previousByUri = previous.associateBy { it.uri },
+            blockedUris = blockedUris,
+            pendingDownloads = pendingDownloads,
+        ),
+    )
+
+    internal suspend fun scanTree(
+        treeUri: Uri,
+        scanContext: ScanContext,
     ): PartialScanResult = withContext(Dispatchers.IO) {
         val started = android.os.SystemClock.elapsedRealtime()
+        val settings = scanContext.settings
+        val blockedUris = scanContext.blockedUris
+        val pendingDownloads = scanContext.pendingDownloads
         val treeId = DocumentsContract.getTreeDocumentId(treeUri)
         val external = treeUri.authority == "com.android.externalstorage.documents" && treeId.contains(':')
         val volume = if (external) SafFolderIndexer.storageVolume(treeId) else ""
         val relativePrefix = if (external) LibraryFilter.normalize(treeId.substringAfter(':')) else ""
-        val filenameMatcher = settings.filenameBlockRules.compile()
-        val previousByUri = previous.associateBy { it.uri }
+        val filenameMatcher = scanContext.filenameMatcher
+        val previousByUri = scanContext.previousByUri
         val mediaStoreByPath = if (external) {
             try {
                 queryMediaStore(volume, relativePrefix).associateBy { it.relativePath + it.fileName }

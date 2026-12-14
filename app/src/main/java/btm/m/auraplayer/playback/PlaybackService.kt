@@ -77,6 +77,7 @@ class PlaybackService : MediaSessionService() {
     private var audioDeviceCallback: AudioDeviceCallback? = null
     private val serviceScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main.immediate)
     private val state by lazy { getSharedPreferences("aura.playback.queue", MODE_PRIVATE) }
+    private val queueStore by lazy { PlaybackQueueStore(SharedPrefsQueueStorage(state)) }
     private var auraMix: AuraMixManager? = null
     private var neteaseScrobble: NeteaseScrobbleTracker? = null
     override fun onCreate() {
@@ -309,18 +310,21 @@ class PlaybackService : MediaSessionService() {
                     )) {
                     scrobbleTracker.onPlaybackStateChanged(player)
                 }
-                // Volume ramps must not serialize the entire queue on every animation frame.
-                if (events.containsAny(
-                        androidx.media3.common.Player.EVENT_TIMELINE_CHANGED,
+                // 音量渐变等高频事件不触发持久化；仅当队列时间线或元数据可能变化时才比对队列内容，
+                // 其余暂停、seek、切歌、缓冲/READY、循环/随机切换仅更新轻量播放检查点。
+                val maybeQueueContentChanged = events.containsAny(
+                    androidx.media3.common.Player.EVENT_TIMELINE_CHANGED,
+                    androidx.media3.common.Player.EVENT_MEDIA_METADATA_CHANGED,
+                )
+                if (maybeQueueContentChanged || events.containsAny(
                         androidx.media3.common.Player.EVENT_MEDIA_ITEM_TRANSITION,
                         androidx.media3.common.Player.EVENT_POSITION_DISCONTINUITY,
                         androidx.media3.common.Player.EVENT_PLAYBACK_STATE_CHANGED,
                         androidx.media3.common.Player.EVENT_PLAY_WHEN_READY_CHANGED,
-                        androidx.media3.common.Player.EVENT_MEDIA_METADATA_CHANGED,
                         androidx.media3.common.Player.EVENT_REPEAT_MODE_CHANGED,
                         androidx.media3.common.Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED,
                     )) {
-                    saveState(player)
+                    saveState(player, checkQueueContent = maybeQueueContentChanged)
                     WidgetUpdateCoordinator.requestUpdate(this@PlaybackService)
                     app.cutoutRingController.notifyPlaybackChanged()
                 }
@@ -455,7 +459,7 @@ class PlaybackService : MediaSessionService() {
                     val pos = player.currentPosition.coerceAtLeast(0L)
                     if (kotlin.math.abs(pos - lastSavedPosition) >= 1500L) {
                         lastSavedPosition = pos
-                        state.edit().putLong("position", pos).apply()
+                        queueStore.savePositionOnly(pos)
                     }
                 }
                 kotlinx.coroutines.delay(500)
@@ -559,7 +563,7 @@ class PlaybackService : MediaSessionService() {
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
     override fun onTaskRemoved(rootIntent: Intent?) {
-        session?.player?.let(::saveState)
+        session?.player?.let { saveState(it, checkQueueContent = true, synchronous = true) }
         if (session?.player?.playWhenReady != true) {
             neteaseScrobble?.flushOnStop()
             stopSelf()
@@ -584,7 +588,12 @@ class PlaybackService : MediaSessionService() {
         (application as AuraApplication).effects.audioSessionId = 0
         playerInstance = null
         transportInstance = null
-        session?.run { saveState(player); player.release(); release() }
+        session?.run {
+            saveState(player, checkQueueContent = true, synchronous = true)
+            player.release()
+            release()
+        }
+        queueStore.shutdown()
         session = null
         (application as AuraApplication).cutoutRingController.notifyPlaybackChanged()
         WidgetUpdateCoordinator.requestUpdate(this)
@@ -616,35 +625,28 @@ class PlaybackService : MediaSessionService() {
     }
 
     private fun restoreState(player: androidx.media3.exoplayer.ExoPlayer) {
-        val count = state.getInt("count", 0)
-        if (count <= 0) return
-        val items = buildList<MediaItem> {
-            repeat(count) { index ->
-                val raw = state.getString("item.$index", null) ?: return@repeat
-                runCatching {
-                    val item = JSONObject(raw)
-                    val uri = item.optString("uri").takeIf(String::isNotBlank) ?: return@runCatching
-                    add(MediaItem.Builder().setMediaId(item.optString("id"))
-                        .setUri(uri)
-                        .setMediaMetadata(androidx.media3.common.MediaMetadata.Builder()
-                            .setTitle(item.optString("title"))
-                            .setArtist(item.optString("artist"))
-                            .setAlbumTitle(item.optString("album"))
-                            .setExtras(android.os.Bundle().apply {
-                                putLong("albumId", item.optLong("albumId")); putLong("artistId", item.optLong("artistId"))
-                                putLong("sourceId", item.optLong("sourceId"))
-                                putString("artists", item.optString("artists", "[]"))
-                            })
-                            .setDurationMs(item.optLong("duration", 0L))
-                            .setArtworkUri(item.optString("artwork").takeIf(String::isNotBlank)?.let(Uri::parse))
-                            .build())
-                        .build())
-                }
-            }
+        val restored = queueStore.restore() ?: return
+        val items = restored.items.map { item ->
+            MediaItem.Builder().setMediaId(item.id)
+                .setUri(item.uri)
+                .setMediaMetadata(androidx.media3.common.MediaMetadata.Builder()
+                    .setTitle(item.title)
+                    .setArtist(item.artist)
+                    .setAlbumTitle(item.album)
+                    .setExtras(android.os.Bundle().apply {
+                        putLong("albumId", item.albumId)
+                        putLong("artistId", item.artistId)
+                        putLong("sourceId", item.sourceId)
+                        putString("artists", item.artists)
+                    })
+                    .setDurationMs(item.duration)
+                    .setArtworkUri(item.artwork.takeIf(String::isNotBlank)?.let(Uri::parse))
+                    .build())
+                .build()
         }
         if (items.isEmpty()) return
-        val index = state.getInt("index", 0).coerceIn(items.indices)
-        val position = state.getLong("position", 0L).coerceAtLeast(0L)
+        val index = restored.index.coerceIn(items.indices)
+        val position = restored.position.coerceAtLeast(0L)
         player.setMediaItems(items, index, position)
         // Avoid eagerly buffering cloud streams on cold start until the user explicitly resumes playback.
         val restoredScheme = items[index].localConfiguration?.uri?.scheme
@@ -655,50 +657,59 @@ class PlaybackService : MediaSessionService() {
         player.playWhenReady = false
     }
 
-    private fun saveState(player: androidx.media3.common.Player) {
-        if (player.mediaItemCount == 0) {
+    private fun saveState(
+        player: androidx.media3.common.Player,
+        checkQueueContent: Boolean = true,
+        synchronous: Boolean = false,
+    ) {
+        val count = player.mediaItemCount
+        if (count == 0) {
             // 空队列绝不能 clear()：冷启动时播放器还没恢复队列就调到这里，
             // 一清空就把「上次播到哪」抹掉了，桌面小组件会退回「暂无播放」。
             // 只把播放状态置为暂停，队列与当前曲目原样保留。
-            state.edit().putBoolean("playing", false).apply()
+            queueStore.recordEmptyQueue(synchronous)
             return
         }
-        val editor = state.edit().clear().putInt("count", player.mediaItemCount)
-            .putInt("index", player.currentMediaItemIndex)
-            .putLong("position", player.currentPosition.coerceAtLeast(0L))
-            .putBoolean("playing", player.playWhenReady && player.playbackState != androidx.media3.common.Player.STATE_ENDED)
-            .putInt("repeatMode", player.repeatMode)
-            .putBoolean("shuffle", player.shuffleModeEnabled)
-        repeat(player.mediaItemCount) { index ->
-            val item = player.getMediaItemAt(index)
-            val md = item.mediaMetadata
-            val rawUri = item.localConfiguration?.uri
-            val savedUri = if (rawUri != null && rawUri.scheme == "aura" && rawUri.getQueryParameter("manual") != null) {
-                rawUri.buildUpon().clearQuery().apply {
-                    for (name in rawUri.queryParameterNames) {
-                        if (name != "manual") {
-                            rawUri.getQueryParameters(name).forEach { value -> appendQueryParameter(name, value) }
-                        }
-                    }
-                }.build().toString()
-            } else {
-                rawUri?.toString().orEmpty()
-            }
-            editor.putString("item.$index", JSONObject().apply {
-                put("id", item.mediaId)
-                put("uri", savedUri)
-                put("title", md.title?.toString().orEmpty())
-                put("artist", md.artist?.toString().orEmpty())
-                put("album", md.albumTitle?.toString().orEmpty())
-                put("albumId", md.extras?.getLong("albumId") ?: 0L)
-                put("artistId", md.extras?.getLong("artistId") ?: 0L)
-                put("sourceId", md.extras?.getLong("sourceId") ?: 0L)
-                put("artists", md.extras?.getString("artists") ?: "[]")
-                put("duration", md.durationMs ?: 0L)
-                put("artwork", md.artworkUri?.toString().orEmpty())
-            }.toString())
+        val currentIndex = player.currentMediaItemIndex
+        val checkpoint = PlaybackCheckpoint(
+            index = currentIndex,
+            position = player.currentPosition.coerceAtLeast(0L),
+            playing = player.playWhenReady && player.playbackState != androidx.media3.common.Player.STATE_ENDED,
+            repeatMode = player.repeatMode,
+            shuffle = player.shuffleModeEnabled,
+        )
+        if (!checkQueueContent &&
+            queueStore.matchesBaselineQuickCheck(
+                mediaItemCount = count,
+                currentIndex = currentIndex,
+                currentItem = player.currentMediaItem?.toPersistedQueueItem(),
+            )
+        ) {
+            queueStore.saveCheckpoint(checkpoint, synchronous)
+            return
         }
-        editor.apply()
+        val snapshot = List(count) { index ->
+            player.getMediaItemAt(index).toPersistedQueueItem()
+        }
+        queueStore.saveQueueContentAndCheckpoint(snapshot, checkpoint, synchronous)
+    }
+
+    private fun MediaItem.toPersistedQueueItem(): PersistedQueueItem {
+        val md = mediaMetadata
+        val rawUri = localConfiguration?.uri?.toString().orEmpty()
+        return PersistedQueueItem(
+            id = mediaId,
+            uri = stripAuraManualQueryParameter(rawUri),
+            title = md.title?.toString().orEmpty(),
+            artist = md.artist?.toString().orEmpty(),
+            album = md.albumTitle?.toString().orEmpty(),
+            albumId = md.extras?.getLong("albumId") ?: 0L,
+            artistId = md.extras?.getLong("artistId") ?: 0L,
+            sourceId = md.extras?.getLong("sourceId") ?: 0L,
+            artists = md.extras?.getString("artists") ?: "[]",
+            duration = md.durationMs ?: 0L,
+            artwork = md.artworkUri?.toString().orEmpty(),
+        )
     }
 
     private inner class AuraMediaBitmapLoader(

@@ -2,6 +2,7 @@ package btm.m.auraplayer.data
 
 import android.content.Context
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import btm.m.auraplayer.R
@@ -617,10 +618,51 @@ class AuraSettings(context: Context) {
     }
 }
 
+internal data class LibraryPlaybackStatsSnapshot(
+    val favorites: Set<String>,
+    val lastPlayed: Map<String, Long>,
+    val counts: Map<String, Int>,
+)
+
+internal fun decodeLibraryPlaybackStats(
+    allEntries: Map<String, *>,
+): Pair<MutableMap<String, Long>, MutableMap<String, Int>> {
+    val recent = HashMap<String, Long>()
+    val counts = HashMap<String, Int>()
+    for ((key, value) in allEntries) {
+        when {
+            key.startsWith("recent.") -> {
+                val ts = (value as? Number)?.toLong() ?: 0L
+                if (ts > 0L) recent[key.substring(7)] = ts
+            }
+            key.startsWith("count.") -> {
+                val c = (value as? Number)?.toInt() ?: 0
+                if (c > 0) counts[key.substring(6)] = c
+            }
+        }
+    }
+    return recent to counts
+}
+
 class LibraryHistory(context: Context) {
     private val prefs = context.getSharedPreferences("aura.library", Context.MODE_PRIVATE)
     var revision by mutableStateOf(0); private set
+    /** 仅在播放历史或歌曲收藏变化时递增，避免无关歌单/专辑收藏写入触发主页整库重算。 */
+    var homeRevision by mutableIntStateOf(0); private set
     private var favoriteKeys by mutableStateOf(prefs.getStringSet("favorites", emptySet()).orEmpty().toSet())
+    private val statsLock = Any()
+    private var statsLoaded = false
+    private var recentCache: MutableMap<String, Long> = HashMap()
+    private var countCache: MutableMap<String, Int> = HashMap()
+
+    private fun ensureStatsLoadedLocked() {
+        if (statsLoaded) return
+        val (recent, counts) = decodeLibraryPlaybackStats(prefs.all)
+        recentCache = recent
+        countCache = counts
+        statsLoaded = true
+    }
+
     fun favorites(): Set<String> = favoriteKeys
     fun toggle(song: Song) {
         val key = song.key
@@ -628,6 +670,7 @@ class LibraryHistory(context: Context) {
         prefs.edit().putStringSet("favorites", updated).apply()
         favoriteKeys = updated
         revision++
+        homeRevision++
     }
     fun favoriteAlbums(): Set<String> = prefs.getStringSet("favorite_albums", emptySet())!!.toSet()
     fun setFavoriteAlbum(key: String, favorite: Boolean) {
@@ -637,12 +680,38 @@ class LibraryHistory(context: Context) {
         revision++
     }
     fun record(song: Song) {
-        prefs.edit().putLong("recent.${song.key}", System.currentTimeMillis())
-            .putInt("count.${song.key}", count(song) + 1).apply()
+        val now = System.currentTimeMillis()
+        val nextCount = synchronized(statsLock) {
+            ensureStatsLoadedLocked()
+            val c = (countCache[song.key] ?: 0) + 1
+            recentCache[song.key] = now
+            countCache[song.key] = c
+            c
+        }
+        prefs.edit().putLong("recent.${song.key}", now)
+            .putInt("count.${song.key}", nextCount).apply()
         revision++
+        homeRevision++
     }
-    fun recent(song: Song) = prefs.getLong("recent.${song.key}", 0)
-    fun count(song: Song) = prefs.getInt("count.${song.key}", 0)
+    fun recent(song: Song): Long = synchronized(statsLock) {
+        ensureStatsLoadedLocked()
+        recentCache[song.key] ?: 0L
+    }
+    fun count(song: Song): Int = synchronized(statsLock) {
+        ensureStatsLoadedLocked()
+        countCache[song.key] ?: 0
+    }
+
+    /** 一次性返回主页所需的收藏、最近播放和播放次数不可变快照，避免逐曲重复查询 SharedPreferences。 */
+    internal fun playbackStatsSnapshot(): LibraryPlaybackStatsSnapshot = synchronized(statsLock) {
+        ensureStatsLoadedLocked()
+        LibraryPlaybackStatsSnapshot(
+            favorites = favoriteKeys,
+            lastPlayed = HashMap(recentCache),
+            counts = HashMap(countCache),
+        )
+    }
+
     fun playlists(): List<LocalPlaylist> = runCatching {
         val array = JSONArray(prefs.getString("playlists", "[]"))
         List(array.length()) { i -> array.getJSONObject(i).let { o ->

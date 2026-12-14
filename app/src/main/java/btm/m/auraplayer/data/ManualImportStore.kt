@@ -60,11 +60,160 @@ fun stableManualSongId(uri: String): Long {
     return -hash
 }
 
+data class ManualImportAddResult(
+    val addedCount: Int,
+    val songs: List<Song>,
+)
+
+/**
+ * 纯逻辑手动导入存储核心，支持无 Android 框架直接单测持久化读写与零回读合并行为。
+ */
+internal class ManualImportRepository(
+    private val readRaw: () -> String?,
+    private val writeRaw: (String) -> Unit,
+    private val isReadableUri: (String) -> Boolean,
+    private val clockMs: () -> Long = System::currentTimeMillis,
+) {
+    internal data class StoredManualSong(
+        val uri: String,
+        val fileName: String,
+        val title: String,
+        val artist: String,
+        val album: String,
+        val duration: Long,
+        val track: Int,
+        val year: Int,
+        val added: Long,
+        val modified: Long,
+    ) {
+        fun toSong(): Song = Song(
+            id = stableManualSongId(uri),
+            title = title.ifBlank { fileName.substringBeforeLast('.').ifBlank { fileName } },
+            artist = artist,
+            album = album,
+            duration = duration,
+            uri = uri,
+            artwork = LocalAudioArtwork.uriFor(songUri = uri, version = modified),
+            relativePath = "",
+            added = added,
+            track = track,
+            modified = modified,
+            fileName = fileName,
+        )
+    }
+
+    fun count(): Int = decodeEntries(readRaw()).size
+
+    fun addAll(drafts: List<ManualAudioDraft>): Int {
+        if (drafts.isEmpty()) return 0
+        val merged = mergeAndSave(drafts)
+        return merged.first
+    }
+
+    /**
+     * 写入合并后的导入表并直接返回合并后的可见曲目列表，省去写完立即 load() 二次反序列化。
+     */
+    fun addAllAndLoad(drafts: List<ManualAudioDraft>): ManualImportAddResult {
+        if (drafts.isEmpty()) return ManualImportAddResult(0, load())
+        val (addedCount, mergedEntries) = mergeAndSave(drafts)
+        val songs = mergedEntries.mapNotNull { entry ->
+            if (!isReadableUri(entry.uri)) return@mapNotNull null
+            entry.toSong()
+        }
+        return ManualImportAddResult(addedCount, songs)
+    }
+
+    fun load(): List<Song> {
+        val entries = decodeEntries(readRaw())
+        if (entries.isEmpty()) return emptyList()
+        return entries.mapNotNull { entry ->
+            if (!isReadableUri(entry.uri)) return@mapNotNull null
+            entry.toSong()
+        }
+    }
+
+    fun removeByUri(uri: String): Int {
+        val entries = decodeEntries(readRaw())
+        val remaining = entries.filterNot { it.uri == uri }
+        if (remaining.size != entries.size) saveEntries(remaining)
+        return remaining.size
+    }
+
+    private fun mergeAndSave(drafts: List<ManualAudioDraft>): Pair<Int, List<StoredManualSong>> {
+        val existing = decodeEntries(readRaw()).associateByTo(linkedMapOf()) { it.uri }
+        val now = clockMs()
+        for (draft in drafts) {
+            existing[draft.uri] = StoredManualSong(
+                uri = draft.uri,
+                fileName = draft.fileName,
+                title = draft.title,
+                artist = draft.artist,
+                album = draft.album,
+                duration = draft.duration,
+                track = draft.track,
+                year = draft.year,
+                added = now / 1000L,
+                modified = now / 1000L,
+            )
+        }
+        val mergedList = existing.values.toList()
+        saveEntries(mergedList)
+        return drafts.distinctBy { it.uri }.size to mergedList
+    }
+
+    private fun decodeEntries(raw: String?): List<StoredManualSong> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching {
+            val array = JSONArray(raw)
+            List(array.length()) { index ->
+                val obj = array.getJSONObject(index)
+                StoredManualSong(
+                    uri = obj.getString("uri"),
+                    fileName = obj.optString("fileName"),
+                    title = obj.optString("title"),
+                    artist = obj.optString("artist"),
+                    album = obj.optString("album"),
+                    duration = obj.optLong("duration", 0L),
+                    track = obj.optInt("track", 0),
+                    year = obj.optInt("year", 0),
+                    added = obj.optLong("added", 0L),
+                    modified = obj.optLong("modified", 0L),
+                )
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun saveEntries(entries: List<StoredManualSong>) {
+        val array = JSONArray()
+        for (entry in entries) {
+            array.put(
+                JSONObject()
+                    .put("uri", entry.uri)
+                    .put("fileName", entry.fileName)
+                    .put("title", entry.title)
+                    .put("artist", entry.artist)
+                    .put("album", entry.album)
+                    .put("duration", entry.duration)
+                    .put("track", entry.track)
+                    .put("year", entry.year)
+                    .put("added", entry.added)
+                    .put("modified", entry.modified),
+            )
+        }
+        writeRaw(array.toString())
+    }
+}
+
 class ManualImportStore(context: Context) {
     private val appContext = context.applicationContext
     private val prefs = appContext.getSharedPreferences("aura.manual_imports", Context.MODE_PRIVATE)
+    private val repository = ManualImportRepository(
+        readRaw = { prefs.getString("items", null) },
+        writeRaw = { raw -> prefs.edit().putString("items", raw).apply() },
+        isReadableUri = ::isReadableUri,
+    )
 
-    fun count(): Int = decodeEntries(prefs.getString("items", null)).size
+    fun count(): Int = repository.count()
 
     suspend fun inspectPickedUris(uris: List<Uri>): List<ManualAudioDraft> = withContext(Dispatchers.IO) {
         val now = System.currentTimeMillis()
@@ -84,43 +233,13 @@ class ManualImportStore(context: Context) {
         }
     }
 
-    fun addAll(drafts: List<ManualAudioDraft>): Int {
-        if (drafts.isEmpty()) return 0
-        val existing = decodeEntries(prefs.getString("items", null)).associateByTo(linkedMapOf()) { it.uri }
-        val now = System.currentTimeMillis()
-        for (draft in drafts) {
-            existing[draft.uri] = StoredManualSong(
-                uri = draft.uri,
-                fileName = draft.fileName,
-                title = draft.title,
-                artist = draft.artist,
-                album = draft.album,
-                duration = draft.duration,
-                track = draft.track,
-                year = draft.year,
-                added = now / 1000L,
-                modified = now / 1000L,
-            )
-        }
-        saveEntries(existing.values.toList())
-        return drafts.distinctBy { it.uri }.size
-    }
+    fun addAll(drafts: List<ManualAudioDraft>): Int = repository.addAll(drafts)
 
-    fun load(): List<Song> {
-        val entries = decodeEntries(prefs.getString("items", null))
-        if (entries.isEmpty()) return emptyList()
-        return entries.mapNotNull { entry ->
-            if (!isReadableUri(entry.uri)) return@mapNotNull null
-            entry.toSong()
-        }
-    }
+    fun addAllAndLoad(drafts: List<ManualAudioDraft>): ManualImportAddResult = repository.addAllAndLoad(drafts)
 
-    fun removeByUri(uri: String): Int {
-        val entries = decodeEntries(prefs.getString("items", null))
-        val remaining = entries.filterNot { it.uri == uri }
-        if (remaining.size != entries.size) saveEntries(remaining)
-        return remaining.size
-    }
+    fun load(): List<Song> = repository.load()
+
+    fun removeByUri(uri: String): Int = repository.removeByUri(uri)
 
     private fun extractDraft(uri: Uri, nowMs: Long): ManualAudioDraft? {
         val fileName = resolveFileName(uri)
@@ -185,75 +304,5 @@ class ManualImportStore(context: Context) {
         return runCatching {
             appContext.contentResolver.openAssetFileDescriptor(uri, "r")?.use { true } ?: false
         }.getOrDefault(false)
-    }
-
-    private data class StoredManualSong(
-        val uri: String,
-        val fileName: String,
-        val title: String,
-        val artist: String,
-        val album: String,
-        val duration: Long,
-        val track: Int,
-        val year: Int,
-        val added: Long,
-        val modified: Long,
-    ) {
-        fun toSong(): Song = Song(
-            id = stableManualSongId(uri),
-            title = title.ifBlank { fileName.substringBeforeLast('.').ifBlank { fileName } },
-            artist = artist,
-            album = album,
-            duration = duration,
-            uri = uri,
-            artwork = LocalAudioArtwork.uriFor(songUri = uri, version = modified),
-            relativePath = "",
-            added = added,
-            track = track,
-            modified = modified,
-            fileName = fileName,
-        )
-    }
-
-    private fun decodeEntries(raw: String?): List<StoredManualSong> {
-        if (raw.isNullOrBlank()) return emptyList()
-        return runCatching {
-            val array = JSONArray(raw)
-            List(array.length()) { index ->
-                val obj = array.getJSONObject(index)
-                StoredManualSong(
-                    uri = obj.getString("uri"),
-                    fileName = obj.optString("fileName"),
-                    title = obj.optString("title"),
-                    artist = obj.optString("artist"),
-                    album = obj.optString("album"),
-                    duration = obj.optLong("duration", 0L),
-                    track = obj.optInt("track", 0),
-                    year = obj.optInt("year", 0),
-                    added = obj.optLong("added", 0L),
-                    modified = obj.optLong("modified", 0L),
-                )
-            }
-        }.getOrDefault(emptyList())
-    }
-
-    private fun saveEntries(entries: List<StoredManualSong>) {
-        val array = JSONArray()
-        for (entry in entries) {
-            array.put(
-                JSONObject()
-                    .put("uri", entry.uri)
-                    .put("fileName", entry.fileName)
-                    .put("title", entry.title)
-                    .put("artist", entry.artist)
-                    .put("album", entry.album)
-                    .put("duration", entry.duration)
-                    .put("track", entry.track)
-                    .put("year", entry.year)
-                    .put("added", entry.added)
-                    .put("modified", entry.modified),
-            )
-        }
-        prefs.edit().putString("items", array.toString()).apply()
     }
 }
