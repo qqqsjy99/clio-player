@@ -662,17 +662,13 @@ final class AppState: ObservableObject {
         }()
 
         playTask = Task {
-            // 后台提前预热高清 Hero 封面与沉浸预模糊纹理，确保用户点开播放页第 0 帧即刻渲染、零延迟弹出。
+            // 后台提前预热高清 Hero 封面与背景预模糊纹理，确保用户点开播放页第 0 帧即刻渲染、零延迟弹出。
             if !song.artworkURL.isEmpty {
                 let artURL = song.artworkURL
                 let bgStyle = settings.playerBackground
                 let blurAmt = settings.playerBlurAmount
-                let immersive = settings.immersiveCover
                 Task.detached(priority: .utility) {
                     _ = await ClioImageCache.shared.load(artURL, tier: .hero)
-                    if immersive {
-                        _ = await ClioImageCache.shared.loadBlurred(artURL, radius: 11, saturation: 1.18)
-                    }
                     if bgStyle == .blur || bgStyle == .fluidBlur {
                         _ = await ClioImageCache.shared.loadBlurred(artURL, radius: 18 * max(0.4, blurAmt), saturation: 1.30)
                     }
