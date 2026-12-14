@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.drawBehind
@@ -46,9 +47,11 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import btm.m.auraplayer.ui.LocalAdvancedMaterialEnabled
 import btm.m.auraplayer.ui.tr
 import com.kyant.backdrop.Backdrop
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.shader.isRuntimeShaderSupported
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 internal const val CLIO_CAPSULE_NAVIGATION = "clio_capsule"
@@ -79,13 +82,15 @@ internal fun ClioCapsuleDock(
     Layout(modifier = modifier, content = {
         ClioCapsuleNavigation(
             backdrop, tabIds, labels, selected, labelMode, tabsEnabled, motion,
-            Modifier.graphicsLayer { alpha = 1f - navExit }.blur((navExit * 10f).dp),
+            Modifier.graphicsLayer { alpha = 1f - navExit }
+                .then(if (navExit > .001f) Modifier.blur((navExit * 10f).dp, BlurredEdgeTreatment.Unbounded) else Modifier),
             onSelect,
         )
         if (landscapeWidth == null) {
             ClioCapsuleSearch(
                 backdrop, searchPhase, searchEnabled,
-                Modifier.graphicsLayer { alpha = 1f - searchExit }.blur((searchExit * 10f).dp),
+                Modifier.graphicsLayer { alpha = 1f - searchExit }
+                    .then(if (searchExit > .001f) Modifier.blur((searchExit * 10f).dp, BlurredEdgeTreatment.Unbounded) else Modifier),
                 onSearch,
             )
         }
@@ -128,8 +133,18 @@ private fun ClioCapsuleNavigation(
 ) {
     val palette = MiuixTheme.colorScheme
     val dark = palette.surface.luminance() < .35f
+    val glassActive = LocalAdvancedMaterialEnabled.current && isRuntimeShaderSupported()
     val surface = lerp(palette.surface, palette.onSurface, if (dark) .115f else .032f)
-    val selectedFill = lerp(surface, palette.primary, if (dark) .38f else .20f)
+    val selectedFill = if (glassActive) {
+        lerp(Color.White, palette.primary, if (dark) .32f else .22f).copy(alpha = if (dark) .22f else .46f)
+    } else {
+        lerp(surface, palette.primary, if (dark) .38f else .20f)
+    }
+    val selectedRim = Color.White.copy(alpha = when {
+        !glassActive -> if (dark) .12f else .24f
+        dark -> .22f
+        else -> .46f
+    })
     val selectedPosition = animateFloatAsState(
         selected.toFloat(),
         if (motion.reduceMotion) snap() else spring(dampingRatio = .79f, stiffness = 515f),
@@ -148,11 +163,20 @@ private fun ClioCapsuleNavigation(
                 val indicatorWidth = (slot - 4.dp.toPx()).coerceAtLeast(0f)
                 val compact = motion.progress
                 val vertical = (4.dp + 1.dp * compact).toPx()
+                val indicatorSize = Size(indicatorWidth, (size.height - 2 * vertical).coerceAtLeast(0f))
+                val indicatorCorner = CornerRadius((20.dp - 4.dp * compact).toPx())
                 drawRoundRect(
                     color = selectedFill,
                     topLeft = Offset(left, vertical),
-                    size = Size(indicatorWidth, (size.height - 2 * vertical).coerceAtLeast(0f)),
-                    cornerRadius = CornerRadius((20.dp - 4.dp * compact).toPx()),
+                    size = indicatorSize,
+                    cornerRadius = indicatorCorner,
+                )
+                drawRoundRect(
+                    color = selectedRim,
+                    topLeft = Offset(left, vertical),
+                    size = indicatorSize,
+                    cornerRadius = indicatorCorner,
+                    style = Stroke(width = 0.75.dp.toPx()),
                 )
                 val lineWidth = (12.dp + 5.dp * compact).toPx()
                 drawRoundRect(

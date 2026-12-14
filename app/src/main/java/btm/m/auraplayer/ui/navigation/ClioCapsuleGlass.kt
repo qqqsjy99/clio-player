@@ -12,6 +12,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import btm.m.auraplayer.ui.LocalAdvancedMaterialEnabled
 import btm.m.auraplayer.ui.rememberModuleNavigationMaterial
@@ -25,7 +26,10 @@ import com.kyant.backdrop.shadow.Shadow
 import top.yukonga.miuix.kmp.shader.isRuntimeShaderSupported
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
-/** All three surfaces sample the shell's existing page-only backdrop. */
+internal fun clioCapsuleBlurRadius(blurPercent: Int): Dp =
+    4.5.dp * blurPercent / 100f
+
+/** All three surfaces sample the shell's existing page-only backdrop with Clio's curved glass rim. */
 @Composable
 internal fun Modifier.clioCapsuleGlass(
     backdrop: Backdrop,
@@ -38,20 +42,22 @@ internal fun Modifier.clioCapsuleGlass(
     val material = rememberModuleNavigationMaterial("liquid_glass")
     val effects = LocalAdvancedMaterialEnabled.current && isRuntimeShaderSupported()
     val glass = 1f - dockPhase(expansion, 0f, .24f)
-    val tint = lerp(scheme.surface, scheme.primary, if (dark) .065f else .028f)
+    val baseSurface = if (dark) Color(0xFF14161A) else Color(0xFFFAFAFA)
+    val tint = lerp(baseSurface, scheme.primary, if (dark) .07f else .035f)
+    val fallbackTint = lerp(scheme.surface, scheme.primary, if (dark) .08f else .035f)
     val edge = remember(dark, glass) {
         Brush.linearGradient(
             listOf(
-                Color.White.copy(alpha = (if (dark) .40f else .88f) * glass),
-                Color.White.copy(alpha = .08f * glass),
-                Color.Black.copy(alpha = (if (dark) .58f else .21f) * glass),
+                Color.White.copy(alpha = (if (dark) .46f else .88f) * glass),
+                Color.White.copy(alpha = (if (dark) .10f else .18f) * glass),
+                if (dark) Color.White.copy(alpha = .18f * glass) else Color.Black.copy(alpha = .15f * glass),
             ),
         )
     }
     if (glass == 0f && playerColor != null) return background(playerColor, shape)
     return if (!effects) {
         shadow((5f * glass).dp, shape, clip = false)
-            .background(lerp(tint, playerColor ?: tint, 1f - glass), shape)
+            .background(lerp(fallbackTint, playerColor ?: fallbackTint, 1f - glass), shape)
             .border(1.dp, edge, shape)
     } else {
         drawBackdrop(
@@ -59,20 +65,35 @@ internal fun Modifier.clioCapsuleGlass(
             shape = { shape },
             effects = {
                 vibrancy()
-                blur(7.dp.toPx() * material.blur / 100f)
+                blur(clioCapsuleBlurRadius(material.blur).toPx())
                 val refraction = 1f - dockPhase(expansion, 0f, .16f)
                 if (refraction > 0f) lens(
-                    14.dp.toPx() * material.thickness / 100f * refraction,
-                    23.dp.toPx() * material.refraction / 100f * refraction,
+                    18.dp.toPx() * material.thickness / 100f * refraction,
+                    26.dp.toPx() * material.refraction / 100f * refraction,
+                    depthEffect = expansion == 0f,
                     chromaticAberration = material.dispersion == true && expansion == 0f,
                 )
             },
-            highlight = { Highlight.Default.copy(alpha = material.light(.9f) * glass) },
-            shadow = { Shadow.Default.copy(radius = 5.dp, alpha = .30f * glass) },
+            highlight = { Highlight.Default.copy(alpha = material.light(if (dark) .86f else .98f) * glass) },
+            shadow = { Shadow.Default.copy(radius = 6.dp, alpha = (if (dark) .36f else .24f) * glass) },
             onDrawSurface = {
-                val tintAlpha = material.alpha(if (dark) .59f else .63f).coerceAtLeast(.46f)
-                drawRect(tint.copy(alpha = tintAlpha))
-                if (playerColor != null) drawRect(playerColor.copy(alpha = 1f - glass))
+                if (glass > .001f) {
+                    val tintAlpha = material.alpha(if (dark) .42f else .44f) * glass
+                    drawRect(tint.copy(alpha = tintAlpha))
+                    drawRect(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                Color.White.copy(alpha = (if (dark) .09f else .22f) * glass),
+                                Color.Transparent,
+                            ),
+                            startY = 0f,
+                            endY = size.height * .48f,
+                        ),
+                    )
+                }
+                if (playerColor != null && glass < .999f) {
+                    drawRect(playerColor.copy(alpha = 1f - glass))
+                }
             },
         ).border(1.dp, edge, shape)
     }

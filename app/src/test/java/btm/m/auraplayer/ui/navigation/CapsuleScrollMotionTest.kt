@@ -147,4 +147,25 @@ class CapsuleScrollMotionTest {
             assertEquals(0f, motion.progress, .002f)
         }
     }
+
+    @Test
+    fun holdingForPlayerFreezesDockProgressAndIgnoresStrayScroll() {
+        val clock = BroadcastFrameClock()
+        runBlocking(clock) {
+            val motion = CapsuleScrollMotion(this, travelPx = 100f, minimumFlingTravelPx = 10f, flingVelocityPx = 700f)
+            motion.beginTouch()
+            motion.onPostScroll(Offset(0f, -100f), Offset.Zero, NestedScrollSource.UserInput)
+            motion.onPreFling(Velocity(0f, -900f))
+            motion.finishTouch(cancelled = false)
+            assertEquals(1f, motion.progress, .001f)
+
+            motion.holdForPlayer(true)
+            motion.onPostScroll(Offset(0f, 80f), Offset(0f, 40f), NestedScrollSource.UserInput)
+            assertEquals(1f, motion.progress, .001f)
+
+            motion.holdForPlayer(false)
+            assertEquals(1f, motion.progress, .001f)
+            assertEquals(4.5f, clioCapsuleBlurRadius(100).value, .001f)
+        }
+    }
 }

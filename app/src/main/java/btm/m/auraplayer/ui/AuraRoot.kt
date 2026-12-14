@@ -186,8 +186,14 @@ internal fun ProvideAuraCouiTheme(monet: Boolean, content: @Composable () -> Uni
 private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
     val context = LocalContext.current
     val settings = model.settings.value
-    val miniBlurRadius = playerMiniBlurRadius(settings.navigation,
-        rememberModuleNavigationMaterial(settings.navigation).blur)
+    val miniBlurRadius = if (settings.navigation == CLIO_CAPSULE_NAVIGATION) {
+        btm.m.auraplayer.ui.navigation.clioCapsuleBlurRadius(
+            rememberModuleNavigationMaterial("liquid_glass").blur,
+        )
+    } else {
+        playerMiniBlurRadius(settings.navigation,
+            rememberModuleNavigationMaterial(settings.navigation).blur)
+    }
     var permissionDenied by rememberSaveable { mutableStateOf(false) }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         permissionDenied = !granted
