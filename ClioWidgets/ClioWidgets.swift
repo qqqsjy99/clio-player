@@ -47,6 +47,7 @@ struct ClioWidgetRenderData {
         blurredCover: UIImage?
     ) -> ClioWidgetRenderData {
         let compact = family == .systemSmall
+        let large = family == .systemLarge
         let palette = ClioWidgetPalette.palette(for: snapshot.themeRaw, accentHex: snapshot.accentHex)
         let design = fontDesign(for: palette.typeFace)
         let activeIndex = snapshot.activeLineIndex(at: playheadMs)
@@ -60,9 +61,9 @@ struct ClioWidgetRenderData {
         }()
 
         let availableWidth = Self.lyricAvailableWidth(family: family, displaySize: displaySize)
-        let baseFontSize: CGFloat = compact ? 17.5 : 18.5
-        let minScale: CGFloat = compact ? 0.68 : 0.70
-        let maxLines = compact ? 3 : 2
+        let baseFontSize: CGFloat = compact ? 17.5 : (large ? 21 : 18.5)
+        let minScale: CGFloat = compact ? 0.68 : (large ? 0.72 : 0.70)
+        let maxLines = compact ? 3 : (large ? 5 : 2)
 
         let karaokeLayout: ClioKaraokeLayout
         if let activeLine {
@@ -133,13 +134,13 @@ struct ClioWidgetRenderData {
             karaokeLayout: karaokeLayout,
             cover: cover,
             blurredCover: blurredCover,
-            titleFont: .system(size: compact ? 12.5 : 13.5, weight: .semibold),
-            artistFont: .system(size: compact ? 9.5 : 10, weight: .medium),
+            titleFont: .system(size: compact ? 12.5 : (large ? 16 : 13.5), weight: .semibold),
+            artistFont: .system(size: compact ? 9.5 : (large ? 11.5 : 10), weight: .medium),
             translationFont: {
-                let base = Font.system(size: compact ? 9 : 9.5, weight: .medium, design: design)
+                let base = Font.system(size: compact ? 9 : (large ? 11 : 9.5), weight: .medium, design: design)
                 return palette.italicSub ? base.italic() : base
             }(),
-            followingFont: .system(size: 9.5, weight: .medium, design: design)
+            followingFont: .system(size: large ? 11 : 9.5, weight: .medium, design: design)
         )
     }
 
@@ -148,9 +149,13 @@ struct ClioWidgetRenderData {
         let widgetWidth = displaySize.width > 1 ? displaySize.width : fallbackWidth
         // iOS 17+ containerBackground 默认左右系统边距共约 32pt；额外留出少量安全余量避免意外二次折行。
         let systemHorizontalMargins: CGFloat = 32
-        if family == .systemSmall {
+        switch family {
+        case .systemSmall:
             return max(84, widgetWidth - systemHorizontalMargins - 4)
-        } else {
+        case .systemLarge:
+            // 4x4 头部封面只有 56pt，歌词区与整块内容同宽。
+            return max(140, widgetWidth - systemHorizontalMargins - 4)
+        default:
             // 4x2 左侧封面 88pt + HStack 间距 13pt
             return max(120, widgetWidth - systemHorizontalMargins - 88 - 13)
         }
@@ -183,11 +188,12 @@ struct ClioWidgetEntry: TimelineEntry {
 enum ClioWidgetImage {
     static let maxPixel: CGFloat = 600
 
-    /// 把封面压到 ≤160px 后做一次高斯模糊。模糊结果在整条时间线里复用，
+    /// 把封面压到 `maxDimension` 后做一次高斯模糊。模糊结果在整条时间线里复用，
     /// 每个 entry 只做缩放绘制，不再重复跑 `.blur(radius: 32)`。
     /// 该函数只在 provider 生成时间线时调用，开销与 entry 数量无关；
     /// 分辨率刻意压得很低，避免同一条时间线的归档体积被每 entry 的底图撑大。
-    static func blurredCover(_ image: UIImage, radius: CGFloat = 14) -> UIImage? {
+    /// systemSmall 的归档预算更紧，传更小的 96px，进一步降低小尺寸时间线体积。
+    static func blurredCover(_ image: UIImage, radius: CGFloat = 14, maxDimension: CGFloat = 160) -> UIImage? {
         // CIImage(cgImage:) 不读取 UIImage.imageOrientation，先归一化，
         // 避免带旋转信息的封面在背景里被放倒。
         var source = image
@@ -204,7 +210,7 @@ enum ClioWidgetImage {
         let longest = max(ciImage.extent.width, ciImage.extent.height)
         guard longest > 0 else { return nil }
 
-        let scale = min(1, 160 / longest)
+        let scale = min(1, maxDimension / longest)
         if scale < 1 {
             ciImage = ciImage.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
         }
@@ -219,14 +225,16 @@ enum ClioWidgetImage {
         return UIImage(cgImage: output)
     }
 
-    static func cover(from data: Data?) -> UIImage? {
+    /// 封面按目标尺寸档位降采样，避免把同一张 360px 原图塞进每次时间线归档。
+    /// 4x2 封面约 88pt@3x、4x4 缩略图约 56pt@3x，均无需 360px。
+    static func cover(from data: Data?, maxPixel limit: CGFloat = ClioWidgetImage.maxPixel) -> UIImage? {
         guard let data, let image = UIImage(data: data) else { return nil }
         let pixelW = max(1, image.size.width * image.scale)
         let pixelH = max(1, image.size.height * image.scale)
         let longest = max(pixelW, pixelH)
-        guard longest > maxPixel else { return image }
+        guard longest > limit else { return image }
 
-        let ratio = maxPixel / longest
+        let ratio = limit / longest
         let target = CGSize(width: max(1, (pixelW * ratio).rounded()),
                             height: max(1, (pixelH * ratio).rounded()))
         let format = UIGraphicsImageRendererFormat.default()
@@ -248,6 +256,18 @@ enum ClioWidgetTimeline {
     static let maxEntries = 180
     static let horizonMs: Int64 = 300_000
     static let reloadLeadMs: Int64 = 15_000
+
+    /// systemSmall 的时间线归档预算明显小于 4x2/4x4。历史上封面尺寸超限曾导致
+    /// 2x2 整条 timeline 归档失败、一直停留在旧快照；PR #8 把窗口扩到 300 秒 /
+    /// 180 条后归档体积进一步变大。2x2 使用 PR #7 已验证的 150 秒窗口 + 60 条上限，
+    /// 与 App 每 120 秒主动续期配合，既保持逐字扫光连续，又不触发小尺寸归档上限。
+    static func windowMs(for family: WidgetFamily) -> Int64 {
+        family == .systemSmall ? 150_000 : horizonMs
+    }
+
+    static func entryCap(for family: WidgetFamily) -> Int {
+        family == .systemSmall ? 60 : maxEntries
+    }
 
     /// 将歌曲时间轴上的毫秒位置精确映射为墙钟 Date（允许返回早于 now 的过去时刻，
     /// 供 `ProgressView(timerInterval:)` 在词段或歌曲中途准确衔接当前百分比）。
@@ -286,10 +306,11 @@ enum ClioWidgetTimeline {
             return [ClioWidgetEntry(date: now, playheadMs: playhead, render: renderData(playhead, entryDate: now))]
         }
 
-        // 最多覆盖未来 300 秒；歌曲剩余不足 300 秒时排到歌曲结束。
+        // 最多覆盖未来一个窗口（small 150s / 其他 300s）；歌曲剩余不足时排到歌曲结束。
+        let window = windowMs(for: family)
         let horizon: Int64 = {
-            let end = songEnd > playhead ? songEnd : playhead + horizonMs
-            return min(end, playhead + horizonMs)
+            let end = songEnd > playhead ? songEnd : playhead + window
+            return min(end, playhead + window)
         }()
 
         var candidates: [Int64] = [playhead]
@@ -315,7 +336,7 @@ enum ClioWidgetTimeline {
             }
         }
 
-        let capped = targets.prefix(maxEntries)
+        let capped = targets.prefix(entryCap(for: family))
         var lastDate = now
         return capped.map { target in
             var date = snapshot.date(forPlayheadMs: target, from: now)
@@ -352,10 +373,17 @@ struct ClioLyricProvider: TimelineProvider {
         } else {
             snapshot = .demo
         }
-        let cover = snapshot.hasCover
-            ? ClioWidgetImage.cover(from: ClioWidgetStore.loadCoverData())
+        let small = context.family == .systemSmall
+        let coverLimit: CGFloat = small ? 160 : (context.family == .systemLarge ? 220 : 320)
+        let fullCover = snapshot.hasCover
+            ? ClioWidgetImage.cover(from: ClioWidgetStore.loadCoverData(), maxPixel: coverLimit)
             : nil
-        let blurredCover = cover.flatMap { ClioWidgetImage.blurredCover($0) }
+        let blurredCover = fullCover.flatMap {
+            ClioWidgetImage.blurredCover($0, maxDimension: small ? 96 : 160)
+        }
+        // 2x2 不展示清晰的方形封面，只把模糊封面当背景；不把 360px 原图塞进
+        // systemSmall 时间线归档，避免归档体积触顶后系统一直沿用旧时间线。
+        let cover = small ? nil : fullCover
         let playhead = max(0, snapshot.playheadMs(at: now))
         completion(ClioWidgetEntry(
             date: now,
@@ -371,7 +399,10 @@ struct ClioLyricProvider: TimelineProvider {
     }
 
     /// 读取只在 getTimeline 里做。扩展进程刚被拉起时 App Group 容器可能尚未挂载，
-    /// 首次读取会失败，保留一次 1.2s 延迟重试；仍失败则 5s 后让系统再试，避免空态停留过久。
+    /// 首次读取会失败；这里用一组短间隔快速重试（而不是一次 1.2s 长等待），
+    /// 让回桌面后的首屏尽快拿到真实快照，减少 0:00 / 暂停 / 占位图停留时间。
+    private static let loadRetryDelays: [TimeInterval] = [0.12, 0.3, 0.6]
+
     private func loadTimeline(
         context: Context,
         now: Date,
@@ -379,20 +410,25 @@ struct ClioLyricProvider: TimelineProvider {
         completion: @escaping (Timeline<ClioWidgetEntry>) -> Void
     ) {
         if let snapshot = ClioWidgetStore.load(), !snapshot.isEmpty || !snapshot.lines.isEmpty {
-            let cover = snapshot.hasCover
-                ? ClioWidgetImage.cover(from: ClioWidgetStore.loadCoverData())
+            let small = context.family == .systemSmall
+            let coverLimit: CGFloat = small ? 160 : (context.family == .systemLarge ? 220 : 320)
+            let fullCover = snapshot.hasCover
+                ? ClioWidgetImage.cover(from: ClioWidgetStore.loadCoverData(), maxPixel: coverLimit)
                 : nil
             // 模糊封面只算这一次，整条时间线共享；每个 entry 只重绘文字层。
-            let blurredCover = cover.flatMap { ClioWidgetImage.blurredCover($0) }
+            let blurredCover = fullCover.flatMap {
+                ClioWidgetImage.blurredCover($0, maxDimension: small ? 96 : 160)
+            }
+            let cover = small ? nil : fullCover
             completion(Self.timeline(for: snapshot, now: Date(),
                                      family: context.family, displaySize: context.displaySize,
                                      cover: cover, blurredCover: blurredCover))
             return
         }
 
-        if attempt == 0 {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
-                self.loadTimeline(context: context, now: now, attempt: 1, completion: completion)
+        if attempt < Self.loadRetryDelays.count {
+            DispatchQueue.main.asyncAfter(deadline: .now() + Self.loadRetryDelays[attempt]) {
+                self.loadTimeline(context: context, now: now, attempt: attempt + 1, completion: completion)
             }
             return
         }
@@ -409,7 +445,7 @@ struct ClioLyricProvider: TimelineProvider {
         )
         completion(Timeline(entries: [
             ClioWidgetEntry(date: now, playheadMs: 0, render: render)
-        ], policy: .after(now.addingTimeInterval(5))))
+        ], policy: .after(now.addingTimeInterval(3))))
     }
 
     private static func timeline(
@@ -427,12 +463,13 @@ struct ClioLyricProvider: TimelineProvider {
         let finished = snapshot.durationMs > 0 && snapshot.playheadMs(at: now) >= snapshot.durationMs - 500
         let policy: TimelineReloadPolicy
         if snapshot.isPlaying && !finished {
-            // 时间线覆盖到歌曲结束就无需重载；否则（超长歌曲 300 秒窗口用完或 180 行触顶）
+            // 时间线覆盖到歌曲结束就无需重载；否则（超长歌曲窗口用完或行数触顶）
             // 在窗口结束前 15 秒请求一次兜底重载滚动到下一段。
+            let window = ClioWidgetTimeline.windowMs(for: family)
             let songEnd = max(snapshot.durationMs, snapshot.lines.last?.endTimeMs ?? 0)
             let playhead = snapshot.playheadMs(at: now)
-            let horizonEnd = min(songEnd > playhead ? songEnd : playhead + ClioWidgetTimeline.horizonMs,
-                                 playhead + ClioWidgetTimeline.horizonMs)
+            let horizonEnd = min(songEnd > playhead ? songEnd : playhead + window,
+                                 playhead + window)
             let lastPlayhead = entries.last?.playheadMs ?? playhead
             let reachedHorizon = lastPlayhead >= horizonEnd - 1_500
             let coversRestOfSong = songEnd > playhead && reachedHorizon && horizonEnd >= songEnd
@@ -509,11 +546,25 @@ struct ClioMediumLyricWidget: Widget {
     }
 }
 
+struct ClioLargeLyricWidget: Widget {
+    let kind = "ClioLyricLarge"
+
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: kind, provider: ClioLyricProvider()) { entry in
+            ClioLargeWidgetView(entry: entry)
+        }
+        .configurationDisplayName("逐字歌词 · 4×4")
+        .description("大尺寸完整展示封面、歌曲信息、逐字高亮歌词与播放进度。")
+        .supportedFamilies([.systemLarge])
+    }
+}
+
 @main
 struct ClioWidgets: WidgetBundle {
     var body: some Widget {
         ClioSmallLyricWidget()
         ClioMediumLyricWidget()
+        ClioLargeLyricWidget()
     }
 }
 
@@ -714,6 +765,125 @@ private struct ClioMediumWidgetView: View {
                     .foregroundStyle(Color(hex: palette.secondaryInk).opacity(0.65))
                     .lineLimit(2)
             }
+            Spacer(minLength: 0)
+        }
+    }
+}
+
+// MARK: - 4x4
+
+private struct ClioLargeWidgetView: View {
+    let entry: ClioWidgetEntry
+
+    private var render: ClioWidgetRenderData { entry.render }
+    private var palette: ClioWidgetPalette { entry.render.palette }
+
+    var body: some View {
+        Group {
+            if !render.hasContent {
+                emptyState
+            } else {
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack(spacing: 11) {
+                        cover
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(render.title)
+                                .font(render.titleFont)
+                                .foregroundStyle(Color(hex: palette.ink))
+                                .lineLimit(1)
+                            Text(render.artist)
+                                .font(render.artistFont)
+                                .foregroundStyle(Color(hex: palette.secondaryInk).opacity(0.68))
+                                .lineLimit(1)
+                        }
+                        Spacer(minLength: 6)
+                        ClioWidgetControls(isPlaying: render.isPlaying,
+                                           palette: palette,
+                                           compact: false)
+                    }
+
+                    Spacer(minLength: 10)
+
+                    ClioKaraokeView(layout: render.karaokeLayout,
+                                    palette: palette,
+                                    compact: false)
+
+                    if let translation = render.translation {
+                        Text(translation)
+                            .font(render.translationFont)
+                            .foregroundStyle(Color(hex: palette.secondaryInk).opacity(0.58))
+                            .lineLimit(1)
+                            .padding(.top, 5)
+                    } else if let following = render.followingText {
+                        Text(following)
+                            .font(render.followingFont)
+                            .foregroundStyle(Color(hex: palette.secondaryInk).opacity(0.42))
+                            .lineLimit(1)
+                            .padding(.top, 5)
+                    }
+
+                    Spacer(minLength: 8)
+
+                    ClioWidgetProgressBar(progress: render.progress,
+                                          songInterval: render.songInterval,
+                                          liveElapsedInterval: render.liveElapsedInterval,
+                                          showsHours: render.showsHours,
+                                          elapsedText: render.elapsedText,
+                                          durationText: render.durationText,
+                                          palette: palette,
+                                          compact: false)
+                }
+            }
+        }
+        .modifier(ClioWidgetChrome(palette: palette,
+                                   cover: render.cover,
+                                   blurredCover: render.blurredCover))
+    }
+
+    private var cover: some View {
+        Group {
+            if let image = render.cover {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFill()
+            } else {
+                ZStack {
+                    LinearGradient(colors: [
+                        Color(hex: palette.accent).opacity(0.30),
+                        Color(hex: palette.secondaryAccent).opacity(0.18)
+                    ], startPoint: .topLeading, endPoint: .bottomTrailing)
+                    Image(systemName: "music.note")
+                        .font(.system(size: 20, weight: .light))
+                        .foregroundStyle(Color(hex: palette.ink).opacity(0.72))
+                }
+            }
+        }
+        .frame(width: 56, height: 56)
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.16), lineWidth: 0.7)
+        )
+        .shadow(color: Color(hex: palette.glow).opacity(0.26), radius: 8, x: 0, y: 3)
+    }
+
+    private var emptyState: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .fill(Color(hex: palette.accent).opacity(0.14))
+                .frame(width: 72, height: 72)
+                .overlay(
+                    Image(systemName: "music.note.list")
+                        .font(.system(size: 28, weight: .light))
+                        .foregroundStyle(Color(hex: palette.accent))
+                )
+            Text("Clio Player")
+                .font(.system(size: 18, weight: .bold))
+                .foregroundStyle(Color(hex: palette.ink))
+            Text("播放歌曲后，这里会同步封面、逐字歌词与播放进度。")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(Color(hex: palette.secondaryInk).opacity(0.65))
+                .lineLimit(3)
             Spacer(minLength: 0)
         }
     }
@@ -1209,6 +1379,10 @@ private struct ClioTimerSweepMask: View {
     }
 }
 
+/// 逐字文本统一 `contentTransition(.identity)`：timeline entry 在切行点切换时，
+/// 系统默认会对 Text 内容做淡入淡出，上一行与下一行同处 leading 时会短暂叠字
+/// （实测首字与下一行首字重影）。关闭内容过渡后换行是瞬时替换，
+/// 不影响 `ProgressView(timerInterval:)` 的连续扫光。
 private struct ClioKaraokeSegmentView: View {
     let segment: ClioKaraokeSegment
     let font: Font
@@ -1223,29 +1397,34 @@ private struct ClioKaraokeSegmentView: View {
                 .font(font)
                 .foregroundStyle(unlitColor)
                 .lineLimit(1)
+                .contentTransition(.identity)
 
         case .lit:
             Text(segment.text)
                 .font(font)
                 .foregroundStyle(litColor)
                 .lineLimit(1)
+                .contentTransition(.identity)
 
         case .fallbackAccent:
             Text(segment.text)
                 .font(font)
                 .foregroundStyle(fallbackColor)
                 .lineLimit(1)
+                .contentTransition(.identity)
 
         case .staticPartial(let fraction):
             Text(segment.text)
                 .font(font)
                 .foregroundStyle(unlitColor)
                 .lineLimit(1)
+                .contentTransition(.identity)
                 .overlay(alignment: .leading) {
                     Text(segment.text)
                         .font(font)
                         .foregroundStyle(litColor)
                         .lineLimit(1)
+                        .contentTransition(.identity)
                         .mask(alignment: .leading) {
                             GeometryReader { geo in
                                 HStack(spacing: 0) {
@@ -1262,11 +1441,13 @@ private struct ClioKaraokeSegmentView: View {
                 .font(font)
                 .foregroundStyle(unlitColor)
                 .lineLimit(1)
+                .contentTransition(.identity)
                 .overlay(alignment: .leading) {
                     Text(segment.text)
                         .font(font)
                         .foregroundStyle(litColor)
                         .lineLimit(1)
+                        .contentTransition(.identity)
                         .mask(alignment: .leading) {
                             ClioTimerSweepMask(interval: interval)
                                 .id(segment.id)
