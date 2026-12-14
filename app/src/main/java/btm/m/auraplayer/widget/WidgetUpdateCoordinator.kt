@@ -269,10 +269,15 @@ internal object WidgetUpdateCoordinator {
         val lyricState = LyricWidgetState.snapshot()
         val track = snapshot.current
         val songKey = track?.songKey
-        val lines = if (songKey != null && lyricState.songKey == songKey) lyricState.lines else emptyList()
+        val timeline = if (songKey != null && lyricState.songKey == songKey) {
+            lyricState.timeline
+        } else {
+            LyricWidgetTimeline.Empty
+        }
+        val hasLyrics = !timeline.isEmpty()
         val hasLiveService = PlaybackService.activeInstance != null
         val loading = when {
-            lines.isNotEmpty() -> false
+            hasLyrics -> false
             songKey == null -> false
             lyricState.songKey == songKey -> lyricState.loading
             else -> hasLiveService
@@ -281,7 +286,7 @@ internal object WidgetUpdateCoordinator {
         val clockMs = lyricClockMs(snapshot.positionMs, offsetMs)
             .coerceAtMost(Int.MAX_VALUE.toLong())
             .toInt()
-        val display = LyricWidgetTimeline.display(lines, clockMs)
+        val display = timeline.display(clockMs)
 
         val appearance = readAppearance(context)
         val config = readNowPlayingConfig(context)
@@ -316,7 +321,7 @@ internal object WidgetUpdateCoordinator {
         for (id in ids) {
             val (widthDp, heightDp) = lyricWidgetSize(manager, id)
             val signature = "$songKey#${track?.title}#${track?.artist}#${track?.artworkUri}#" +
-                "${widthDp}x$heightDp#$themeSignature#${lines.isNotEmpty()}#$loading"
+                "${widthDp}x$heightDp#$themeSignature#$hasLyrics#$loading"
             signatures[id] = signature
             val knownSignature = synchronized(lyricSignatures) { lyricSignatures[id] }
             if (forceFull || knownSignature != signature) fullIds.add(id)

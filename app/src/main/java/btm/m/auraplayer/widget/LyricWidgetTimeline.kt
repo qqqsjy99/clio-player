@@ -4,6 +4,7 @@ package btm.m.auraplayer.widget
 import btm.m.auraplayer.lyrics.LyricLine
 import btm.m.auraplayer.lyrics.findActiveLyricLineIndex
 import btm.m.auraplayer.lyrics.hasWordTiming
+import btm.m.auraplayer.lyrics.isLyricLinesSortedByStart
 import btm.m.auraplayer.lyrics.sungCharacterCount
 import btm.m.auraplayer.lyrics.wordEndCharacters
 import btm.m.auraplayer.lyrics.wordStartTimes
@@ -30,17 +31,22 @@ internal data class LyricWidgetDisplay(
  * 逐字歌词小组件的纯时间轴逻辑，可脱离 Android 框架单测。
  * 所有时间都是歌词时钟（播放位置减去当前歌曲的有效偏移）。
  */
-internal object LyricWidgetTimeline {
+internal class LyricWidgetTimeline(lines: List<LyricLine>) {
+    private val lines = lines.toList()
+    // The playback ticker and the widget renderer share the same line order.
+    private val sortedByStart by lazy { isLyricLinesSortedByStart(this.lines) }
 
-    fun display(lines: List<LyricLine>, clockMs: Int): LyricWidgetDisplay {
+    fun isEmpty(): Boolean = lines.isEmpty()
+
+    fun display(clockMs: Int): LyricWidgetDisplay {
         if (lines.isEmpty()) {
             return LyricWidgetDisplay(-1, "", 0, false, null)
         }
-        val index = findActiveLyricLineIndex(lines, clockMs)
+        val index = findActiveLyricLineIndex(lines, clockMs, sortedByStart)
         val line = lines.getOrNull(index)
         val text = line?.text.orEmpty()
         val highlighted = line?.let { highlightedCharacterCount(it, clockMs) } ?: 0
-        val nextText = firstNonBlankAfter(lines, index)
+        val nextText = firstNonBlankAfter(index)
         return LyricWidgetDisplay(
             activeIndex = index,
             activeText = text,
@@ -51,7 +57,7 @@ internal object LyricWidgetTimeline {
     }
 
     /** 当前行之后第一条有文字的行，跳过纯间奏/占位行。 */
-    fun firstNonBlankAfter(lines: List<LyricLine>, index: Int): String? {
+    fun firstNonBlankAfter(index: Int): String? {
         if (index < 0) return null
         for (i in (index + 1) until lines.size) {
             val text = lines[i].text
@@ -64,7 +70,7 @@ internal object LyricWidgetTimeline {
      * 下一个需要重绘的歌词时钟点：当前行尚未唱到的字词起点，或下一行的起唱时间。
      * 没有更多边界时返回 null（时间轴结束）。
      */
-    fun nextBoundaryClockMs(lines: List<LyricLine>, activeIndex: Int, clockMs: Int): Long? {
+    fun nextBoundaryClockMs(activeIndex: Int, clockMs: Int): Long? {
         if (activeIndex !in lines.indices) return null
         val line = lines[activeIndex]
         var best: Long? = null
@@ -90,10 +96,10 @@ internal object LyricWidgetTimeline {
      * 距离下一个字词/行边界还需要等待的墙钟毫秒数，按播放速度换算。
      * 播放暂停或没有更多边界时返回 null；短间隔合并、长间隔定期复核。
      */
-    fun nextUpdateDelayMs(lines: List<LyricLine>, clockMs: Int, speed: Float): Long? {
+    fun nextUpdateDelayMs(clockMs: Int, speed: Float): Long? {
         if (lines.isEmpty()) return null
-        val index = findActiveLyricLineIndex(lines, clockMs)
-        val boundary = nextBoundaryClockMs(lines, index, clockMs) ?: return null
+        val index = findActiveLyricLineIndex(lines, clockMs, sortedByStart)
+        val boundary = nextBoundaryClockMs(index, clockMs) ?: return null
         val remaining = (boundary - clockMs).coerceAtLeast(1L)
         val effectiveSpeed = speed.takeIf { it.isFinite() && it > 0f } ?: 1f
         // 向上取整，避免提前几毫秒醒来却因最小步长把这一拍硬拖到 80ms 后。
@@ -136,5 +142,9 @@ internal object LyricWidgetTimeline {
             boundary -= 1
         }
         return boundary
+    }
+
+    companion object {
+        val Empty = LyricWidgetTimeline(emptyList())
     }
 }

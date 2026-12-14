@@ -7,7 +7,6 @@ import android.util.Log
 import androidx.media3.common.Player
 import btm.m.auraplayer.AuraApplication
 import btm.m.auraplayer.data.Song
-import btm.m.auraplayer.lyrics.LyricLine
 import btm.m.auraplayer.lyrics.LyricOffsetPreferences
 import btm.m.auraplayer.lyrics.LyricsRepository
 import btm.m.auraplayer.lyrics.lyricClockMs
@@ -48,7 +47,7 @@ internal class LyricWidgetController(
     private var currentSong: Song? = null
     private var currentMediaId: String? = null
     private var offsetMs = 0
-    private var lines: List<LyricLine> = emptyList()
+    private var timeline = LyricWidgetTimeline.Empty
     private var loading = false
     private var generation = 0L
     private var lookupJob: Job? = null
@@ -102,10 +101,10 @@ internal class LyricWidgetController(
             currentMediaId = itemId
             currentSong = item?.toPlaybackSong()
             offsetMs = offsetPreferences.effectiveMs(currentSong?.key)
-            lines = emptyList()
+            timeline = LyricWidgetTimeline.Empty
             loading = currentSong != null
             generation++
-            LyricWidgetState.publish(currentSong?.key, emptyList(), loading)
+            LyricWidgetState.publish(currentSong?.key, timeline, loading)
             requestUpdate(full = true)
             currentSong?.let(::loadLyrics)
         } else if (forceFull) {
@@ -128,10 +127,10 @@ internal class LyricWidgetController(
                     if (generation != loadGeneration || currentSong?.key != song.key) return@collect
                     val resolvedLines = resolved.primaryLines
                     if (resolvedLines.isNotEmpty()) {
-                        val firstLyrics = lines.isEmpty()
-                        lines = resolvedLines
+                        val firstLyrics = timeline.isEmpty()
+                        timeline = LyricWidgetTimeline(resolvedLines)
                         loading = false
-                        LyricWidgetState.publish(song.key, resolvedLines, false)
+                        LyricWidgetState.publish(song.key, timeline, false)
                         // 第一份歌词到达时补全标题/背景；后续来源替换只走文本局部刷新。
                         requestUpdate(full = firstLyrics)
                         restartTicker()
@@ -144,8 +143,8 @@ internal class LyricWidgetController(
             } finally {
                 if (generation == loadGeneration && currentSong?.key == song.key) {
                     loading = false
-                    if (lines.isEmpty()) {
-                        LyricWidgetState.publish(song.key, emptyList(), false)
+                    if (timeline.isEmpty()) {
+                        LyricWidgetState.publish(song.key, timeline, false)
                         requestUpdate(full = true)
                     }
                     restartTicker()
@@ -161,7 +160,7 @@ internal class LyricWidgetController(
             stopAll()
             return
         }
-        if (!player.isPlaying || lines.isEmpty()) {
+        if (!player.isPlaying || timeline.isEmpty()) {
             // 暂停/无歌词时只刷新一次静态画面，不保留循环。
             requestUpdate(full = false)
             return
@@ -189,8 +188,7 @@ internal class LyricWidgetController(
                 val clock = lyricClockMs(player.currentPosition.coerceAtLeast(0L), offsetMs)
                     .coerceAtMost(Int.MAX_VALUE.toLong())
                     .toInt()
-                val nextDelay = LyricWidgetTimeline.nextUpdateDelayMs(
-                    lines = lines,
+                val nextDelay = timeline.nextUpdateDelayMs(
                     clockMs = clock,
                     speed = player.playbackParameters.speed,
                 ) ?: break
@@ -211,7 +209,7 @@ internal class LyricWidgetController(
         currentSong = null
         currentMediaId = null
         offsetMs = 0
-        lines = emptyList()
+        timeline = LyricWidgetTimeline.Empty
         loading = false
         widgetsPresent = false
         generation++
