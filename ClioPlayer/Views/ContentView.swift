@@ -305,7 +305,22 @@ struct ClioPlayPauseButton: View {
     var frame: CGSize? = nil
     var scale: CGFloat = 0.84
 
-    @State private var isPlaying = false
+    @State private var isPlaying: Bool
+
+    init(
+        audio: AudioPlayerManager,
+        iconSize: CGFloat = 19,
+        weight: Font.Weight = .semibold,
+        frame: CGSize? = nil,
+        scale: CGFloat = 0.84
+    ) {
+        self.audio = audio
+        self.iconSize = iconSize
+        self.weight = weight
+        self.frame = frame
+        self.scale = scale
+        _isPlaying = State(initialValue: audio.isPlaying)
+    }
 
     var body: some View {
         Button {
@@ -366,7 +381,7 @@ private struct NativeAppleMusicAccessoryBar: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 6)
-        .reportMiniBarFrame(to: morph, cornerRadius: 22)
+        .reportMiniBarFrame(to: morph, cornerRadius: 22, style: .nativeLiquidAccessory)
         .opacity(morph.miniBarOpacity)
         .allowsHitTesting(!morph.isPresenting)
     }
@@ -483,9 +498,9 @@ private struct PlayerSurfaceHost: View {
                         song: song,
                         audio: appState.audio,
                         drawsCover: !usesInternalMorphCover(landscape: forcedLandscape),
+                        style: morph.miniBarStyle,
                         progress: p,
                         barSize: miniGlobal.size,
-                        coverInBar: resolvedMiniCoverInBar(),
                         onExpand: expandFromMini
                     )
                     .frame(width: miniGlobal.width, height: miniGlobal.height)
@@ -621,14 +636,14 @@ private struct PlayerSurfaceHost: View {
     }
 
     private func finishClose() {
-        // 先原子卸载表面，再清理形变状态：即使两次更新被拆到相邻帧，
-        // 也始终是「表面先消失」，不会出现卡片闪回全屏的末帧。
+        // 先原子卸载表面并同步恢复底栏显隐，同处无动画事务中，
+        // 避免交接瞬间出现 1 帧闪烁或隐式过渡。
         var tx = Transaction()
         tx.disablesAnimations = true
         withTransaction(tx) {
             isPresented = false
+            morph.finishPresentation()
         }
-        morph.finishPresentation()
     }
 }
 
@@ -649,15 +664,16 @@ private struct MorphCardShape: Shape {
 }
 
 /// 表面内的小尺寸迷你内容：标题 / 歌手 / 播控。
-/// 与底栏同样的排版，在 progress 很小时接管底栏内容，避免卡片长大时中间出现空档。
+/// 按真实底栏风格（iOS 26 原生液态玻璃配件 vs 悬浮卡片底栏）1:1 同构排版，
+/// 确保 `progress -> 0` 到交接回真实底栏全程像素级对齐、零横向左闪与字号跳变。
 private struct SurfaceMiniContent: View {
     @EnvironmentObject var appState: AppState
     let song: Song
     let audio: AudioPlayerManager
     let drawsCover: Bool
+    let style: MiniBarStyle
     let progress: CGFloat
     let barSize: CGSize
-    let coverInBar: CGRect
     let onExpand: () -> Void
 
     private var opacity: Double {
@@ -665,57 +681,106 @@ private struct SurfaceMiniContent: View {
         return Double(max(0, min(1, disappear)))
     }
 
+    private var miniSwipeGesture: some Gesture {
+        // 迷你态手势（对齐原底栏）：上滑展开、横滑切歌。
+        DragGesture(minimumDistance: 14)
+            .onEnded { value in
+                let dx = value.translation.width
+                let dy = value.translation.height
+                if dy < -40 && abs(dy) > abs(dx) * 1.2 {
+                    onExpand()
+                } else if dy > 75 || value.predictedEndTranslation.height > 170 {
+                    // 已在迷你态：无需收起
+                } else if dx < -62 {
+                    ClioHaptics.medium()
+                    appState.playNext()
+                } else if dx > 62 {
+                    ClioHaptics.medium()
+                    appState.playPrevious()
+                }
+            }
+    }
+
     var body: some View {
-        let cover = coverInBar
-        let side = max(1, min(cover.height, barSize.height - 8))
-        let textX = cover.maxX + 12
-        let textW = max(40, barSize.width - textX - 96)
-
-        return ZStack(alignment: .topLeading) {
-            if drawsCover {
-                CoverArtworkView(
-                    urlString: song.artworkURL,
-                    size: side,
-                    cornerRadius: max(8, side * 0.26)
-                )
-                .offset(x: cover.minX, y: (barSize.height - side) / 2)
+        Group {
+            switch style {
+            case .nativeLiquidAccessory:
+                nativeAccessoryContent
+            case .floatingCard:
+                floatingCardContent
             }
+        }
+        .frame(width: barSize.width, height: barSize.height)
+        .opacity(opacity)
+    }
 
-            VStack(alignment: .leading, spacing: 1) {
-                Text(song.title)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                Text(song.artist)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+    /// 1:1 镜像 `NativeAppleMusicAccessoryBar` 排版，确保歌名 / 歌手 / 播控与真实配件严格重合。
+    private var nativeAccessoryContent: some View {
+        HStack(spacing: 12) {
+            HStack(spacing: 10) {
+                if drawsCover {
+                    CoverArtworkView(urlString: song.artworkURL, size: 36, cornerRadius: 8)
+                } else {
+                    Color.clear.frame(width: 36, height: 36)
+                }
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(song.title)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    Text(song.artist)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 4)
             }
-            .frame(width: textW, height: max(1, side), alignment: .center)
             .contentShape(Rectangle())
             .onTapGesture(perform: onExpand)
-            .simultaneousGesture(
-                // 迷你态手势（对齐原底栏）：
-                // - 上滑展开；下滑幅度超过阈值直接收起关闭（收起即反向形变）；
-                // - 横滑切歌。
-                DragGesture(minimumDistance: 14)
-                    .onEnded { value in
-                        let dx = value.translation.width
-                        let dy = value.translation.height
-                        if dy < -40 && abs(dy) > abs(dx) * 1.2 {
-                            onExpand()
-                        } else if dy > 75 || value.predictedEndTranslation.height > 170 {
-                            // 已在迷你态：无需收起
-                        } else if dx < -62 {
-                            ClioHaptics.medium()
-                            appState.playNext()
-                        } else if dx > 62 {
-                            ClioHaptics.medium()
-                            appState.playPrevious()
-                        }
-                    }
-            )
-            .offset(x: textX, y: (barSize.height - side) / 2)
+            .simultaneousGesture(miniSwipeGesture)
+
+            HStack(spacing: 14) {
+                ClioPlayPauseButton(audio: audio, iconSize: 17, weight: .semibold, scale: 0.9)
+
+                Button {
+                    appState.playNext()
+                } label: {
+                    Image(systemName: "forward.fill")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 6)
+    }
+
+    /// 1:1 镜像 `ClioMiniPlayerBar` 排版，确保歌名 / 歌手 / 播控与悬浮底栏严格重合。
+    private var floatingCardContent: some View {
+        HStack(spacing: 12) {
+            HStack(spacing: 12) {
+                if drawsCover {
+                    CoverArtworkView(urlString: song.artworkURL, size: 46, cornerRadius: 12)
+                } else {
+                    Color.clear.frame(width: 46, height: 46)
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(song.title)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    Text(song.artist)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .clipped()
+            }
+            .contentShape(Rectangle())
+            .onTapGesture(perform: onExpand)
+            .simultaneousGesture(miniSwipeGesture)
 
             HStack(spacing: 6) {
                 ClioPlayPauseButton(
@@ -736,11 +801,9 @@ private struct SurfaceMiniContent: View {
                 }
                 .buttonStyle(ClioPressScaleButtonStyle(scale: 0.84))
             }
-            .frame(width: barSize.width, height: barSize.height, alignment: .trailing)
-            .padding(.trailing, 12)
         }
-        .frame(width: barSize.width, height: barSize.height, alignment: .topLeading)
-        .opacity(opacity)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
     }
 }
 

@@ -29,6 +29,13 @@ final class MorphProgressState: ObservableObject {
     }
 }
 
+/// 迷你条的真实排版风格：供 `SurfaceMiniContent` 镜像对应底栏的几何、字体与按钮布局，
+/// 确保收起末段归位交接时歌名、歌手与播控按钮零横向跳变、零字号闪动。
+enum MiniBarStyle: Equatable {
+    case nativeLiquidAccessory
+    case floatingCard
+}
+
 final class PlayerMorphModel: ObservableObject {
     /// 高频进度（0 = 底栏迷你态，1 = 全屏态），独立发布，不惊动底栏。
     let progressState = MorphProgressState(initial: 0)
@@ -41,10 +48,11 @@ final class PlayerMorphModel: ObservableObject {
     /// 是否正在展示全屏播放页（底栏根据它隐藏/恢复）。
     @Published private(set) var isPresenting: Bool = false
 
-    /// 迷你条整条胶囊（玻璃底）在全局坐标中的 frame 与圆角。
+    /// 迷你条整条胶囊（玻璃底）在全局坐标中的 frame、圆角与排版风格。
     /// 非 @Published：只在宿主展开瞬间读取，避免滚动或布局期间触发底栏重绘。
     private(set) var miniBarFrame: CGRect?
     private(set) var miniBarCornerRadius: CGFloat = 26
+    private(set) var miniBarStyle: MiniBarStyle = .floatingCard
 
     /// 迷你条封面在全局坐标中的 frame 与圆角（形变封面的起点）。
     private(set) var miniCoverFrame: CGRect?
@@ -244,7 +252,7 @@ final class PlayerMorphModel: ObservableObject {
 
     // MARK: - 锚点
 
-    func updateMiniBarFrame(_ frame: CGRect, cornerRadius: CGFloat) {
+    func updateMiniBarFrame(_ frame: CGRect, cornerRadius: CGFloat, style: MiniBarStyle) {
         let f = frame.standardized
         guard f.width > 1, f.height > 1, f.origin.x.isFinite, f.origin.y.isFinite else { return }
         if let old = miniBarFrame,
@@ -252,11 +260,13 @@ final class PlayerMorphModel: ObservableObject {
            abs(old.minY - f.minY) < 0.5,
            abs(old.width - f.width) < 0.5,
            abs(old.height - f.height) < 0.5,
-           abs(miniBarCornerRadius - cornerRadius) < 0.5 {
+           abs(miniBarCornerRadius - cornerRadius) < 0.5,
+           miniBarStyle == style {
             return
         }
         miniBarFrame = f
         miniBarCornerRadius = cornerRadius
+        miniBarStyle = style
     }
 
     func updateMiniCoverFrame(_ frame: CGRect, cornerRadius: CGFloat) {
@@ -285,7 +295,8 @@ final class PlayerMorphModel: ObservableObject {
 struct MiniBarFrameReporter: ViewModifier {
     let model: PlayerMorphModel
     let cornerRadius: CGFloat
-    var threshold: CGFloat = 8
+    let style: MiniBarStyle
+    var threshold: CGFloat = 0.5
 
     func body(content: Content) -> some View {
         content.background(
@@ -306,6 +317,7 @@ struct MiniBarFrameReporter: ViewModifier {
         // 展开 / 收起动画期间底栏正在淡出，锚点不需要再跟随，避免无谓重算。
         guard !model.isPresenting else { return }
         if !force, let old = model.miniBarFrame,
+           model.miniBarStyle == style,
            abs(old.minX - frame.minX) < threshold,
            abs(old.minY - frame.minY) < threshold,
            abs(old.width - frame.width) < threshold,
@@ -313,7 +325,7 @@ struct MiniBarFrameReporter: ViewModifier {
             return
         }
         DispatchQueue.main.async {
-            model.updateMiniBarFrame(frame, cornerRadius: cornerRadius)
+            model.updateMiniBarFrame(frame, cornerRadius: cornerRadius, style: style)
         }
     }
 }
@@ -322,7 +334,7 @@ struct MiniBarFrameReporter: ViewModifier {
 struct MiniCoverFrameReporter: ViewModifier {
     let model: PlayerMorphModel
     let cornerRadius: CGFloat
-    var threshold: CGFloat = 12
+    var threshold: CGFloat = 0.5
 
     func body(content: Content) -> some View {
         content.background(
@@ -355,9 +367,13 @@ struct MiniCoverFrameReporter: ViewModifier {
 }
 
 extension View {
-    /// 上报整条迷你条（玻璃胶囊）的全局 frame。
-    func reportMiniBarFrame(to model: PlayerMorphModel, cornerRadius: CGFloat) -> some View {
-        modifier(MiniBarFrameReporter(model: model, cornerRadius: cornerRadius))
+    /// 上报整条迷你条（玻璃胶囊）的全局 frame 与排版风格。
+    func reportMiniBarFrame(
+        to model: PlayerMorphModel,
+        cornerRadius: CGFloat,
+        style: MiniBarStyle = .floatingCard
+    ) -> some View {
+        modifier(MiniBarFrameReporter(model: model, cornerRadius: cornerRadius, style: style))
     }
 
     /// 上报迷你条封面的全局 frame。

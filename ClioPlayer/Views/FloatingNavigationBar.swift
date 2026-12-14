@@ -515,7 +515,7 @@ struct ClioMiniPlayerBar: View {
             shadowRadius: 16
         )
         .frame(maxWidth: 420)
-        .reportMiniBarFrame(to: morph, cornerRadius: 26)
+        .reportMiniBarFrame(to: morph, cornerRadius: 26, style: .floatingCard)
         .padding(.horizontal, 18)
         .opacity(morph.miniBarOpacity)
         .allowsHitTesting(!morph.isPresenting)
