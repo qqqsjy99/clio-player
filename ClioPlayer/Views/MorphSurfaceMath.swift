@@ -38,6 +38,17 @@ func clioCoverCornerRadius(mini: CGFloat, resting: CGFloat, progress: CGFloat) -
     return clioLerp(max(0, mini), max(0, resting), clioSmoothstep(0.08, 0.94, p))
 }
 
+/// 沉浸式全宽封面圆角：
+/// 前半程从迷你封面小圆角柔和抬升，后半程随面板贴边与外层卡片圆角同步用 smoothstep
+/// 连续收敛到 0（p = 1 处导数为 0），杜绝提前变成生硬直角或末帧突变。
+func clioImmersiveCoverCornerRadius(mini: CGFloat, progress: CGFloat) -> CGFloat {
+    let p = clioClamp01(progress)
+    let base = max(0, mini)
+    let peak = max(base, 14)
+    let lift = clioLerp(base, peak, clioSmoothstep(0.05, 0.42, p))
+    return lift * (1 - clioSmoothstep(0.45, 1.0, p))
+}
+
 /// 全屏内容分段淡入：progress < 0.34 时完全不显示（迷你条内容接管），
 /// 0.34 → 0.55 之间淡入。对齐 Android 的 showMiniControls 阈值。
 func clioSurfaceContentAlpha(_ p: CGFloat) -> CGFloat {

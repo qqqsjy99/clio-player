@@ -110,10 +110,25 @@ private struct PlayerContentStage: View {
                 return settings.coverTheme
             }()
             // 沉浸式大封面仅在未选“全屏封面”背景且开启沉浸式大封面时铺顶，避免与全屏背景双重叠加
-            let showImmersiveBackdrop = settings.immersiveCover && settings.playerBackground != .fullscreen && !isLandscape && effectiveCoverTheme == .square
+            let showImmersiveCover = settings.immersiveCover && settings.playerBackground != .fullscreen && !isLandscape && effectiveCoverTheme == .square
             let insets = Self.resolvedWindowInsets(geo.safeAreaInsets)
+            let safeTop = max(0, insets.top)
             let fullW = geo.size.width + insets.leading + insets.trailing
             let fullH = geo.size.height + insets.top + insets.bottom
+            let portraitLayout = Self.portraitMetrics(
+                size: geo.size,
+                controlsHidden: controlsHiddenByImmerse,
+                showVolumeControl: settings.showVolumeControl
+            )
+            let stageTopInSurface: CGFloat = controlsHiddenByImmerse ? 0 : 69
+            let titleTopFromScreenTop = safeTop + stageTopInSurface + portraitLayout.expandedTitleY
+            let immersiveTotalH = min(fullH * 0.65, max(fullW * 1.15, titleTopFromScreenTop + 12))
+            let immersiveTargetRect = CGRect(
+                x: -insets.leading,
+                y: -insets.top,
+                width: fullW,
+                height: immersiveTotalH
+            )
 
             ZStack(alignment: .top) {
                 VStack(spacing: isLandscape ? 6 : 8) {
@@ -188,57 +203,23 @@ private struct PlayerContentStage: View {
                     }
                     .frame(width: fullW, height: fullH)
                     .clipped()
+                    .offset(x: -insets.leading, y: -insets.top)
                     .modifier(SurfaceBackdropFadeModifier(morph: morphModel, hideForLyrics: false))
 
-                    if showImmersiveBackdrop {
-                        let coverH = min(geo.size.height * 0.62, max(geo.size.width, geo.size.height * 0.52))
-                        let safeTop = max(0, insets.top)
-                        let totalBackdropH = safeTop + coverH
-
-                        // 单一连续沉浸氛围层：与底层全出血背景共享同一 (-leading, -top) 原点，
-                        // 从状态栏顶缘一路无缝羽化淡出，零横向接缝、零末帧突变。
-                        ZStack(alignment: .top) {
-                            ClioBlurredImageView(
-                                urlString: song.artworkURL,
-                                blurRadius: 11,
-                                saturation: 1.18
-                            )
-                            .frame(width: fullW, height: totalBackdropH)
-                            .scaleEffect(1.08, anchor: .top)
-                            .clipped()
-                            .opacity(0.84)
-                            .mask(
-                                LinearGradient(
-                                    stops: [
-                                        .init(color: .white, location: 0.0),
-                                        .init(color: .white.opacity(0.96), location: 0.52),
-                                        .init(color: .white.opacity(0.45), location: 0.78),
-                                        .init(color: .clear, location: 1.0)
-                                    ],
-                                    startPoint: .top,
-                                    endPoint: .bottom
-                                )
-                            )
-
-                            // 状态栏顶部轻柔对比度压暗，保持时间/电量清晰可读且无硬边。
-                            LinearGradient(
-                                stops: [
-                                    .init(color: Color.black.opacity(0.18), location: 0.0),
-                                    .init(color: Color.black.opacity(0.06), location: 0.45),
-                                    .init(color: .clear, location: 1.0)
-                                ],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            )
-                            .frame(width: fullW, height: safeTop + 56)
-                        }
-                        .frame(width: fullW, height: totalBackdropH, alignment: .top)
-                        .modifier(SurfaceBackdropFadeModifier(morph: morphModel, hideForLyrics: showLyrics))
-                        .animation(.easeOut(duration: 0.30), value: showLyrics)
+                    if showImmersiveCover && !controlsHiddenByImmerse {
+                        // 单一沉浸式形变封面：由迷你条小封面直接连续形变到全宽上半屏画布
+                        //（顶边延伸至安全区顶部以上物理屏顶、全宽铺满、底部平滑羽化融入背景），
+                        // 零两层交接、零顶部 59pt 割裂带、零末帧跳变。
+                        ImmersiveMorphCoverView(
+                            urlString: song.artworkURL,
+                            morph: morphModel,
+                            targetRect: immersiveTargetRect,
+                            safeTop: safeTop,
+                            hideForLyrics: showLyrics
+                        )
                     }
                 }
-                .frame(width: fullW, height: fullH, alignment: .topLeading)
-                .offset(x: -insets.leading, y: -insets.top)
+                .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
                 .allowsHitTesting(false)
             }
             .contentShape(Rectangle())
@@ -373,6 +354,113 @@ private struct PlayerContentStage: View {
         }
     }
 
+    private struct PortraitLayoutMetrics {
+        let colW: CGFloat
+        let stageH: CGFloat
+        let controlsH: CGFloat
+        let titleH: CGFloat
+        let availCoverH: CGFloat
+        let bigSize: CGFloat
+        let bigX: CGFloat
+        let bigY: CGFloat
+        let expandedTitleY: CGFloat
+    }
+
+    private static func portraitMetrics(
+        size: CGSize,
+        controlsHidden: Bool,
+        showVolumeControl: Bool
+    ) -> PortraitLayoutMetrics {
+        let colW = min(size.width, 560)
+        let stageH = max(420, size.height - (controlsHidden ? 12 : 68))
+        let controlsH: CGFloat = controlsHidden ? 0 : (showVolumeControl ? 236 : 196)
+        let titleH: CGFloat = 54
+        let availCoverH = max(180, stageH - controlsH - titleH - 22)
+        let bigSize = min(336, colW - 56, max(180, availCoverH - 18))
+        let bigX = (colW - bigSize) / 2
+        let bigY = max(8, (availCoverH - bigSize) * 0.44)
+        let expandedTitleY = bigY + bigSize + 14
+        return PortraitLayoutMetrics(
+            colW: colW,
+            stageH: stageH,
+            controlsH: controlsH,
+            titleH: titleH,
+            availCoverH: availCoverH,
+            bigSize: bigSize,
+            bigX: bigX,
+            bigY: bigY,
+            expandedTitleY: expandedTitleY
+        )
+    }
+
+    private func coverStageDragGesture(
+        isSquareHero: Bool,
+        isImmersive: Bool,
+        settings: AuraSettings,
+        springAnim: Animation
+    ) -> some Gesture {
+        DragGesture(minimumDistance: 14, coordinateSpace: .global)
+            .onChanged { value in
+                guard !hasDismissed else { return }
+                let dx = value.translation.width
+                let dy = value.translation.height
+                if showLyrics {
+                    if dy > abs(dx) && dy > 0 {
+                        onDragChanged(dy)
+                    }
+                    return
+                }
+                guard isSquareHero else { return }
+                if settings.swipeCoverToSwitch && abs(dx) > abs(dy) * 1.15 {
+                    if !isImmersive {
+                        coverDragX = max(-180, min(180, dx))
+                    }
+                } else if dy > abs(dx) * 1.2 && dy > 0 {
+                    onDragChanged(dy)
+                }
+            }
+            .onEnded { value in
+                guard !hasDismissed else { return }
+                let dx = value.translation.width
+                let dy = value.translation.height
+                let predictedY = value.predictedEndTranslation.height
+                if showLyrics {
+                    if dy > abs(dx) && dy > 0 {
+                        if dy > 75 || predictedY > 170 { hasDismissed = true }
+                        onDragEnded(dy, predictedY)
+                    } else {
+                        onDragEnded(0, 0)
+                    }
+                    return
+                }
+                guard isSquareHero else { return }
+                if settings.swipeCoverToSwitch && abs(dx) > abs(dy) * 1.15 {
+                    if dx < -65 {
+                        ClioHaptics.medium()
+                        appState.playNext()
+                    } else if dx > 65 {
+                        ClioHaptics.medium()
+                        appState.playPrevious()
+                    }
+                    onDragEnded(0, 0)
+                } else if dy < -55 && abs(dy) > abs(dx) * 1.2 {
+                    // 在封面上直接向上推也能丝滑推入歌词页！
+                    withAnimation(springAnim) { showLyrics = true }
+                    onDragEnded(0, 0)
+                } else if dy > abs(dx) * 1.2 && dy > 0 {
+                    if dy > 75 || predictedY > 170 { hasDismissed = true }
+                    onDragEnded(dy, predictedY)
+                } else {
+                    onDragEnded(0, 0)
+                }
+                if !isImmersive {
+                    withAnimation(.spring(response: 0.34, dampingFraction: 0.84)) {
+                        coverDragX = 0
+                    }
+                }
+            }
+    }
+
     // MARK: - 100% 原生 CoreAnimation 120fps 竖屏上推缩小封面 + 上推歌名 + 上推歌词（所有元素常驻视图树，绝不跳变！）
     private func portraitContinuousStage(
         geo: GeometryProxy,
@@ -380,24 +468,28 @@ private struct PlayerContentStage: View {
         effectiveCoverTheme: CoverThemeStyle,
         morph: PlayerMorphModel
     ) -> some View {
-        let colW = min(geo.size.width, 560)
-        let stageH = max(420, geo.size.height - (controlsHiddenByImmerse ? 12 : 68))
-        let controlsH: CGFloat = controlsHiddenByImmerse ? 0 : (settings.showVolumeControl ? 236 : 196)
-        let titleH: CGFloat = 54
+        let metrics = Self.portraitMetrics(
+            size: geo.size,
+            controlsHidden: controlsHiddenByImmerse,
+            showVolumeControl: settings.showVolumeControl
+        )
+        let colW = metrics.colW
+        let stageH = metrics.stageH
+        let controlsH = metrics.controlsH
+        let titleH = metrics.titleH
 
         let smallSize: CGFloat = 52
         let smallX: CGFloat = 24
         let smallY: CGFloat = 4
 
-        let availCoverH = max(180, stageH - controlsH - titleH - 22)
-        let bigSize = min(336, colW - 56, max(180, availCoverH - 18))
-        let bigX = (colW - bigSize) / 2
-        let bigY = max(8, (availCoverH - bigSize) * 0.44)
+        let bigSize = metrics.bigSize
+        let bigX = metrics.bigX
+        let bigY = metrics.bigY
 
         let compactScale = smallSize / max(1, bigSize)
 
         let expandedTitleX: CGFloat = 24
-        let expandedTitleY = bigY + bigSize + 14
+        let expandedTitleY = metrics.expandedTitleY
         let compactTitleX = smallX + smallSize + 12
         let compactTitleY = smallY + (smallSize - titleH) / 2
         let titleW = max(120, colW - 48)
@@ -406,7 +498,7 @@ private struct PlayerContentStage: View {
         let lyricsH = max(120, stageH - controlsH - lyricsTop - 6)
         let springAnim = Animation.spring(response: 0.48, dampingFraction: 0.86)
         let isSquareHero = (effectiveCoverTheme == .square)
-        // 与 body 中 showImmersiveBackdrop 保持一致（这里必然是竖屏）。
+        // 与 body 中 showImmersiveCover 保持一致（这里必然是竖屏）。
         let immersiveBackdrop = settings.immersiveCover
             && settings.playerBackground != .fullscreen
             && effectiveCoverTheme == .square
@@ -438,19 +530,33 @@ private struct PlayerContentStage: View {
                 .animation(springAnim, value: showLyrics)
             }
 
-            // 3. 常驻唯一 Hero 封面（单一形变表面的形变封面）：
-            // 位置 / 尺寸 / 圆角从迷你条封面连续插值到静止态 Hero（Apple Music 式圆角卡片质感），
-            // 由 morph progress 直接驱动；进入歌词页后沿用原来的上推缩小逻辑。
-            // 沉浸主题保留圆角卡片封面与柔和投影，同时背景沉浸层随进度平滑淡入；
-            // 仅「全屏封面」背景模式隐藏居中方图。
+            // 2b. 沉浸式大封面交互热区：未切歌词时承接整块上半屏的点击切歌词、左右滑切歌与下滑收起。
+            if immersiveBackdrop && !showLyrics && !controlsHiddenByImmerse {
+                Color.clear
+                    .frame(width: colW, height: max(180, expandedTitleY))
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        withAnimation(springAnim) {
+                            showLyrics = true
+                        }
+                    }
+                    .gesture(coverStageDragGesture(
+                        isSquareHero: isSquareHero,
+                        isImmersive: true,
+                        settings: settings,
+                        springAnim: springAnim
+                    ))
+            }
+
+            // 3. 常驻唯一 Hero 封面（普通方图主题的单一形变封面 / 歌词态左上角缩略封面）：
+            // 普通方图主题保持 Apple Music 式居中圆角卡片；开启「沉浸式封面」且未切歌词时隐藏居中方图，
+            // 由背景层单一全宽 ImmersiveMorphCoverView 承接形变与全宽羽化呈现，杜绝圆角方块叠加。
             if !controlsHiddenByImmerse {
-                let hideBigSquareCover = (settings.playerBackground == .fullscreen)
+                let hideBigSquareCover = immersiveBackdrop || settings.playerBackground == .fullscreen
                 let showHeroCover = showLyrics || (isSquareHero && !hideBigSquareCover)
                 let heroTargetCorner = showLyrics
                     ? 12
-                    : (immersiveBackdrop
-                        ? max(12, min(18, CGFloat(settings.coverCornerRadius)))
-                        : max(12, CGFloat(settings.coverCornerRadius)))
+                    : max(12, CGFloat(settings.coverCornerRadius))
                 // 首帧在 surfaceRestingAnchor 上报前即用精确排版公式兜底，杜绝第 0→1 帧 69pt 纵跳。
                 let estimatedStageOrigin = CGRect(
                     x: (geo.size.width - colW) / 2,
@@ -491,6 +597,7 @@ private struct PlayerContentStage: View {
                     y: showLyrics ? smallY : bigY
                 )
                 .opacity(showHeroCover ? 1.0 : 0.0)
+                .allowsHitTesting(showHeroCover)
                 .contentShape(Rectangle())
                 .animation(springAnim, value: showLyrics)
                 .onTapGesture {
@@ -498,64 +605,12 @@ private struct PlayerContentStage: View {
                         showLyrics.toggle()
                     }
                 }
-                .gesture(
-                    DragGesture(minimumDistance: 14, coordinateSpace: .global)
-                        .onChanged { value in
-                            guard !hasDismissed else { return }
-                            let dx = value.translation.width
-                            let dy = value.translation.height
-                            if showLyrics {
-                                if dy > abs(dx) && dy > 0 {
-                                    onDragChanged(dy)
-                                }
-                                return
-                            }
-                            guard isSquareHero else { return }
-                            if settings.swipeCoverToSwitch && abs(dx) > abs(dy) * 1.15 {
-                                coverDragX = max(-180, min(180, dx))
-                            } else if dy > abs(dx) * 1.2 && dy > 0 {
-                                onDragChanged(dy)
-                            }
-                        }
-                        .onEnded { value in
-                            guard !hasDismissed else { return }
-                            let dx = value.translation.width
-                            let dy = value.translation.height
-                            let predictedY = value.predictedEndTranslation.height
-                            if showLyrics {
-                                if dy > abs(dx) && dy > 0 {
-                                    if dy > 75 || predictedY > 170 { hasDismissed = true }
-                                    onDragEnded(dy, predictedY)
-                                } else {
-                                    onDragEnded(0, 0)
-                                }
-                                return
-                            }
-                            guard isSquareHero else { return }
-                            if settings.swipeCoverToSwitch && abs(dx) > abs(dy) * 1.15 {
-                                if dx < -65 {
-                                    ClioHaptics.medium()
-                                    appState.playNext()
-                                } else if dx > 65 {
-                                    ClioHaptics.medium()
-                                    appState.playPrevious()
-                                }
-                                onDragEnded(0, 0)
-                            } else if dy < -55 && abs(dy) > abs(dx) * 1.2 {
-                                // 在封面上直接向上推也能丝滑推入歌词页！
-                                withAnimation(springAnim) { showLyrics = true }
-                                onDragEnded(0, 0)
-                            } else if dy > abs(dx) * 1.2 && dy > 0 {
-                                if dy > 75 || predictedY > 170 { hasDismissed = true }
-                                onDragEnded(dy, predictedY)
-                            } else {
-                                onDragEnded(0, 0)
-                            }
-                            withAnimation(.spring(response: 0.34, dampingFraction: 0.84)) {
-                                coverDragX = 0
-                            }
-                        }
-                )
+                .gesture(coverStageDragGesture(
+                    isSquareHero: isSquareHero,
+                    isImmersive: false,
+                    settings: settings,
+                    springAnim: springAnim
+                ))
             }
 
             // 4. 常驻唯一歌名 / 歌手 / 收藏行：与封面同步连续上推到缩小封面右侧！
@@ -3170,6 +3225,84 @@ struct SurfaceMorphCoverModifier: ViewModifier {
     /// 迷你封面在卡片（命名空间）坐标中的起点：封面在迷你条内的偏移。
     private var miniFrame: CGRect {
         PlayerSurfaceGeometry.miniCoverInCard
+    }
+}
+
+/// 沉浸式封面单层形变叶子视图：
+/// 直接从迷你条小封面（`PlayerSurfaceGeometry.miniCoverInCard`）连续形变到
+/// 全宽上半屏画布（顶边延伸至安全区顶缘以上物理屏顶、全宽铺满、底部平滑羽化融入背景）。
+/// 与外层卡片共享同一 `MorphProgressState` 实现 120fps 同帧步进，全程零双层交接、
+/// 零顶部 59pt 半透明割裂带、圆角与羽化遮罩均随 `progress` 平滑收敛。
+struct ImmersiveMorphCoverView: View {
+    let urlString: String
+    @ObservedObject var progressState: MorphProgressState
+    let targetRect: CGRect
+    let safeTop: CGFloat
+    let hideForLyrics: Bool
+
+    init(
+        urlString: String,
+        morph: PlayerMorphModel?,
+        targetRect: CGRect,
+        safeTop: CGFloat,
+        hideForLyrics: Bool
+    ) {
+        self.urlString = urlString
+        _progressState = ObservedObject(wrappedValue: morph?.progressState ?? PlayerSurfaceGeometry.fullProgressState)
+        self.targetRect = targetRect
+        self.safeTop = safeTop
+        self.hideForLyrics = hideForLyrics
+    }
+
+    var body: some View {
+        let p = clioClamp01(progressState.progress)
+        let mini = PlayerSurfaceGeometry.miniCoverInCard
+        let currentRect = clioLerpRect(mini, targetRect, p)
+        let w = max(1, currentRect.width)
+        let h = max(1, currentRect.height)
+        let miniRadius = max(0, PlayerSurfaceGeometry.miniCoverCornerRadius)
+        let coverRadius = clioImmersiveCoverCornerRadius(mini: miniRadius, progress: p)
+        // 底部羽化遮罩：迷你态（p <= 0.30）保持 100% 实心，后半程平滑羽化融入播放页背景。
+        let feather = clioSmoothstep(0.30, 0.94, p)
+        // 顶部状态栏与按钮轻柔对比度压暗：单段连续梯度跨越 safeTop，杜绝 59pt 水平断层。
+        let topScrimAlpha = Double(clioSmoothstep(0.45, 0.92, p))
+
+        ZStack(alignment: .top) {
+            ClioRemoteImage(urlString: urlString, contentMode: .fill, tier: .hero) {
+                Color.secondary.opacity(0.14)
+            }
+            .frame(width: w, height: h)
+            .clipped()
+
+            LinearGradient(
+                stops: [
+                    .init(color: Color.black.opacity(0.34 * topScrimAlpha), location: 0.0),
+                    .init(color: Color.black.opacity(0.14 * topScrimAlpha), location: 0.54),
+                    .init(color: .clear, location: 1.0)
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            .frame(width: w, height: min(h, safeTop + 96))
+        }
+        .frame(width: w, height: h, alignment: .top)
+        .clipShape(RoundedRectangle(cornerRadius: coverRadius, style: .continuous))
+        .mask {
+            LinearGradient(
+                stops: [
+                    .init(color: .white, location: 0.00),
+                    .init(color: .white, location: 0.56),
+                    .init(color: .white.opacity(Double(clioLerp(1.0, 0.72, feather))), location: 0.74),
+                    .init(color: .white.opacity(Double(clioLerp(1.0, 0.24, feather))), location: 0.89),
+                    .init(color: .white.opacity(Double(clioLerp(1.0, 0.00, feather))), location: 1.00)
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+        }
+        .offset(x: currentRect.minX, y: currentRect.minY)
+        .opacity(hideForLyrics ? 0.0 : 1.0)
+        .animation(.easeOut(duration: 0.28), value: hideForLyrics)
     }
 }
 

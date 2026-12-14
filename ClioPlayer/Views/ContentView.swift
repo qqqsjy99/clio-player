@@ -561,9 +561,9 @@ private struct PlayerSurfaceHost: View {
         return EdgeInsets()
     }
 
-    /// 普通主题与沉浸主题均由播放页内部那条形变封面负责绘制（Apple Music 式圆角卡片，
-    /// 从迷你封面连续长大，p = 0 时与迷你封面完全重合）；全屏封面背景或非方图主题下，
-    /// 播放页内部的形变封面不可见，由表面内的迷你内容负责绘制封面。
+    /// 普通方图主题（居中圆角卡片）与沉浸封面主题（上半屏全宽羽化画布）均由播放页内部
+    /// 单一形变封面负责绘制（从迷你封面连续长大，p = 0 时与迷你封面完全重合）；
+    /// 全屏封面背景、横屏或非方图主题下，由表面内的迷你内容负责绘制迷你封面。
     private func usesInternalMorphCover(landscape: Bool) -> Bool {
         guard !landscape else { return false }
         let settings = appState.settings
