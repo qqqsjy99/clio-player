@@ -264,8 +264,12 @@ actor ArtworkPaletteCache {
     func artworkLuminance(for urlString: String) async -> Double? {
         guard !urlString.isEmpty else { return nil }
         if let cached = luminanceCache[urlString] { return cached }
-        let image = ClioImageCache.shared.bestCachedImage(for: urlString, preferredTier: .thumb)
-            ?? await ClioImageCache.shared.load(urlString, tier: .thumb)
+        let image: UIImage?
+        if let cached = ClioImageCache.shared.bestCachedImage(for: urlString, preferredTier: .thumb) {
+            image = cached
+        } else {
+            image = await ClioImageCache.shared.load(urlString, tier: .thumb)
+        }
         guard let cgImage = image?.cgImage else { return nil }
 
         var pixel = [UInt8](repeating: 0, count: 4)
