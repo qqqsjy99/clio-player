@@ -258,6 +258,43 @@ extension View {
 actor ArtworkPaletteCache {
     static let shared = ArtworkPaletteCache()
     private var cache: [String: [Color]] = [:]
+    private var luminanceCache: [String: Double] = [:]
+
+    /// 封面平均相对亮度（0...1）：供迷你播放条按背景自适应前景对比度。
+    func artworkLuminance(for urlString: String) async -> Double? {
+        guard !urlString.isEmpty else { return nil }
+        if let cached = luminanceCache[urlString] { return cached }
+        let image: UIImage?
+        if let cached = ClioImageCache.shared.bestCachedImage(for: urlString, preferredTier: .thumb) {
+            image = cached
+        } else {
+            image = await ClioImageCache.shared.load(urlString, tier: .thumb)
+        }
+        guard let cgImage = image?.cgImage else { return nil }
+
+        var pixel = [UInt8](repeating: 0, count: 4)
+        guard let ctx = CGContext(
+            data: &pixel,
+            width: 1,
+            height: 1,
+            bitsPerComponent: 8,
+            bytesPerRow: 4,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return nil }
+        ctx.interpolationQuality = .medium
+        ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+
+        func linear(_ v: Double) -> Double {
+            v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4)
+        }
+        let r = linear(Double(pixel[0]) / 255.0)
+        let g = linear(Double(pixel[1]) / 255.0)
+        let b = linear(Double(pixel[2]) / 255.0)
+        let luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b
+        luminanceCache[urlString] = luminance
+        return luminance
+    }
 
     func palette(for urlString: String) async -> [Color] {
         if let cached = cache[urlString] { return cached }

@@ -19,6 +19,8 @@ struct ContentView: View {
     /// 并把迷你播放器的入场过渡卡死在半途。真正需要跟随进度的只有
     /// 播放页宿主和底栏淡出层，它们各自用 `@ObservedObject` 局部订阅。
     @State private var morph = PlayerMorphModel()
+    /// 播放页顶部 chrome 状态（状态栏明暗），由播放页按封面亮度写入。
+    @StateObject private var playerChrome = PlayerChromeModel()
 
     var body: some View {
         GeometryReader { geo in
@@ -33,7 +35,8 @@ struct ContentView: View {
                     }
                 }
                 .clioAdaptiveTint()
-                .preferredColorScheme(appState.settings.themeMode.colorScheme)
+                // 播放页展开时底层 Tab 不参与无障碍枚举，避免 VoiceOver 焦点泄漏（P2-10）。
+                .accessibilityHidden(showFullPlayer)
 
                 // 零 Transition 僵尸层独立形变宿主：
                 // 1) 绝对不使用 SwiftUI .transition(.move) 移除含 TimelineView(.animation) 的视图树（SwiftUI 6.2 会卡在移除态拦截全屏触控！）
@@ -42,13 +45,29 @@ struct ContentView: View {
                 if showFullPlayer {
                     PlayerSurfaceHost(isPresented: $showFullPlayer, morph: morph)
                         .environmentObject(appState)
+                        .environmentObject(playerChrome)
                         .clioAdaptiveTint()
-                        .preferredColorScheme(appState.settings.themeMode.colorScheme)
                         .zIndex(100)
                 }
             }
+            // 播放页展开时按封面亮度切换状态栏明暗；收起后恢复 App 主题模式。
+            .preferredColorScheme(
+                showFullPlayer ? playerChrome.statusBarScheme : appState.settings.themeMode.colorScheme
+            )
             .environment(\.clioLandscapeWide, landscape)
             .environment(\.clioAdaptIrregularCovers, appState.settings.adaptIrregularCovers)
+            // 提前分析当前封面亮度（迷你条阶段就完成），打开播放页时状态栏无需再等异步结果，
+            // 避免在展开形变过程中触发根视图重算而影响已验收的动画手感。
+            .task(id: appState.currentSong?.artworkURL) {
+                guard let url = appState.currentSong?.artworkURL, !url.isEmpty else {
+                    if playerChrome.coverIsLight { playerChrome.coverIsLight = false }
+                    return
+                }
+                let light = await CoverTone.isLight(urlString: url) ?? false
+                if !Task.isCancelled, playerChrome.coverIsLight != light {
+                    playerChrome.coverIsLight = light
+                }
+            }
             .onChange(of: selectedTab) { newTab in
                 visitedTabs.insert(newTab)
             }
@@ -91,12 +110,32 @@ struct ContentView: View {
             morph.requestReopen()
             return
         }
+        // 在插入全屏表面之前先定好状态栏明暗：打开动画期间不再异步改 scheme，避免根视图中途重算。
+        refreshPlayerStatusBarScheme()
         morph.prepareForPresentation()
         var tx = Transaction()
         tx.disablesAnimations = true
         withTransaction(tx) {
             showFullPlayer = true
         }
+    }
+
+    /// 与播放页内部 `syncPlayerChrome` 相同的判定：仅沉浸式封面 + 浅色封面使用深色状态栏文字。
+    private func refreshPlayerStatusBarScheme() {
+        let settings = appState.settings
+        let landscape = currentWindowIsLandscapeWide()
+        let immersive = settings.immersiveCover
+            && settings.playerBackground != .fullscreen
+            && settings.coverTheme == .square
+            && !landscape
+        playerChrome.statusBarScheme = (immersive && playerChrome.coverIsLight) ? .light : .dark
+    }
+
+    private func currentWindowIsLandscapeWide() -> Bool {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let scene = scenes.first(where: { $0.activationState == .foregroundActive }) ?? scenes.first
+        let window = scene?.windows.first(where: { $0.isKeyWindow }) ?? scene?.windows.first
+        return ClioAdaptive.isLandscapeWide(window?.bounds.size ?? UIScreen.main.bounds.size)
     }
 
     @ViewBuilder
@@ -342,10 +381,43 @@ struct ClioPlayPauseButton: View {
 /// 苹果自带音乐同款 `.tabViewBottomAccessory` 原生迷你播放器配件
 private struct NativeAppleMusicAccessoryBar: View {
     @EnvironmentObject var appState: AppState
+    @Environment(\.colorScheme) private var inheritedColorScheme
     let song: Song
     let audio: AudioPlayerManager
     @ObservedObject var morph: PlayerMorphModel
     let onExpand: () -> Void
+    @State private var artworkLuminance: Double?
+
+    /// 折叠态液态玻璃迷你条压在浅色 / 彩色封面上时，系统可能仍按深色内容渲染白字。
+    /// 这里按封面平均亮度切换局部配色方案：浅封面用深色文字，深封面用白色文字。
+    private var contrastScheme: ColorScheme {
+        guard let artworkLuminance else { return inheritedColorScheme }
+        return artworkLuminance > 0.56 ? .light : .dark
+    }
+
+    /// 与配色方案同向的轻量底色：即使玻璃后方是任意彩色封面，文字仍有稳定对比度。
+    private var contrastScrim: Color {
+        contrastScheme == .light ? Color.white.opacity(0.68) : Color.black.opacity(0.58)
+    }
+
+    /// 与形变表面 `SurfaceMiniContent` 完全一致的横滑切歌手势：
+    /// 62pt 阈值 + medium 触感反馈。原生液态玻璃配件此前只挂了点击展开，导致横滑失效（P1-5）。
+    private var miniSwipeGesture: some Gesture {
+        DragGesture(minimumDistance: 14)
+            .onEnded { value in
+                let dx = value.translation.width
+                let dy = value.translation.height
+                if dy < -40 && abs(dy) > abs(dx) * 1.2 {
+                    onExpand()
+                } else if dx < -62 {
+                    ClioHaptics.medium()
+                    appState.playNext()
+                } else if dx > 62 {
+                    ClioHaptics.medium()
+                    appState.playPrevious()
+                }
+            }
+    }
 
     var body: some View {
         HStack(spacing: 12) {
@@ -365,6 +437,7 @@ private struct NativeAppleMusicAccessoryBar: View {
             }
             .contentShape(Rectangle())
             .onTapGesture(perform: onExpand)
+            .simultaneousGesture(miniSwipeGesture)
 
             HStack(spacing: 14) {
                 ClioPlayPauseButton(audio: audio, iconSize: 17, weight: .semibold, scale: 0.9)
@@ -381,9 +454,14 @@ private struct NativeAppleMusicAccessoryBar: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 6)
+        .background(contrastScrim, in: Capsule())
         .reportMiniBarFrame(to: morph, cornerRadius: 22, style: .nativeLiquidAccessory)
         .opacity(morph.miniBarOpacity)
         .allowsHitTesting(!morph.isPresenting)
+        .environment(\.colorScheme, contrastScheme)
+        .task(id: song.artworkURL) {
+            artworkLuminance = await ArtworkPaletteCache.shared.artworkLuminance(for: song.artworkURL)
+        }
     }
 }
 
@@ -994,7 +1072,20 @@ final class ClioImageCache {
         if url.isFileURL {
             return try? Data(contentsOf: url, options: .mappedIfSafe)
         }
-        guard let (data, _) = try? await session.data(from: url), !data.isEmpty else {
+        var req = URLRequest(url: url)
+        req.setValue(
+            "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148",
+            forHTTPHeaderField: "User-Agent"
+        )
+        // 网易云 / QQ 音乐 CDN 会校验 Referer，缺失时偶发返回 403 导致封面灰块。
+        if let host = url.host {
+            if host.hasSuffix("music.126.net") || host.hasSuffix("126.net") {
+                req.setValue("https://music.163.com/", forHTTPHeaderField: "Referer")
+            } else if host.hasSuffix("gtimg.cn") || host.hasSuffix("qq.com") {
+                req.setValue("https://y.qq.com/", forHTTPHeaderField: "Referer")
+            }
+        }
+        guard let (data, _) = try? await session.data(for: req), !data.isEmpty else {
             return nil
         }
         return data
@@ -1117,8 +1208,10 @@ struct ClioRemoteImage<Placeholder: View>: View {
                 Image(uiImage: img)
                     .resizable()
                     .aspectRatio(contentMode: contentMode)
+                    .transition(.opacity)
             } else {
                 placeholder()
+                    .transition(.opacity)
             }
         }
         .task(id: taskKey) {
@@ -1127,10 +1220,20 @@ struct ClioRemoteImage<Placeholder: View>: View {
             if ClioImageCache.shared.image(for: urlString, tier: tier) != nil {
                 return
             }
-            let fetched = await ClioImageCache.shared.load(urlString, tier: tier)
-            if !Task.isCancelled, let fetched {
-                loadedKey = taskKey
-                loadedImage = fetched
+            // 弱网 / CDN 偶发失败时最多重试两次；成功后淡入，避免灰块长时间停留。
+            for attempt in 0..<3 {
+                if attempt > 0 {
+                    try? await Task.sleep(nanoseconds: UInt64(attempt) * 600_000_000)
+                    guard !Task.isCancelled else { return }
+                }
+                if let fetched = await ClioImageCache.shared.load(urlString, tier: tier) {
+                    guard !Task.isCancelled else { return }
+                    withAnimation(.easeOut(duration: 0.18)) {
+                        loadedKey = taskKey
+                        loadedImage = fetched
+                    }
+                    return
+                }
             }
         }
     }

@@ -126,17 +126,12 @@ struct ClioWidgetPalette {
     let watermark: String
 
     static func palette(for raw: String, accentHex: String? = nil) -> ClioWidgetPalette {
-        // 「模糊」主题没有固定的主题色，跟随封面取色；颜色过暗时退回白色，保证逐字高亮清晰。
+        // 「模糊」主题在 App 内的歌词强调色恒为白色（LyricThemeSpec.blur.accent = .white）。
+        // 小组件此前误用了 App 全局强调色（默认蓝主题即 #007AFF），导致扫光与进度条变刺眼系统蓝。
         if raw == "模糊" {
-            let rawAccent = UInt32(accentHex ?? "", radix: 16) ?? 0
-            let r = Double((rawAccent >> 16) & 0xFF)
-            let g = Double((rawAccent >> 8) & 0xFF)
-            let b = Double(rawAccent & 0xFF)
-            let luma = 0.299 * r + 0.587 * g + 0.114 * b
-            let accent = luma < 64 ? 0xFFFFFF : rawAccent
             return ClioWidgetPalette(backgroundTop: 0x101318, backgroundBottom: 0x05060B,
-                                     ink: 0xFFFFFF, secondaryInk: 0xD8DEE9, accent: accent,
-                                     secondaryAccent: accent, glow: accent, effect: .none,
+                                     ink: 0xFFFFFF, secondaryInk: 0xD8DEE9, accent: 0xFFFFFF,
+                                     secondaryAccent: 0xFFFFFF, glow: 0xFFFFFF, effect: .none,
                                      typeFace: .standard, italicSub: false, heavy: true, watermark: "")
         }
         switch raw {

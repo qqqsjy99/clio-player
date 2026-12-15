@@ -59,6 +59,8 @@ enum ClioPlayerSurfaceSpace {
 /// 直接观察 AudioPlayerManager，确保 50ms 逐字进度与 isPlaying 状态 100% 实时响应
 private struct PlayerContentStage: View {
     @EnvironmentObject var appState: AppState
+    /// 播放页顶层 chrome（状态栏样式）共享给宿主，按封面亮度自适应。
+    @EnvironmentObject var playerChrome: PlayerChromeModel
     let song: Song
     @ObservedObject var audio: AudioPlayerManager
     let dismissAction: () -> Void
@@ -138,7 +140,15 @@ private struct PlayerContentStage: View {
             ZStack(alignment: .top) {
                 VStack(spacing: isLandscape ? 6 : 8) {
                     if !controlsHiddenByImmerse {
-                        topBar(song: song, settings: settings, isWide: isLandscape)
+                        topBar(
+                            song: song,
+                            settings: settings,
+                            isWide: isLandscape,
+                            onLightCover: playerOnLightCover(
+                                settings: settings,
+                                immersiveActive: showImmersiveCover
+                            )
+                        )
                             .contentShape(Rectangle())
                             .highPriorityGesture(headerDismissGesture)
                             .modifier(SurfaceContentRevealModifier(morph: morphModel))
@@ -172,7 +182,7 @@ private struct PlayerContentStage: View {
                             }
                             .frame(width: leftWidth)
 
-                            lyricsStage(settings: settings, isVisible: true)
+                            lyricsStage(settings: settings, isVisible: true, timelineActive: activeSheet == nil)
                                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                         }
                         .padding(.horizontal, 24)
@@ -189,6 +199,12 @@ private struct PlayerContentStage: View {
                 .frame(width: geo.size.width, height: geo.size.height)
             }
             .frame(width: geo.size.width, height: geo.size.height)
+            // 顶部 chrome（状态栏样式）跟随封面亮度：浅色封面用深色文字，深色封面保持浅色文字。
+            // 进入歌词页后背景变为深色模糊层，状态栏恢复浅色文字。
+            .onAppear { syncPlayerChrome(immersiveActive: showImmersiveCover) }
+            .onChange(of: showLyrics) { _ in syncPlayerChrome(immersiveActive: showImmersiveCover) }
+            .onChange(of: controlsHiddenByImmerse) { _ in syncPlayerChrome(immersiveActive: showImmersiveCover) }
+            .onChange(of: playerChrome.coverIsLight) { _ in syncPlayerChrome(immersiveActive: showImmersiveCover) }
             // 挂载在 .background(alignment: .topLeading) 中：绝不影响前景安全区排版与原点，
             // 同时以显式全出血尺寸铺满状态栏与底部 Home 条，彻底消除形变途中的顶部淡色割裂带与末帧突变。
             .background(alignment: .topLeading) {
@@ -199,10 +215,11 @@ private struct PlayerContentStage: View {
                             style: settings.playerBackground,
                             lyricTheme: settings.lyricTheme,
                             showLyrics: showLyrics,
-                            blurAmount: settings.playerBlurAmount
+                            blurAmount: settings.playerBlurAmount,
+                            backgroundPaused: activeSheet != nil
                         )
                         if settings.playerEffect != .none {
-                            WeatherParticleOverlay(effect: settings.playerEffect)
+                            WeatherParticleOverlay(effect: settings.playerEffect, isPaused: activeSheet != nil)
                                 .allowsHitTesting(false)
                         }
                     }
@@ -238,6 +255,14 @@ private struct PlayerContentStage: View {
         .statusBarHidden(false)
         .onChange(of: song.id) { _ in
             lyricOffsetMs = 0
+        }
+        .onChange(of: activeSheet) { sheet in
+            // 弹窗出现时取消自动沉浸计时，关闭后重新开始；避免弹窗期间底层控件布局变化。
+            if sheet != nil {
+                autoImmerseTask?.cancel()
+            } else if showLyrics {
+                scheduleAutoImmerse()
+            }
         }
         .onChange(of: showLyrics) { open in
             if appState.settings.keepScreenOnLyrics {
@@ -310,6 +335,21 @@ private struct PlayerContentStage: View {
         return geoInsets
     }
 
+    /// 顶部按钮是否应切换为深色前景：仅当沉浸式封面正铺在顶部且封面本身为浅色时。
+    /// 歌词页 / 收起态 / 普通深色背景均保持白色前景，避免误伤既有视觉。
+    private func playerOnLightCover(settings: AuraSettings, immersiveActive: Bool) -> Bool {
+        immersiveActive && !showLyrics && !controlsHiddenByImmerse && playerChrome.coverIsLight
+    }
+
+    /// 把状态栏明暗同步给宿主。浅色封面 + 沉浸式封面 → 深色文字（.light scheme）；
+    /// 其余情况（深色封面 / 歌词页 / 普通模式）→ 浅色文字（.dark scheme）。
+    private func syncPlayerChrome(immersiveActive: Bool) {
+        let onLight = immersiveActive && !showLyrics && !controlsHiddenByImmerse && playerChrome.coverIsLight
+        if playerChrome.statusBarScheme != (onLight ? .light : .dark) {
+            playerChrome.statusBarScheme = onLight ? .light : .dark
+        }
+    }
+
     private func triggerSafeDismiss() {
         guard !hasDismissed else { return }
         hasDismissed = true
@@ -320,7 +360,7 @@ private struct PlayerContentStage: View {
     private var headerDismissGesture: some Gesture {
         DragGesture(minimumDistance: 12, coordinateSpace: .global)
             .onChanged { value in
-                guard !hasDismissed else { return }
+                guard !hasDismissed, activeSheet == nil else { return }
                 let dx = value.translation.width
                 let dy = value.translation.height
                 if dy > abs(dx) && dy > 0 {
@@ -328,7 +368,7 @@ private struct PlayerContentStage: View {
                 }
             }
             .onEnded { value in
-                guard !hasDismissed else { return }
+                guard !hasDismissed, activeSheet == nil else { return }
                 let dx = value.translation.width
                 let dy = value.translation.height
                 let predicted = value.predictedEndTranslation.height
@@ -345,11 +385,11 @@ private struct PlayerContentStage: View {
 
     private func scheduleAutoImmerse() {
         autoImmerseTask?.cancel()
-        guard appState.settings.lyricAutoImmerse && showLyrics else { return }
+        guard appState.settings.lyricAutoImmerse && showLyrics && activeSheet == nil else { return }
         let delayNs = UInt64(max(2.0, appState.settings.lyricAutoImmerseSeconds) * 1_000_000_000)
         autoImmerseTask = Task {
             try? await Task.sleep(nanoseconds: delayNs)
-            guard !Task.isCancelled, showLyrics else { return }
+            guard !Task.isCancelled, showLyrics, activeSheet == nil else { return }
             await MainActor.run {
                 withAnimation(ClioSpring.snappy) {
                     controlsHiddenByImmerse = true
@@ -405,7 +445,7 @@ private struct PlayerContentStage: View {
     ) -> some Gesture {
         DragGesture(minimumDistance: 14, coordinateSpace: .global)
             .onChanged { value in
-                guard !hasDismissed else { return }
+                guard !hasDismissed, activeSheet == nil else { return }
                 let dx = value.translation.width
                 let dy = value.translation.height
                 if showLyrics {
@@ -424,7 +464,7 @@ private struct PlayerContentStage: View {
                 }
             }
             .onEnded { value in
-                guard !hasDismissed else { return }
+                guard !hasDismissed, activeSheet == nil else { return }
                 let dx = value.translation.width
                 let dy = value.translation.height
                 let predictedY = value.predictedEndTranslation.height
@@ -509,8 +549,15 @@ private struct PlayerContentStage: View {
 
         return ZStack(alignment: .topLeading) {
             // 1. 歌词舞台常驻视图树：切歌词时从下方 200pt 顺滑上推并淡入，关闭时向下推回
-            lyricsStage(settings: settings, isVisible: showLyrics)
-                .frame(width: colW, height: lyricsH)
+            // 底部预留 52pt 给悬浮「歌词设置」按钮：滚动列表的可点区域不再与按钮重叠，
+            // 杜绝滚动手势/歌词行抢走按钮点击（P1-3）。
+            lyricsStage(
+                settings: settings,
+                isVisible: showLyrics,
+                timelineActive: activeSheet == nil,
+                showsOptionsButton: false
+            )
+                .frame(width: colW, height: max(120, lyricsH - 52))
                 .offset(x: 0, y: lyricsTop + (showLyrics ? 0 : 200))
                 .opacity(showLyrics ? 1.0 : 0.0)
                 .allowsHitTesting(showLyrics)
@@ -601,7 +648,11 @@ private struct PlayerContentStage: View {
                     y: showLyrics ? smallY : bigY
                 )
                 .opacity(showHeroCover ? 1.0 : 0.0)
-                .allowsHitTesting(showHeroCover)
+                // 歌词态封面被 scaleEffect 缩到左上角 52pt，但 SwiftUI 的手势命中区域
+                // 仍按未缩放的原始 336pt 方框计算，会盖住上半屏歌词、把点击定位吞成「退出歌词」。
+                // 歌词态禁用这块大热区，改由下方独立的小缩略图热区承接退出 / 下滑手势。
+                // 注意：.allowsHitTesting 必须挂在手势链最外层（.contentShape/.onTapGesture/.gesture 之后），
+                // 否则外层手势仍会参与命中测试，继续拦截歌词区点击（P1-2）。
                 .contentShape(Rectangle())
                 .animation(springAnim, value: showLyrics)
                 .onTapGesture {
@@ -615,6 +666,28 @@ private struct PlayerContentStage: View {
                     settings: settings,
                     springAnim: springAnim
                 ))
+                .allowsHitTesting(showHeroCover && !showLyrics)
+                .accessibilityHidden(showLyrics)
+            }
+
+            // 3b. 歌词态左上角缩略封面的独立小热区：只占 52pt，点击退出歌词、
+            // 下滑收起播放页；歌词文字区（其余整块）完全交还给 ImmersiveLyricsView 定位。
+            if showLyrics && !controlsHiddenByImmerse {
+                Color.clear
+                    .frame(width: smallSize, height: smallSize)
+                    .contentShape(Rectangle())
+                    .offset(x: smallX, y: smallY)
+                    .onTapGesture {
+                        withAnimation(springAnim) { showLyrics = false }
+                    }
+                    .gesture(coverStageDragGesture(
+                        isSquareHero: isSquareHero,
+                        isImmersive: false,
+                        settings: settings,
+                        springAnim: springAnim
+                    ))
+                    .accessibilityLabel("收起歌词")
+                    .accessibilityAddTraits(.isButton)
             }
 
             // 4. 常驻唯一歌名 / 歌手 / 收藏行：与封面同步连续上推到缩小封面右侧！
@@ -683,8 +756,19 @@ private struct PlayerContentStage: View {
                 .frame(maxHeight: .infinity, alignment: .bottom)
                 .modifier(SurfaceContentRevealModifier(morph: morph))
             }
+
         }
         .frame(width: colW, height: stageH)
+        // 6. 歌词设置按钮：挂到整个舞台最外层的 overlay（位于所有叠层与滚动手势之上），
+        // 避免被歌词 ScrollView / 底部控制区吞掉点击（P1-3）。
+        .overlay(alignment: .topTrailing) {
+            if showLyrics && !controlsHiddenByImmerse {
+                lyricsOptionsButton
+                    .padding(.top, lyricsTop + lyricsH - 48)
+                    .padding(.trailing, 20)
+                    .transition(.opacity)
+            }
+        }
         .surfaceRestingAnchor(
             spaceName: ClioPlayerSurfaceSpace.name,
             frame: $stageOriginInSurface,
@@ -761,10 +845,19 @@ private struct PlayerContentStage: View {
     }
 
     // MARK: - 顶部栏（横竖屏均保留下拉手势条，随时可下滑收起播放页）
-    private func topBar(song: Song, settings: AuraSettings, isWide: Bool) -> some View {
-        VStack(spacing: isWide ? 4 : 8) {
+    private func topBar(song: Song, settings: AuraSettings, isWide: Bool, onLightCover: Bool) -> some View {
+        // 白底封面下白色按钮会完全融进背景：按封面亮度统一切换前景色，
+        // 深色封面保持原白色样式，浅色封面改用深色前景 + 淡黑玻璃底。
+        let primaryInk = onLightCover ? Color.black.opacity(0.82) : Color.white.opacity(0.90)
+        let secondaryInk = onLightCover ? Color.black.opacity(0.74) : Color.white.opacity(0.86)
+        let tertiaryInk = onLightCover ? Color.black.opacity(0.60) : Color.white.opacity(0.75)
+        let chromeFill = onLightCover ? Color.black.opacity(0.08) : Color.white.opacity(0.12)
+        let pillFill = onLightCover ? Color.black.opacity(0.08) : Color.white.opacity(0.14)
+        let grabberFill = onLightCover ? Color.black.opacity(0.26) : Color.white.opacity(0.38)
+
+        return VStack(spacing: isWide ? 4 : 8) {
             Capsule()
-                .fill(Color.white.opacity(0.38))
+                .fill(grabberFill)
                 .frame(width: 40, height: 5)
                 .padding(.top, isWide ? 6 : 10)
 
@@ -774,9 +867,9 @@ private struct PlayerContentStage: View {
                 } label: {
                     Image(systemName: "chevron.down")
                         .font(.title3.weight(.semibold))
-                        .foregroundStyle(.white.opacity(0.90))
+                        .foregroundStyle(primaryInk)
                         .frame(width: 38, height: 38)
-                        .background(Color.white.opacity(0.12), in: Circle())
+                        .background(chromeFill, in: Circle())
                 }
                 .buttonStyle(ClioPressScaleButtonStyle())
 
@@ -785,17 +878,17 @@ private struct PlayerContentStage: View {
                 HStack(spacing: 6) {
                     Text(song.provider.displayName)
                         .font(.caption.weight(.semibold))
-                        .foregroundStyle(.white.opacity(0.86))
+                        .foregroundStyle(secondaryInk)
                     if abs(settings.playbackSpeed - 1.0) > 0.01 {
                         Text(String(format: "· %.2gx", settings.playbackSpeed))
                             .font(.caption2.weight(.semibold))
-                            .foregroundStyle(.white.opacity(0.75))
+                            .foregroundStyle(tertiaryInk)
                     }
-                    SleepTimerTopPill(sleepTimer: appState.sleepTimer)
+                    SleepTimerTopPill(sleepTimer: appState.sleepTimer, onLightCover: onLightCover)
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 5)
-                .background(Color.white.opacity(0.14), in: Capsule())
+                .background(pillFill, in: Capsule())
 
                 Spacer()
 
@@ -804,9 +897,9 @@ private struct PlayerContentStage: View {
                 } label: {
                     Image(systemName: "ellipsis")
                         .font(.title3.weight(.semibold))
-                        .foregroundStyle(.white.opacity(0.90))
+                        .foregroundStyle(primaryInk)
                         .frame(width: 38, height: 38)
-                        .background(Color.white.opacity(0.12), in: Circle())
+                        .background(chromeFill, in: Circle())
                 }
                 .buttonStyle(ClioPressScaleButtonStyle())
             }
@@ -872,7 +965,12 @@ private struct PlayerContentStage: View {
     }
 
     // MARK: - 逐字歌词舞台 + 右下角悬浮玻璃歌词选项菜单
-    private func lyricsStage(settings: AuraSettings, isVisible: Bool) -> some View {
+    private func lyricsStage(
+        settings: AuraSettings,
+        isVisible: Bool,
+        timelineActive: Bool = true,
+        showsOptionsButton: Bool = true
+    ) -> some View {
         ZStack(alignment: .bottomTrailing) {
             ImmersiveLyricsView(
                 lyrics: appState.lyrics,
@@ -880,6 +978,7 @@ private struct PlayerContentStage: View {
                 lyricOffsetMs: lyricOffsetMs,
                 isPlaying: audio.isPlaying,
                 isVisible: isVisible,
+                timelineActive: timelineActive,
                 liveTimeMs: { max(0, audio.livePlaybackTimeMs() + lyricOffsetMs) },
                 immersiveBlur: settings.immersiveLyrics,
                 showTranslation: settings.showLyricTranslation,
@@ -896,25 +995,31 @@ private struct PlayerContentStage: View {
                 }
             )
 
-            if !controlsHiddenByImmerse {
-                Button {
-                    activeSheet = .lyricsOptions
-                } label: {
-                    Image(systemName: "slider.horizontal.3")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.white.opacity(0.92))
-                        .frame(width: 38, height: 38)
-                        .background(Color.white.opacity(0.16), in: Circle())
-                        .overlay(Circle().strokeBorder(Color.white.opacity(0.38), lineWidth: 0.7))
-                }
-                .buttonStyle(ClioPressScaleButtonStyle(scale: 0.92))
-                .accessibilityLabel("歌词设置")
-                .padding(.trailing, 20)
-                .padding(.bottom, 10)
-                .transition(.opacity)
+            if showsOptionsButton && !controlsHiddenByImmerse {
+                lyricsOptionsButton
+                    .padding(.trailing, 20)
+                    .padding(.bottom, 10)
+                    .transition(.opacity)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    /// 歌词设置按钮。竖屏时悬浮在歌词舞台右下角，歌词滚动列表底部已预留避让空间（P1-3）。
+    private var lyricsOptionsButton: some View {
+        Button {
+            activeSheet = .lyricsOptions
+        } label: {
+            Image(systemName: "slider.horizontal.3")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.white.opacity(0.92))
+                .frame(width: 38, height: 38)
+                .background(Color.white.opacity(0.16), in: Circle())
+                .overlay(Circle().strokeBorder(Color.white.opacity(0.38), lineWidth: 0.7))
+                .contentShape(Circle())
+        }
+        .buttonStyle(ClioPressScaleButtonStyle(scale: 0.92))
+        .accessibilityLabel("歌词设置")
     }
 
     // MARK: - 标题 + 歌手 + 红心
@@ -1310,7 +1415,8 @@ private struct PlayerContentStage: View {
         style: PlayerBackgroundStyle,
         lyricTheme: LyricThemeStyle,
         showLyrics: Bool,
-        blurAmount: Double
+        blurAmount: Double,
+        backgroundPaused: Bool = false
     ) -> some View {
         ZStack {
             switch style {
@@ -1319,14 +1425,14 @@ private struct PlayerContentStage: View {
                     artworkURL: song.artworkURL,
                     blurScale: blurAmount,
                     showArtworkBlurBase: false,
-                    isPaused: !audio.isPlaying
+                    isPaused: !audio.isPlaying || backgroundPaused
                 )
             case .fluidBlur:
                 FluidArtworkBackground(
                     artworkURL: song.artworkURL,
                     blurScale: blurAmount,
                     showArtworkBlurBase: true,
-                    isPaused: !audio.isPlaying
+                    isPaused: !audio.isPlaying || backgroundPaused
                 )
             case .blur:
                 ZStack {
@@ -1419,7 +1525,7 @@ private struct PlayerContentStage: View {
             }
 
             if showLyrics && lyricTheme != .blur {
-                ClioLyricThemeBackdrop(theme: lyricTheme, isPlaying: audio.isPlaying)
+                ClioLyricThemeBackdrop(theme: lyricTheme, isPlaying: audio.isPlaying && !backgroundPaused)
                     .allowsHitTesting(false)
             }
         }
@@ -1457,12 +1563,13 @@ struct TokyoSkylineSilhouette: View {
 /// 顶部状态胶囊内的独立定时关闭叶子视图（避免每秒倒计时触发整个播放页重绘）。
 private struct SleepTimerTopPill: View {
     @ObservedObject var sleepTimer: SleepTimerState
+    var onLightCover: Bool = false
 
     var body: some View {
         if sleepTimer.remainingSeconds > 0 {
             Text("· \(sleepTimer.remainingSeconds / 60)m")
                 .font(.caption2.weight(.semibold))
-                .foregroundStyle(.white.opacity(0.75))
+                .foregroundStyle(onLightCover ? Color.black.opacity(0.60) : Color.white.opacity(0.75))
         }
     }
 }
@@ -1542,9 +1649,10 @@ struct AirPlayRoutePickerButton: UIViewRepresentable {
 /// 30fps 降雪 / 降雨粒子特效层（降低 ProMotion 设备全屏 Canvas 过绘开销）
 struct WeatherParticleOverlay: View {
     let effect: PlayerEffectStyle
+    var isPaused: Bool = false
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { timeline in
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: isPaused)) { timeline in
             Canvas { context, size in
                 let t = timeline.date.timeIntervalSinceReferenceDate
                 let count = effect == .snow ? 42 : 55
@@ -1722,6 +1830,7 @@ struct PlayerActionsSheet: View {
     @State private var showPlaylistPicker = false
     @State private var showAudioInfo = false
     @State private var showTagEditor = false
+    @State private var showComments = false
     @State private var switchingSource = false
     @State private var collectionTarget: CollectionSheetTarget?
     @State private var toastText: String?
@@ -1754,6 +1863,7 @@ struct PlayerActionsSheet: View {
                                 quickActionsSection(accent: accent)
                                 toastSection(accent: accent)
                                 sourceSection(accent: accent)
+                                communitySection(accent: accent)
                             }
                             .frame(maxWidth: .infinity, alignment: .top)
 
@@ -1770,6 +1880,7 @@ struct PlayerActionsSheet: View {
                             quickActionsSection(accent: accent)
                             toastSection(accent: accent)
                             sourceSection(accent: accent)
+                            communitySection(accent: accent)
                             playbackSection(accent: accent)
                             detailsSection(accent: accent)
                             destructiveSection(accent: accent)
@@ -1791,6 +1902,10 @@ struct PlayerActionsSheet: View {
         }
         .sheet(isPresented: $showAudioInfo) {
             AudioInfoSheet(song: song, audio: audio)
+                .environmentObject(appState)
+        }
+        .sheet(isPresented: $showComments) {
+            SongCommentsSheet(song: song)
                 .environmentObject(appState)
         }
         .sheet(item: $collectionTarget) { target in
@@ -1899,6 +2014,21 @@ struct PlayerActionsSheet: View {
             UIPasteboard.general.string = "\(song.title) - \(song.artist)"
             ClioHaptics.light()
             showToast("已复制：\(song.title) - \(song.artist)")
+        }
+    }
+
+    @ViewBuilder
+    private func communitySection(accent: Color) -> some View {
+        // 歌曲评论入口（P1-7）：只读热门 + 最新评论，按网易云接口分页。
+        ClioSheetCardGroup(title: "社区") {
+            ClioSheetActionRow(
+                icon: "text.bubble",
+                title: "歌曲评论",
+                subtitle: "查看网易云热门评论与最新评论",
+                tint: accent,
+                showChevron: true,
+                action: { showComments = true }
+            )
         }
     }
 
@@ -2224,6 +2354,9 @@ struct ImmersiveLyricsView: View {
     let isPlaying: Bool
     /// 歌词舞台是否可见：未进入歌词页时暂停逐字动画，避免后台空转 120fps。
     let isVisible: Bool
+    /// 是否有半屏弹窗覆盖在播放页上。弹窗交互式下拉期间必须冻结 60fps `TimelineView`
+    /// 与 20Hz 行切换 / 自动滚动，否则 SwiftUI 6.2 会在 sheet 拖拽与底层持续重排之间死锁。
+    var timelineActive: Bool = true
     let liveTimeMs: () -> Int64
     let immersiveBlur: Bool
     let showTranslation: Bool
@@ -2286,8 +2419,8 @@ struct ImmersiveLyricsView: View {
                                 if isActive {
                                     // 始终用同一 TimelineView 结构（60fps 节流兼顾丝滑逐字与低 CPU 占比），
                                     // 暂停或不可见时时钟自动停转。
-                                    TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: !(isPlaying && isVisible))) { timeline in
-                                        let nowMs = (isPlaying && isVisible) ? liveTimeMs() : pausedNowMs
+                                    TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: !(isPlaying && isVisible && timelineActive))) { timeline in
+                                        let nowMs = (isPlaying && isVisible && timelineActive) ? liveTimeMs() : pausedNowMs
                                         let phase = timeline.date.timeIntervalSinceReferenceDate
                                         activeLineView(line: line, nowMs: nowMs)
                                             .rotation3DEffect(
@@ -2373,12 +2506,21 @@ struct ImmersiveLyricsView: View {
                 // 20Hz 进度只在「当前行改变」或「暂停拖动」时才更新 UI，
                 // 播放中由逐字 TimelineView 自己按帧采样，避免整段 ForEach 高频重建。
                 .onReceive(clock.$timeMs.removeDuplicates()) { t in
+                    // 半屏弹窗展示期间彻底停止底层歌词状态更新与自动滚动：
+                    // 这是 P0「队列弹窗下拉卡死」的根因之一（sheet 交互式关闭 + 底层持续 scrollTo 死锁）。
+                    guard timelineActive else { return }
                     if !isPlaying {
                         let newPaused = max(0, t + lyricOffsetMs)
                         if newPaused != pausedNowMs { pausedNowMs = newPaused }
                     }
                     let idx = resolvedActiveIndex()
                     if idx != activeIndex { activeIndex = idx }
+                }
+                .onChange(of: timelineActive) { active in
+                    // 弹窗出现瞬间把逐字扫光冻结在当前真实进度，避免回跳到旧 pausedNowMs。
+                    if !active {
+                        pausedNowMs = max(0, clock.timeMs + lyricOffsetMs)
+                    }
                 }
                 .onChange(of: isPlaying) { playing in
                     if !playing {
@@ -3448,12 +3590,17 @@ struct ImmersiveMorphCoverView: View {
         .frame(width: w, height: h, alignment: .top)
         .clipShape(RoundedRectangle(cornerRadius: coverRadius, style: .continuous))
         .mask {
+            // 底部羽化：白底专辑封面（如「?」的黑白人群边框）在封面下缘会留下一条
+            // 清晰水平硬切缝。把羽化起点提前、并让 0.86~0.92 区间更快收敛到接近 0，
+            // 用更长的连续渐变把封面内容（含其自带硬边）柔和融入背景。
+            // 几何、圆角、顶部过渡模糊与 p=0/1 端点均保持不变。
             LinearGradient(
                 stops: [
                     .init(color: .white, location: 0.00),
-                    .init(color: .white, location: 0.56),
-                    .init(color: .white.opacity(Double(clioLerp(1.0, 0.72, feather))), location: 0.74),
-                    .init(color: .white.opacity(Double(clioLerp(1.0, 0.24, feather))), location: 0.89),
+                    .init(color: .white, location: 0.46),
+                    .init(color: .white.opacity(Double(clioLerp(1.0, 0.60, feather))), location: 0.64),
+                    .init(color: .white.opacity(Double(clioLerp(1.0, 0.20, feather))), location: 0.80),
+                    .init(color: .white.opacity(Double(clioLerp(1.0, 0.04, feather))), location: 0.92),
                     .init(color: .white.opacity(Double(clioLerp(1.0, 0.00, feather))), location: 1.00)
                 ],
                 startPoint: .top,

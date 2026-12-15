@@ -398,12 +398,24 @@ struct ClioLandscapeSidebar: View {
 
 struct ClioMiniPlayerBar: View {
     @EnvironmentObject var appState: AppState
+    @Environment(\.colorScheme) private var inheritedColorScheme
     let audio: AudioPlayerManager
     let song: Song
     @ObservedObject var morph: PlayerMorphModel
     let onExpand: () -> Void
 
     @State private var dragX: CGFloat = 0
+    @State private var artworkLuminance: Double?
+
+    /// 与原生液态玻璃配件一致：按当前封面亮度切换局部配色，保证迷你条文字对比度。
+    private var contrastScheme: ColorScheme {
+        guard let artworkLuminance else { return inheritedColorScheme }
+        return artworkLuminance > 0.56 ? .light : .dark
+    }
+
+    private var contrastScrim: Color {
+        contrastScheme == .light ? Color.white.opacity(0.68) : Color.black.opacity(0.58)
+    }
 
     var body: some View {
         let previewForward = dragX < -10
@@ -507,6 +519,7 @@ struct ClioMiniPlayerBar: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
+        .background(contrastScrim, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
         .clioLiquidGlass(
             RoundedRectangle(cornerRadius: 26, style: .continuous),
             config: mat,
@@ -519,5 +532,9 @@ struct ClioMiniPlayerBar: View {
         .padding(.horizontal, 18)
         .opacity(morph.miniBarOpacity)
         .allowsHitTesting(!morph.isPresenting)
+        .environment(\.colorScheme, contrastScheme)
+        .task(id: song.artworkURL) {
+            artworkLuminance = await ArtworkPaletteCache.shared.artworkLuminance(for: song.artworkURL)
+        }
     }
 }

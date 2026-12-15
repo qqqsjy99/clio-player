@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 // MARK: - 横屏 / 宽屏统一判定
 //
@@ -19,6 +20,14 @@ enum ClioAdaptive {
             return hasMiniPlayer ? 96 : 16
         }
         return hasMiniPlayer ? 156 : 96
+    }
+
+    /// 当前窗口顶部安全区高度（状态栏 / 灵动岛）。用于首页顶部渐变遮罩定位。
+    static var windowTopSafeAreaInset: CGFloat {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let window = scenes.flatMap { $0.windows }.first { $0.isKeyWindow }
+            ?? scenes.first?.windows.first
+        return window?.safeAreaInsets.top ?? 47
     }
 }
 
