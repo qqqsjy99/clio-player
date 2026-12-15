@@ -77,7 +77,6 @@ private struct PlayerContentStage: View {
     @State private var hasDismissed = false
     @State private var coverDragX: CGFloat = 0
     @State private var copiedLyricTip: String?
-    @State private var optionsTapCount = 0
     @State private var controlsHiddenByImmerse = false
     @State private var autoImmerseTask: Task<Void, Never>?
     @State private var lyricOffsetMs: Int64 = 0
@@ -550,13 +549,15 @@ private struct PlayerContentStage: View {
 
         return ZStack(alignment: .topLeading) {
             // 1. 歌词舞台常驻视图树：切歌词时从下方 200pt 顺滑上推并淡入，关闭时向下推回
+            // 底部预留 52pt 给悬浮「歌词设置」按钮：滚动列表的可点区域不再与按钮重叠，
+            // 杜绝滚动手势/歌词行抢走按钮点击（P1-3）。
             lyricsStage(
                 settings: settings,
                 isVisible: showLyrics,
                 timelineActive: activeSheet == nil,
                 showsOptionsButton: false
             )
-                .frame(width: colW, height: lyricsH)
+                .frame(width: colW, height: max(120, lyricsH - 52))
                 .offset(x: 0, y: lyricsTop + (showLyrics ? 0 : 200))
                 .opacity(showLyrics ? 1.0 : 0.0)
                 .allowsHitTesting(showLyrics)
@@ -1004,11 +1005,9 @@ private struct PlayerContentStage: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    /// 歌词设置按钮。竖屏时提升为 `portraitContinuousStage` 最顶层的独立热区，
-    /// 避免被 Hero 封面 / 底部控制区等上层叠层吞掉点击（P1-3）。
+    /// 歌词设置按钮。竖屏时悬浮在歌词舞台右下角，歌词滚动列表底部已预留避让空间（P1-3）。
     private var lyricsOptionsButton: some View {
         Button {
-            optionsTapCount += 1
             activeSheet = .lyricsOptions
         } label: {
             Image(systemName: "slider.horizontal.3")
@@ -1021,7 +1020,6 @@ private struct PlayerContentStage: View {
         }
         .buttonStyle(ClioPressScaleButtonStyle(scale: 0.92))
         .accessibilityLabel("歌词设置")
-        .accessibilityValue("\(optionsTapCount)")
     }
 
     // MARK: - 标题 + 歌手 + 红心
