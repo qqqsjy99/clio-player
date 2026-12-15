@@ -414,7 +414,7 @@ struct ClioMiniPlayerBar: View {
     }
 
     private var contrastScrim: Color {
-        contrastScheme == .light ? Color.white.opacity(0.46) : Color.black.opacity(0.36)
+        contrastScheme == .light ? Color.white.opacity(0.68) : Color.black.opacity(0.58)
     }
 
     var body: some View {

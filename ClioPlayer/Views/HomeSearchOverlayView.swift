@@ -495,10 +495,13 @@ struct NativeSearchTabView: View {
                                     actionSong = song
                                 } label: {
                                     Image(systemName: "ellipsis")
+                                        .font(.subheadline.weight(.semibold))
                                         .foregroundStyle(.secondary)
-                                        .frame(width: 30, height: 30)
+                                        .frame(width: 38, height: 38)
+                                        .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
+                                .accessibilityLabel("歌曲操作")
                             }
                             .listRowSeparator(.hidden)
                         }

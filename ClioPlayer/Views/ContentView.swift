@@ -358,7 +358,7 @@ private struct NativeAppleMusicAccessoryBar: View {
 
     /// 与配色方案同向的轻量底色：即使玻璃后方是任意彩色封面，文字仍有稳定对比度。
     private var contrastScrim: Color {
-        contrastScheme == .light ? Color.white.opacity(0.52) : Color.black.opacity(0.38)
+        contrastScheme == .light ? Color.white.opacity(0.68) : Color.black.opacity(0.58)
     }
 
     var body: some View {
