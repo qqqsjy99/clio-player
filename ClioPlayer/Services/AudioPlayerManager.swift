@@ -121,8 +121,9 @@ final class AudioPlayerManager: ObservableObject {
         activeQuality = quality
         activeSongId = song.id
         if durationSongId != song.id {
-            // 极端情况下（如直接 playURL 未经过 prepare）仍以新 item 的真实时长为准。
+            // 极端情况下（如直接 playURL 未经过 prepare）先丢弃上一首时长归属，改等新 item 真实时长。
             durationSongId = song.id
+            durationMs = max(0, song.durationMs)
         }
         currentTrackDetails = nil
 
@@ -462,13 +463,17 @@ final class AudioPlayerManager: ObservableObject {
         timeObserver = player.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self] time in
             MainActor.assumeIsolated {
                 guard let self else { return }
+                // 切歌解析直链期间 prepareForNewTrack 已清空 activeURL，但播放器里仍是上一首 item；
+                // 忽略空窗期内旧 item 的位置/时长回调，避免把上一首总时长/进度归属到新歌。
+                let hasActiveItem = self.activeURL != nil
                 let ms = Int64(max(0, time.seconds * 1000))
-                if ms != self.currentTimeMs {
+                if hasActiveItem && ms != self.currentTimeMs {
                     self.currentTimeMs = ms
                     // 高频位置走独立 clock，避免触发 AudioPlayerManager 全量 objectWillChange
                     self.clock.timeMs = ms
                 }
-                if let dur = self.player.currentItem?.duration.seconds, dur.isFinite, dur > 0 {
+                if hasActiveItem,
+                   let dur = self.player.currentItem?.duration.seconds, dur.isFinite, dur > 0 {
                     let durMs = Int64(dur * 1000)
                     // 仅在时长真正变化时写入 @Published，避免无谓刷新整页。
                     // 播放器真实时长可能晚于元数据到达，归属标记保证它不会被算到别的歌上。

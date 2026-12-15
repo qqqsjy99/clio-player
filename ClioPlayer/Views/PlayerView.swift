@@ -3590,18 +3590,20 @@ struct ImmersiveMorphCoverView: View {
         .frame(width: w, height: h, alignment: .top)
         .clipShape(RoundedRectangle(cornerRadius: coverRadius, style: .continuous))
         .mask {
-            // 底部羽化：白底专辑封面（如「?」的黑白人群边框）在封面下缘会留下一条
-            // 清晰水平硬切缝。把羽化起点提前、并让 0.86~0.92 区间更快收敛到接近 0，
-            // 用更长的连续渐变把封面内容（含其自带硬边）柔和融入背景。
+            // 底部羽化：白底专辑封面（如「?」）自带一圈约 9% 高的黑白人群边框，
+            // 白底与深色边框在封面高度 91% 处形成硬边；旧曲线在该处仍残留约 0.04~0.20
+            // 的 alpha，因此把封面自身硬边透成一条水平切缝（并非视图底边/背景接缝）。
+            // 把羽化终点提前到 0.88（位于素材硬边 0.91 之上），并保持长连续渐变，
+            // 让封面内容在自带边框出现前已完全融入背景；p=0 时所有停靠点仍为白色 100% 实心，
             // 几何、圆角、顶部过渡模糊与 p=0/1 端点均保持不变。
             LinearGradient(
                 stops: [
                     .init(color: .white, location: 0.00),
-                    .init(color: .white, location: 0.46),
-                    .init(color: .white.opacity(Double(clioLerp(1.0, 0.60, feather))), location: 0.64),
-                    .init(color: .white.opacity(Double(clioLerp(1.0, 0.20, feather))), location: 0.80),
-                    .init(color: .white.opacity(Double(clioLerp(1.0, 0.04, feather))), location: 0.92),
-                    .init(color: .white.opacity(Double(clioLerp(1.0, 0.00, feather))), location: 1.00)
+                    .init(color: .white, location: 0.44),
+                    .init(color: .white.opacity(Double(clioLerp(1.0, 0.62, feather))), location: 0.62),
+                    .init(color: .white.opacity(Double(clioLerp(1.0, 0.24, feather))), location: 0.76),
+                    .init(color: .white.opacity(Double(clioLerp(1.0, 0.05, feather))), location: 0.84),
+                    .init(color: .white.opacity(Double(clioLerp(1.0, 0.00, feather))), location: 0.88)
                 ],
                 startPoint: .top,
                 endPoint: .bottom
