@@ -3,8 +3,9 @@ package btm.m.auraplayer.ui.player
 
 import android.animation.ValueAnimator
 import androidx.compose.animation.core.AnimationSpec
+import androidx.compose.animation.core.FloatAnimationSpec
+import androidx.compose.animation.core.FloatSpringSpec
 import androidx.compose.animation.core.animate
-import androidx.compose.animation.core.spring
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -15,7 +16,11 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlin.math.PI
+import kotlin.math.atan2
+import kotlin.math.ceil
 import kotlin.math.exp
+import kotlin.math.sqrt
 
 internal fun playerDragProgress(progress: Float, deltaY: Float, travel: Float): Float =
     // Allow a regrab to unwind an existing overshoot. At an anchor, reverse immediately.
@@ -43,8 +48,41 @@ internal fun playerDragOpens(
 internal fun playerOvershoot(distance: Float): Float =
     .875f * (1f - exp(-distance.coerceAtLeast(0f) / .048f))
 
-internal fun playerSwipeSpring(): AnimationSpec<Float> =
-    spring(dampingRatio = .61f, stiffness = 255f, visibilityThreshold = .0005f)
+private const val SwipeDamping = .61f
+private const val SwipeStiffness = 255f
+private const val SwipeVisibilityThreshold = .0005f
+private const val NanosPerMillisecond = 1_000_000L
+
+internal fun playerSwipeSpring(): FloatAnimationSpec =
+    FloatSpringSpec(SwipeDamping, SwipeStiffness, SwipeVisibilityThreshold)
+
+internal fun playerFullCollapseSpring(start: Float, releaseVelocity: Float): FloatAnimationSpec {
+    val approach = playerSwipeSpring()
+    val recoil = FloatSpringSpec(.68f, 560f, SwipeVisibilityThreshold)
+    if (start <= 0f && releaseVelocity <= 0f) return recoil
+
+    // First crossing of zero for the approach spring. Compose springs sample in whole milliseconds.
+    val naturalFrequency = sqrt(SwipeStiffness.toDouble())
+    val decay = SwipeDamping * naturalFrequency
+    val oscillation = sqrt(SwipeStiffness - decay * decay)
+    val phase = atan2(releaseVelocity + decay * start, oscillation * start)
+    val joinNanos = ceil((PI / 2 + phase) * 1000 / oscillation).toLong() * NanosPerMillisecond
+    val joinValue = approach.getValueFromNanos(joinNanos, start, 0f, releaseVelocity)
+    val joinVelocity = approach.getVelocityFromNanos(joinNanos, start, 0f, releaseVelocity)
+
+    return object : FloatAnimationSpec {
+        override fun getValueFromNanos(playTimeNanos: Long, initialValue: Float, targetValue: Float, initialVelocity: Float): Float =
+            if (playTimeNanos < joinNanos) approach.getValueFromNanos(playTimeNanos, initialValue, targetValue, initialVelocity)
+            else recoil.getValueFromNanos(playTimeNanos - joinNanos, joinValue, targetValue, joinVelocity)
+
+        override fun getVelocityFromNanos(playTimeNanos: Long, initialValue: Float, targetValue: Float, initialVelocity: Float): Float =
+            if (playTimeNanos < joinNanos) approach.getVelocityFromNanos(playTimeNanos, initialValue, targetValue, initialVelocity)
+            else recoil.getVelocityFromNanos(playTimeNanos - joinNanos, joinValue, targetValue, joinVelocity)
+
+        override fun getDurationNanos(initialValue: Float, targetValue: Float, initialVelocity: Float): Long =
+            joinNanos + recoil.getDurationNanos(joinValue, targetValue, joinVelocity)
+    }
+}
 
 @Stable
 internal class PlayerExpansionMotion(private val scope: CoroutineScope, open: Boolean) {
@@ -58,10 +96,12 @@ internal class PlayerExpansionMotion(private val scope: CoroutineScope, open: Bo
     private var animation: Job? = null
     private var velocity = 0f
     private var anchorOpen = open
+    private var dragStartedAtFull = false
     private var travel = 1f
 
     fun beginDrag(open: Boolean, travelPx: Float) {
         anchorOpen = destination ?: open
+        dragStartedAtFull = open && destination == null && position == 1f
         travel = travelPx
         stop()
         dragging = true
@@ -77,7 +117,9 @@ internal class PlayerExpansionMotion(private val scope: CoroutineScope, open: Bo
             playerDragOpens(anchorOpen, progress, travel / density, height, velocityY / density, distanceY / density)
         } else anchorOpen
         val releaseVelocity = if (released) (-velocityY / travel).coerceIn(-3.4f, 3.4f) else 0f
-        settle(target, playerSwipeSpring(), releaseVelocity) { onFinish(target) }
+        val spec = if (released && dragStartedAtFull && !target) playerFullCollapseSpring(position, releaseVelocity)
+        else playerSwipeSpring()
+        settle(target, spec, releaseVelocity) { onFinish(target) }
     }
 
     fun snapTo(progress: Float) {

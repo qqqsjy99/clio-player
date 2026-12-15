@@ -57,4 +57,25 @@ class PlayerExpansionMotionTest {
         assertEquals(0f, playerOvershoot(0f), 0f)
         assertTrue(playerOvershoot(.06f) in .1f..1f)
     }
+
+    @Test fun fullCollapsePreservesApproachAndReachesAnEarlierSmallerRebound() {
+        val start = .43f
+        val releaseVelocity = -.65f
+        val original = playerSwipeSpring()
+        val adjusted = playerFullCollapseSpring(start, releaseVelocity)
+        val times = 0L..450L
+        val baseline = times.map { original.getValueFromNanos(it * 1_000_000L, start, 0f, releaseVelocity) }
+        val candidate = times.map { adjusted.getValueFromNanos(it * 1_000_000L, start, 0f, releaseVelocity) }
+        val arrival = baseline.indexOfFirst { it <= 0f }
+        assertEquals(arrival, candidate.indexOfFirst { it <= 0f })
+        assertEquals(baseline.take(arrival + 1), candidate.take(arrival + 1))
+        val arrivalNanos = arrival * 1_000_000L
+        assertEquals(original.getVelocityFromNanos(arrivalNanos, start, 0f, releaseVelocity),
+            adjusted.getVelocityFromNanos(arrivalNanos, start, 0f, releaseVelocity), .0001f)
+        val oldPeak = baseline.indices.minBy { baseline[it] }
+        val newPeak = candidate.indices.minBy { candidate[it] }
+        assertTrue(oldPeak - newPeak >= 15)
+        assertTrue(candidate[newPeak] / baseline[oldPeak] in 0.45f..0.8f)
+        assertTrue(adjusted.getDurationNanos(start, 0f, releaseVelocity) < original.getDurationNanos(start, 0f, releaseVelocity))
+    }
 }
