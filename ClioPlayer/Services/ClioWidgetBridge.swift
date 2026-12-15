@@ -65,7 +65,12 @@ final class ClioWidgetBridge {
         started = true
         self.appState = appState
 
+        // @Published 在 willSet 阶段同步派发：若在 sink 内立刻读取 appState 的属性，
+        // 读到的还是旧值（切歌瞬间甚至拿到空的 currentSong / 旧歌词 / 旧时长 / 旧播放态），
+        // 会把空快照或错歌快照落盘并触发一次空占位重载。统一切到主队列下一轮执行，
+        // 保证读取到的都是赋值完成后的稳定状态。
         appState.$lyrics
+            .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.handleLyricsChanged() }
             .store(in: &cancellables)
 
@@ -80,11 +85,13 @@ final class ClioWidgetBridge {
                 return queue[index].id
             }
             .removeDuplicates()
+            .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.handleTrackChanged() }
             .store(in: &cancellables)
 
         appState.audio.$isPlaying
             .removeDuplicates()
+            .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.handlePlayStateChanged() }
             .store(in: &cancellables)
 
@@ -92,6 +99,7 @@ final class ClioWidgetBridge {
         // 避免 4x2/4x4 进度条右侧长时间停在 0:00 或上一首的旧时长。
         appState.audio.$durationMs
             .removeDuplicates()
+            .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.handleDurationChanged() }
             .store(in: &cancellables)
 
@@ -99,18 +107,21 @@ final class ClioWidgetBridge {
         // 小组件锚点校准同样只订阅这个 20Hz 时钟。
         appState.audio.clock.$timeMs
             .throttle(for: .seconds(2), scheduler: RunLoop.main, latest: true)
+            .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.handleTick() }
             .store(in: &cancellables)
 
         appState.$settings
             .map(\.lyricTheme)
             .removeDuplicates()
+            .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.writeSnapshot(reload: true) }
             .store(in: &cancellables)
 
         appState.$settings
             .map(\.playbackSpeed)
             .removeDuplicates()
+            .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.writeSnapshot(reload: true) }
             .store(in: &cancellables)
 
