@@ -181,6 +181,13 @@ internal fun defaultLocalBannerHeightDp(style: LocalBannerStyle): Int = when (st
 internal fun defaultLocalBannerStyleConfig(style: LocalBannerStyle): LocalBannerStyleConfig =
     LocalBannerStyleConfig(heightDp = defaultLocalBannerHeightDp(style)).normalized()
 
+internal const val LEGACY_CLIO_CAPSULE_NAVIGATION = "clio_capsule"
+
+internal fun normalizeNavigationStyle(raw: String?): String = when (raw?.trim()) {
+    null, "", LEGACY_CLIO_CAPSULE_NAVIGATION -> "liquid_glass"
+    else -> raw.trim()
+}
+
 data class Appearance(
     val navigation: String = "liquid_glass",
     val navigationOffsetDp: Int = 12,
@@ -363,8 +370,14 @@ class AuraSettings(context: Context) {
         } else {
             savedQqLayout
         }
+        val rawNavigation = prefs.getString("navigation", "liquid_glass")
+        val normalizedNavigation = normalizeNavigationStyle(rawNavigation)
+        if (rawNavigation == LEGACY_CLIO_CAPSULE_NAVIGATION) {
+            // 将旧版已选的独立 clio_capsule 安全迁移回默认液态玻璃，不动其余任何偏好。
+            prefs.edit().putString("navigation", normalizedNavigation).apply()
+        }
         return Appearance(
-            navigation = prefs.getString("navigation", "liquid_glass")!!,
+            navigation = normalizedNavigation,
             navigationOffsetDp = prefs.getInt("navigationOffsetDp", 12).coerceIn(NAVIGATION_OFFSET_DP_RANGE),
             labels = prefs.getString("labels", "icon_only")!!,
             predictive = prefs.getBoolean("predictive", false),

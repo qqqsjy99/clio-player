@@ -74,6 +74,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -85,9 +86,12 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -208,7 +212,9 @@ internal fun CustomNavigation(
     colorSearchProgress: Float = 0f,
     suppressFloatingShadow: Boolean = false,
     floatingShadow: Shadow = Shadow.Default,
-    softBackdropShadow: Boolean = false
+    softBackdropShadow: Boolean = false,
+    scrollMotion: CapsuleScrollMotion? = null,
+    collapsesToSingleAnchor: Boolean = false,
 ) {
     val cornerShape = remember(navigationStyle, cornerSettings) {
         navigationCornerShape(
@@ -326,6 +332,11 @@ internal fun CustomNavigation(
                 bottom = liquidBottomSpacingDp.dp
             )
         if (trailingAction == null) Box(liquidModifier) {
+            val dynamicHeight = fillDockWidth && scrollMotion != null
+            val tabLabels = remember(tabs) { tabs.map { it.label } }
+            val compactAnchor by remember(collapsesToSingleAnchor, scrollMotion) {
+                derivedStateOf { collapsesToSingleAnchor && (scrollMotion?.progress ?: 0f) >= .5f }
+            }
             LiquidBottomTabs(
                 selectedTabIndex = { selectedIndex.intValue.coerceIn(0, tabs.lastIndex) },
                 onTabSelected = { index ->
@@ -345,45 +356,71 @@ internal fun CustomNavigation(
                 isDarkTheme = hostIsDarkTheme,
                 accentColorOverride = accentColorOverride,
                 heightScale = scale.heightFactor,
-                modifier = Modifier
-                    .align(liquidBarAlignment)
-                    .then(if (fillDockWidth) Modifier.fillMaxWidth() else Modifier.floatingNavigationWidth(
-                        if (adaptiveLiquidWidth) {
-                            liquidBarWidthFraction.coerceIn(0.5f, 1f)
-                        } else {
-                            0.53f * 0.82f * 1.10f
-                        }, scale.widthFactor
-                    ))
-                    .height(64.dp * scale.heightFactor)
+                tabLabels = tabLabels,
+                scrollMotion = scrollMotion,
+                collapsesToSingleAnchor = collapsesToSingleAnchor,
+                modifier = if (dynamicHeight) {
+                    Modifier.fillMaxSize()
+                } else {
+                    Modifier
+                        .align(liquidBarAlignment)
+                        .then(if (fillDockWidth) Modifier.fillMaxWidth() else Modifier.floatingNavigationWidth(
+                            if (adaptiveLiquidWidth) {
+                                liquidBarWidthFraction.coerceIn(0.5f, 1f)
+                            } else {
+                                0.53f * 0.82f * 1.10f
+                            }, scale.widthFactor
+                        ))
+                        .height(64.dp * scale.heightFactor)
+                },
             ) {
                 tabs.forEachIndexed { index, tab ->
                     LiquidBottomTab(
+                        label = if (compactAnchor) "" else tab.label,
+                        clearSemantics = compactAnchor,
                         onClick = {
                             if (navigationEnabled == null) view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                             else if (navigationEnabled) view.performLightNavigationTick()
                             tab.onClick()
                         }
                     ) {
-                        if (effectiveMode != LabelMode.TEXT_ONLY || tab.iconOnly) {
-                            if (tabImageVector != null) {
-                                Image(
-                                    imageVector = tabImageVector(index),
-                                    contentDescription = null,
-                                    colorFilter = ColorFilter.tint(LocalLiquidContentColor.current),
-                                    modifier = Modifier.size(28.dp)
-                                )
-                            } else if (tabIconContent != null) {
-                                Box {
-                                    tabIconContent(index, LocalLiquidContentColor.current)
-                                    if (tab.badge) BadgeDot(Modifier.align(Alignment.TopEnd).offset(x = 8.dp, y = (-2).dp))
+                        if (effectiveMode != LabelMode.TEXT_ONLY || tab.iconOnly || compactAnchor) {
+                            val iconAlpha = if (effectiveMode == LabelMode.TEXT_ONLY && !tab.iconOnly && scrollMotion != null) {
+                                dockPhase(scrollMotion.progress, .25f, .65f)
+                            } else 1f
+                            val iconModifier = if (effectiveMode == LabelMode.TEXT_ONLY && !tab.iconOnly) {
+                                Modifier.graphicsLayer { alpha = iconAlpha }
+                            } else if (effectiveMode == LabelMode.ICON_AND_TEXT && scrollMotion != null) {
+                                Modifier.graphicsLayer { translationY = 6.dp.toPx() * dockPhase(scrollMotion.progress, .14f, .72f) }
+                            } else Modifier
+                            Box(iconModifier) {
+                                if (tabImageVector != null) {
+                                    Image(
+                                        imageVector = tabImageVector(index),
+                                        contentDescription = null,
+                                        colorFilter = ColorFilter.tint(LocalLiquidContentColor.current),
+                                        modifier = Modifier.size(28.dp)
+                                    )
+                                } else if (tabIconContent != null) {
+                                    Box {
+                                        tabIconContent(index, LocalLiquidContentColor.current)
+                                        if (tab.badge) BadgeDot(Modifier.align(Alignment.TopEnd).offset(x = 8.dp, y = (-2).dp))
+                                    }
+                                } else {
+                                    TabIcon(tab.label, LocalLiquidContentColor.current)
                                 }
-                            } else {
-                                TabIcon(tab.label, LocalLiquidContentColor.current)
                             }
                         }
                         if (effectiveMode != LabelMode.ICON_ONLY && !tab.iconOnly && tab.label != "+") {
                             BasicText(
                                 text = tab.label,
+                                modifier = if (scrollMotion != null && (effectiveMode != LabelMode.TEXT_ONLY || collapsesToSingleAnchor)) {
+                                    Modifier.graphicsLayer {
+                                        val gone = dockPhase(scrollMotion.progress, .08f, .52f)
+                                        alpha = 1f - gone
+                                        translationY = -3.dp.toPx() * gone
+                                    }
+                                } else Modifier,
                                 style = TextStyle(
                                     color = LocalLiquidContentColor.current,
                                     fontSize = if (effectiveMode == LabelMode.TEXT_ONLY) 15.75.sp else 10.5.sp,
@@ -1521,9 +1558,16 @@ private val LocalLiquidContentColor = staticCompositionLocalOf { Color.Black }
 @Composable
 private fun RowScope.LiquidBottomTab(
     onClick: () -> Unit,
+    label: String = "",
+    clearSemantics: Boolean = false,
     content: @Composable ColumnScope.() -> Unit
 ) {
     val scale = LocalLiquidBottomTabScale.current
+    val semanticsModifier = when {
+        clearSemantics -> Modifier.clearAndSetSemantics { }
+        label.isNotEmpty() -> Modifier.semantics { contentDescription = label }
+        else -> Modifier
+    }
     Column(
         Modifier
             .clip(LocalNavigationCornerShape.current)
@@ -1533,6 +1577,7 @@ private fun RowScope.LiquidBottomTab(
                 role = Role.Tab,
                 onClick = onClick
             )
+            .then(semanticsModifier)
             .fillMaxHeight()
             .weight(1f)
             .graphicsLayer {
@@ -1543,6 +1588,57 @@ private fun RowScope.LiquidBottomTab(
         horizontalAlignment = Alignment.CenterHorizontally,
         content = content
     )
+}
+
+@Composable
+private fun LiquidCollapsingTabContainer(
+    selectedIndex: Int,
+    tabsCount: Int,
+    scrollMotion: CapsuleScrollMotion,
+    modifier: Modifier = Modifier,
+    content: @Composable RowScope.() -> Unit,
+) {
+    // 复用既有 RowScope.LiquidBottomTab 子树，但在收起为单入口时避免 weight(1f) 挤压图标，
+    // 并将当前目的地平滑居中、其余标签柔化淡出。
+    val dummyRowScope = remember {
+        object : RowScope {
+            override fun Modifier.weight(weight: Float, fill: Boolean): Modifier = this
+            override fun Modifier.align(alignment: Alignment.Vertical): Modifier = this
+            override fun Modifier.alignBy(alignmentLine: androidx.compose.ui.layout.HorizontalAlignmentLine): Modifier = this
+            override fun Modifier.alignByBaseline(): Modifier = this
+            override fun Modifier.alignBy(alignmentLineBlock: (androidx.compose.ui.layout.Measured) -> Int): Modifier = this
+        }
+    }
+    Layout(
+        modifier = modifier,
+        content = { with(dummyRowScope) { content() } },
+    ) { measurables, constraints ->
+        val collapsePhase = dockPhase(scrollMotion.progress, 0f, .60f)
+        val fade = dockPhase(scrollMotion.progress, .05f, .44f)
+        val count = tabsCount.coerceAtLeast(1)
+        val multiSlotW = (constraints.maxWidth.toFloat() / count).coerceAtLeast(1f)
+        val tabW = maxOf(multiSlotW.fastRoundToInt(), minOf(constraints.maxWidth, 44.dp.roundToPx())).coerceAtLeast(1)
+        val tabConstraints = Constraints.fixed(tabW, constraints.maxHeight.coerceAtLeast(1))
+        val placeables = measurables.map { it.measure(tabConstraints) }
+        layout(constraints.maxWidth, constraints.maxHeight) {
+            val centerX = (constraints.maxWidth - tabW) / 2f
+            placeables.forEachIndexed { index, placeable ->
+                val expandedX = index * multiSlotW + (multiSlotW - tabW) / 2f
+                val x = (expandedX + (centerX - expandedX) * collapsePhase).fastRoundToInt()
+                val isSelected = index == selectedIndex
+                if (isSelected) {
+                    placeable.placeRelative(x, 0, zIndex = 1f)
+                } else {
+                    placeable.placeRelativeWithLayer(x, 0, zIndex = 0f) {
+                        alpha = 1f - fade
+                        val s = 1f - .24f * fade
+                        scaleX = s
+                        scaleY = s
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -1561,6 +1657,9 @@ private fun LiquidBottomTabs(
     isDarkTheme: Boolean,
     accentColorOverride: Color? = null,
     heightScale: Float = 1f,
+    tabLabels: List<String> = emptyList(),
+    scrollMotion: CapsuleScrollMotion? = null,
+    collapsesToSingleAnchor: Boolean = false,
     modifier: Modifier,
     content: @Composable RowScope.() -> Unit
 ) {
@@ -1582,6 +1681,8 @@ private fun LiquidBottomTabs(
         val density = LocalDensity.current
         val tabInsetPx = with(density) { 4.dp.toPx() }
         val tabWidth = (constraints.maxWidth.toFloat() - 2 * tabInsetPx).coerceAtLeast(1f) / tabsCount
+        val tabWidthRef = remember { floatArrayOf(1f) }
+        tabWidthRef[0] = tabWidth
         val isLtr = LocalLayoutDirection.current == LayoutDirection.Ltr
         val animationScope = rememberCoroutineScope()
         val view = LocalView.current
@@ -1595,7 +1696,7 @@ private fun LiquidBottomTabs(
             val x = if (isLtr) position.x else width - position.x
             return (x - tabInsetPx) * tabsCount / (width - 2 * tabInsetPx).coerceAtLeast(1f)
         }
-        val dragAnimation = remember(animationScope, tabsCount, tabWidth, tabInsetPx, isLtr, view, quickTap, rootMotion) {
+        val dragAnimation = remember(animationScope, tabsCount, tabInsetPx, isLtr, view, quickTap, rootMotion) {
             DampedDragAnimation(
                 animationScope = animationScope,
                 initialValue = selectedTabIndex().toFloat(),
@@ -1629,8 +1730,9 @@ private fun LiquidBottomTabs(
                     if (target != latestSelection) latestOnTabSelected(target)
                 },
                 onDrag = { _, amount ->
+                    val currentTabWidth = tabWidthRef[0].coerceAtLeast(1f)
                     updateValue(
-                        (targetValue + amount.x / tabWidth * if (isLtr) 1f else -1f)
+                        (targetValue + amount.x / currentTabWidth * if (isLtr) 1f else -1f)
                             .fastCoerceIn(0f, (tabsCount - 1).toFloat())
                     )
                 }
@@ -1639,54 +1741,70 @@ private fun LiquidBottomTabs(
         LaunchedEffect(dragAnimation, selected) {
             dragAnimation.syncToValue(selected.toFloat())
         }
-        val interactiveHighlight = remember(animationScope, isLtr, tabWidth) {
+        val interactiveHighlight = remember(animationScope, isLtr) {
             InteractiveHighlight(animationScope) { size, _ ->
+                val currentTabWidth = tabWidthRef[0].coerceAtLeast(1f)
                 Offset(
-                    if (isLtr) (dragAnimation.value + 0.5f) * tabWidth
-                    else size.width - (dragAnimation.value + 0.5f) * tabWidth,
+                    if (isLtr) (dragAnimation.value + 0.5f) * currentTabWidth
+                    else size.width - (dragAnimation.value + 0.5f) * currentTabWidth,
                     size.height / 2f
                 )
             }
         }
-
+        val compactAnchor by remember(collapsesToSingleAnchor, scrollMotion) {
+            derivedStateOf { collapsesToSingleAnchor && (scrollMotion?.progress ?: 0f) >= .5f }
+        }
+        val dynamicHeight = scrollMotion != null
         val solidContainer = if (isLightTheme) Color(0xFFF5F5F5) else Color(0xFF242424)
-        CompositionLocalProvider(LocalLiquidContentColor provides contentColor) {
-            Row(
-                Modifier
-                    .then(
-                        if (advancedMaterial) {
-                            Modifier.drawBackdrop(
-                                backdrop = backdrop,
-                                shape = { cornerShape },
-                                exportedBackdrop = materialBackdrop,
-                                effects = {
-                                    vibrancy()
-                                    blur(blurRadius.toPx() * material.blur / 100f)
-                                    lens(24.dp.toPx() * material.thickness / 100f, 24.dp.toPx() * material.refraction / 100f, chromaticAberration = material.dispersion ?: false)
-                                },
-                                highlight = { Highlight.Default.copy(alpha = material.light(Highlight.Default.alpha)) },
-                                shadow = if (suppressShadow) null else ({ floatingShadow }),
-                                layerBlock = {
-                                    val progress = dragAnimation.pressProgress
-                                    val scale = lerp(1f, 1f + 16.dp.toPx() / size.width.coerceAtLeast(1f), progress)
-                                    scaleX = scale
-                                    scaleY = scale
-                                },
-                                onDrawSurface = { drawRect(containerColor.copy(alpha = material.alpha(containerColor.alpha))) }
-                            )
-                        } else {
-                            (if (suppressShadow) Modifier else Modifier.shadow(6.dp, cornerShape, clip = false))
-                                .clip(cornerShape)
-                                .background(solidContainer, cornerShape)
-                        }
+        val containerModifier = Modifier
+            .then(
+                if (advancedMaterial) {
+                    Modifier.drawBackdrop(
+                        backdrop = backdrop,
+                        shape = { cornerShape },
+                        exportedBackdrop = materialBackdrop,
+                        effects = {
+                            vibrancy()
+                            blur(blurRadius.toPx() * material.blur / 100f)
+                            lens(24.dp.toPx() * material.thickness / 100f, 24.dp.toPx() * material.refraction / 100f, chromaticAberration = material.dispersion ?: false)
+                        },
+                        highlight = { Highlight.Default.copy(alpha = material.light(Highlight.Default.alpha)) },
+                        shadow = if (suppressShadow) null else ({ floatingShadow }),
+                        layerBlock = {
+                            val progress = dragAnimation.pressProgress
+                            val scale = lerp(1f, 1f + 16.dp.toPx() / size.width.coerceAtLeast(1f), progress)
+                            scaleX = scale
+                            scaleY = scale
+                        },
+                        onDrawSurface = { drawRect(containerColor.copy(alpha = material.alpha(containerColor.alpha))) }
                     )
-                    .then(interactiveHighlight.modifier)
-                    .height(64.dp * heightScale)
-                    .fillMaxWidth()
-                    .padding(4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                content = content
+                } else {
+                    (if (suppressShadow) Modifier else Modifier.shadow(6.dp, cornerShape, clip = false))
+                        .clip(cornerShape)
+                        .background(solidContainer, cornerShape)
+                }
             )
+            .then(interactiveHighlight.modifier)
+            .then(if (dynamicHeight) Modifier.fillMaxHeight() else Modifier.height(64.dp * heightScale))
+            .fillMaxWidth()
+            .padding(4.dp)
+
+        CompositionLocalProvider(LocalLiquidContentColor provides contentColor) {
+            if (collapsesToSingleAnchor && scrollMotion != null) {
+                LiquidCollapsingTabContainer(
+                    selectedIndex = selected,
+                    tabsCount = tabsCount,
+                    scrollMotion = scrollMotion,
+                    modifier = containerModifier,
+                    content = content,
+                )
+            } else {
+                Row(
+                    containerModifier,
+                    verticalAlignment = Alignment.CenterVertically,
+                    content = content
+                )
+            }
         }
 
         if (advancedMaterial) {
@@ -1696,34 +1814,67 @@ private fun LiquidBottomTabs(
                 },
                 LocalLiquidContentColor provides contentColor
             ) {
-                Row(
-                    Modifier
-                        .clearAndSetSemantics { }
-                        .alpha(0f)
-                        .layerBackdrop(tabsBackdrop)
-                        // Record only tinted labels. The selector reuses the visible
-                        // glass below instead of blurring the page a second time.
-                        .height(56.dp * heightScale)
-                        .fillMaxWidth()
-                        .padding(horizontal = 4.dp)
-                        .graphicsLayer(colorFilter = ColorFilter.tint(accentColor)),
-                    verticalAlignment = Alignment.CenterVertically,
-                    content = content
-                )
+                val tintedModifier = Modifier
+                    .clearAndSetSemantics { }
+                    .alpha(0f)
+                    .layerBackdrop(tabsBackdrop)
+                    // Record only tinted labels. The selector reuses the visible
+                    // glass below instead of blurring the page a second time.
+                    .then(if (dynamicHeight) Modifier.fillMaxHeight().padding(vertical = 4.dp) else Modifier.height(56.dp * heightScale))
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp)
+                    .graphicsLayer(colorFilter = ColorFilter.tint(accentColor))
+                if (collapsesToSingleAnchor && scrollMotion != null) {
+                    LiquidCollapsingTabContainer(
+                        selectedIndex = selected,
+                        tabsCount = tabsCount,
+                        scrollMotion = scrollMotion,
+                        modifier = tintedModifier,
+                        content = content,
+                    )
+                } else {
+                    Row(
+                        tintedModifier,
+                        verticalAlignment = Alignment.CenterVertically,
+                        content = content
+                    )
+                }
             }
+        }
+
+        val selectorSizeModifier = if (scrollMotion != null) {
+            Modifier.layout { measurable, constraints ->
+                val collapsePhase = if (collapsesToSingleAnchor) dockPhase(scrollMotion.progress, 0f, .60f) else 0f
+                val insetPx = 4.dp.roundToPx()
+                val innerW = (constraints.maxWidth - 2 * insetPx).coerceAtLeast(1)
+                val multiW = innerW.toFloat() / tabsCount.coerceAtLeast(1)
+                val targetW = (multiW + (innerW - multiW) * collapsePhase).fastRoundToInt().coerceAtLeast(1)
+                val targetH = (constraints.maxHeight - 2 * insetPx).coerceAtLeast(1)
+                val placeable = measurable.measure(Constraints.fixed(targetW, targetH))
+                layout(targetW, targetH) { placeable.placeRelative(0, 0) }
+            }
+        } else {
+            Modifier
+                .height(56.dp * heightScale)
+                .fillMaxWidth(1f / tabsCount)
         }
 
         Box(
             Modifier
                 .padding(horizontal = 4.dp)
                 .graphicsLayer {
-                    translationX = if (isLtr) {
-                        dragAnimation.value * tabWidth
+                    val collapsePhase = if (collapsesToSingleAnchor && scrollMotion != null) {
+                        dockPhase(scrollMotion.progress, 0f, .60f)
+                    } else 0f
+                    val currentTabWidth = tabWidthRef[0].coerceAtLeast(1f)
+                    val rawTx = if (isLtr) {
+                        dragAnimation.value * currentTabWidth
                     } else if (quickTap) {
-                        -dragAnimation.value * tabWidth
+                        -dragAnimation.value * currentTabWidth
                     } else {
-                        size.width - (dragAnimation.value + 1f) * tabWidth
+                        size.width - (dragAnimation.value + 1f) * currentTabWidth
                     }
+                    translationX = rawTx * (1f - collapsePhase)
                 }
                 .then(if (quickTap) Modifier else interactiveHighlight.gestureModifier.then(dragAnimation.modifier))
                 .then(
@@ -1772,10 +1923,25 @@ private fun LiquidBottomTabs(
                         Modifier.clip(cornerShape).background(indicatorTint, cornerShape)
                     }
                 )
-                .height(56.dp * heightScale)
-                .fillMaxWidth(1f / tabsCount)
+                .then(selectorSizeModifier)
         )
-        if (navigationEnabled == true) {
+        if (compactAnchor) {
+            val activeLabel = tabLabels.getOrElse(selected) { "" }
+            val expandHint = btm.m.auraplayer.ui.tr("capsule_nav_expand", "展开导航")
+            Box(
+                Modifier
+                    .matchParentSize()
+                    .clickable(
+                        enabled = navigationEnabled != false,
+                        interactionSource = null,
+                        indication = null,
+                        role = Role.Button,
+                    ) { scrollMotion?.expand() }
+                    .semantics {
+                        contentDescription = if (activeLabel.isNotEmpty()) "$activeLabel，$expandHint" else expandHint
+                    }
+            )
+        } else if (navigationEnabled == true) {
             Box(Modifier.matchParentSize().then(interactiveHighlight.gestureModifier).then(dragAnimation.modifier))
         }
     }

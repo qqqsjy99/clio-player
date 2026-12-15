@@ -33,6 +33,7 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.Layout
 import android.content.res.Configuration
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -186,14 +187,8 @@ internal fun ProvideAuraCouiTheme(monet: Boolean, content: @Composable () -> Uni
 private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
     val context = LocalContext.current
     val settings = model.settings.value
-    val miniBlurRadius = if (settings.navigation == CLIO_CAPSULE_NAVIGATION) {
-        btm.m.auraplayer.ui.navigation.clioCapsuleBlurRadius(
-            rememberModuleNavigationMaterial("liquid_glass").blur,
-        )
-    } else {
-        playerMiniBlurRadius(settings.navigation,
-            rememberModuleNavigationMaterial(settings.navigation).blur)
-    }
+    val miniBlurRadius = playerMiniBlurRadius(settings.navigation,
+        rememberModuleNavigationMaterial(settings.navigation).blur)
     var permissionDenied by rememberSaveable { mutableStateOf(false) }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         permissionDenied = !granted
@@ -439,7 +434,7 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
     val rootMotion = remember(rootTabIds) {
         btm.m.auraplayer.ui.navigation.RootTabMotion(scope, rootSlot, rootTabIds.size)
     }
-    val capsuleMotion = if (settings.navigation == CLIO_CAPSULE_NAVIGATION) rememberCapsuleScrollMotion() else null
+    val capsuleMotion = if (settings.navigation == "liquid_glass") rememberCapsuleScrollMotion() else null
     if (capsuleMotion != null) {
         LaunchedEffect(capsuleMotion, rootSlot) { capsuleMotion.reset() }
         LaunchedEffect(capsuleMotion, playerOpen || !atMiniPlayer) {
@@ -921,31 +916,31 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                         // 手势收起结束时 playerOpen 要等 spring 结束才翻转，若此时按 playerOpen
                         // 隐藏，就会出现「收尾一帧消失、下一帧又出现」的闪烁。
                         val fullyExpanded = landscapeHomeSplit && playerExpansion >= .999f
-                        val reveal = if (capsuleMotion != null) {
-                            capsuleChromeReveal(playerExpansion)
-                        } else if (landscapeHomeSplit) {
+                        val reveal = if (landscapeHomeSplit) {
                             if (fullyExpanded) 0f
                             else ((1f - playerExpansion) / .7f).coerceIn(0f, 1f)
+                        } else if (capsuleMotion != null) {
+                            capsuleChromeReveal(playerExpansion)
                         } else {
                             1f - playerHide
                         }
                         alpha = reveal * (1f - bannerOverviewProgress * 0.45f)
-                        translationY = if (capsuleMotion != null) {
-                            (1f - reveal) * 16.dp.toPx()
-                        } else if (landscapeHomeSplit && playerCollapsing) {
+                        translationY = if (landscapeHomeSplit && playerCollapsing) {
                             (1f - reveal) * 10.dp.toPx()
+                        } else if (capsuleMotion != null) {
+                            (1f - reveal) * 16.dp.toPx()
                         } else {
                             0f
                         }
                         val radius = (bannerOverviewProgress * 18f).dp.toPx()
                         renderEffect = if (playerHide < 1f && radius > .01f) BlurEffect(radius, radius, TileMode.Clamp) else null
                     }.drawWithContent {
-                        val show = if (capsuleMotion != null) {
-                            capsuleChromeReveal(playerExpansion) > 0f
-                        } else if (landscapeHomeSplit) {
+                        val show = if (landscapeHomeSplit) {
                             // 与 alpha 同一个条件：只有真正展开时不绘制，避免收尾帧因
                             // playerOpen 翻转而整块消失/重现。
                             playerExpansion < .999f
+                        } else if (capsuleMotion != null) {
+                            capsuleChromeReveal(playerExpansion) > 0f
                         } else {
                             playerExpansion < 0.50f || bannerOverviewProgress > .001f
                         }
@@ -1820,17 +1815,111 @@ internal fun AuraBottomBar(selected: MutableIntState, model: AuraViewModel, back
     navSelected.intValue = tabIds.indexOf(selected.intValue).coerceAtLeast(0)
     val landscape = landscapeWidth != null
     val navOffsetY = if (landscape) 0.dp else settings.navigationOffsetDp.dp
-    if (capsuleMotion != null) {
-        ClioCapsuleDock(
-            backdrop, tabIds, labels, navSelected.intValue, settings.labels, tabsEnabled,
-            capsuleSearchEnabled && searchExitProgress < .01f,
-            searchPhase(searchProgress, .15f, .85f), navExit, searchExitProgress,
-            if (landscape) landscapeBottomInset else navInset,
-            landscapeWidth, landscapeEndInset, capsuleHasMini, capsuleMotion,
-            Modifier.offset(y = -navOffsetY).then(modifier)
-                .fillMaxWidth().height(100.dp + navInset),
-            onTabSelected, onSearch,
+    if (capsuleMotion != null && liquid) {
+        val accent by animateColorAsState(MiuixTheme.colorScheme.primary, tween(420, easing = FastOutSlowInEasing))
+        val bottomPad = if (landscape) landscapeBottomInset else navInset
+        val liquidMaterial = rememberModuleNavigationMaterial(navigationStyle)
+        val heightFactor = barHeight.value / 64f
+        val dimensions = NavigationScaleSettings.Settings(
+            widthEnabled = false,
+            widthHundredths = 0,
+            heightEnabled = true,
+            heightHundredths = ((heightFactor - 1f) * 10000f).roundToInt(),
         )
+        Layout(
+            modifier = Modifier.offset(y = -navOffsetY).then(modifier)
+                .fillMaxWidth().height(100.dp + navInset),
+            content = {
+                Box(
+                    Modifier.fillMaxSize().graphicsLayer {
+                        val bounce = capsuleMotion.overshoot
+                        val exitDistance = (barHeight + bottomPad + 24.dp).toPx()
+                        alpha = 1f - navExit
+                        translationY = navExit * exitDistance + bounce * 3.5.dp.toPx()
+                        scaleX = 1f - bounce * .40f
+                        scaleY = 1f - bounce * .30f
+                    }.then(if (navExit > .001f && navExit < .999f) Modifier.blur((navExit * 10f).dp) else Modifier)
+                        .drawWithContent { if (navExit < .999f) drawContent() },
+                ) {
+                    CompositionLocalProvider(
+                        btm.m.auraplayer.ui.navigation.LocalMainNavigationEnabled provides tabsEnabled,
+                        btm.m.auraplayer.ui.navigation.LocalRootTabMotion provides rootMotion,
+                    ) {
+                        CustomNavigation(
+                            view,
+                            tabs = labels.mapIndexed { index, label ->
+                                HostTab(label, "aura.${tabIds[index]}") {
+                                    if (tabsEnabled) onTabSelected(tabIds[index])
+                                }
+                            },
+                            selectedIndex = navSelected,
+                            blurRadius = 3,
+                            labelMode = settings.labels,
+                            navigationStyle = navigationStyle,
+                            advancedMaterial = LocalAdvancedMaterialEnabled.current,
+                            colorMode = settings.theme,
+                            accentColorOverride = accent,
+                            material = liquidMaterial,
+                            dimensionScale = dimensions,
+                            liquidBottomSpacingDp = 7,
+                            fillDockWidth = true,
+                            onHostPreDraw = {},
+                            backdropOverride = backdrop,
+                            tabIconContent = { index, color -> AuraTabIcon(tabIds.getOrElse(index) { index }, color) },
+                            scrollMotion = capsuleMotion,
+                            collapsesToSingleAnchor = capsuleHasMini,
+                        )
+                    }
+                }
+                if (!landscape) {
+                    SearchRoundButton(
+                        backdrop,
+                        barHeight,
+                        false,
+                        searchPhase(searchProgress, .15f, .85f),
+                        navigationStyle,
+                        icon = appleMusicTabIcon(4),
+                        motionAlpha = 1f - searchExitProgress,
+                        motionBlur = (searchExitProgress * 10f).dp,
+                        enabled = capsuleSearchEnabled && searchExitProgress < .01f,
+                        onClick = onSearch,
+                    )
+                }
+            },
+        ) { measurables, constraints ->
+            val geometry = ClioDockGeometry(
+                constraints.maxWidth.toDp(), tabIds.size, landscapeWidth, landscapeEndInset, capsuleHasMini,
+            )
+            val compact = capsuleMotion.progress
+            val nav = geometry.navigation(compact)
+            val search = geometry.search(compact)
+            val navPlaceable = measurables.first().measure(
+                Constraints.fixed(nav.width.roundToPx().coerceAtLeast(1), nav.height.roundToPx().coerceAtLeast(1)),
+            )
+            val barPx = barHeight.roundToPx().coerceAtLeast(1)
+            val searchPlaceable = measurables.getOrNull(1)?.measure(Constraints.fixed(barPx, barPx))
+            val searchExitPx = (searchExitProgress * (barHeight + bottomPad + 24.dp).toPx())
+            layout(constraints.maxWidth, constraints.maxHeight) {
+                navPlaceable.placeRelative(
+                    nav.start.roundToPx(),
+                    constraints.maxHeight - (bottomPad + nav.bottom + nav.height).roundToPx(),
+                )
+                searchPlaceable?.let { placeable ->
+                    val targetCenterX = search.start.toPx() + search.width.toPx() / 2f
+                    val targetCenterY = constraints.maxHeight - (bottomPad + search.bottom).toPx() - search.height.toPx() / 2f
+                    val x = (targetCenterX - barPx / 2f).roundToInt()
+                    val y = (targetCenterY - barPx / 2f).roundToInt()
+                    val sx = (search.width / barHeight).coerceIn(.5f, 1.2f)
+                    val sy = (search.height / barHeight).coerceIn(.5f, 1.2f)
+                    placeable.placeRelativeWithLayer(x, y) {
+                        val bounce = capsuleMotion.overshoot
+                        scaleX = sx * (1f - bounce * .36f)
+                        scaleY = sy * (1f - bounce * .30f)
+                        translationY = searchExitPx + bounce * 3.5.dp.toPx()
+                    }
+                }
+            }
+        }
         return
     }
     BoxWithConstraints(Modifier.offset(y = -navOffsetY).then(modifier).fillMaxWidth().height(100.dp + navInset)) {

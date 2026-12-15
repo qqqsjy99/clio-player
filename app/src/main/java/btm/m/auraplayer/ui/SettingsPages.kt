@@ -28,7 +28,6 @@ import btm.m.auraplayer.data.LibraryFilter
 import btm.m.auraplayer.data.NAVIGATION_OFFSET_DP_RANGE
 import btm.m.auraplayer.data.homeContentSources
 import btm.m.auraplayer.ui.player.formatLyricOffset
-import btm.m.auraplayer.ui.navigation.CLIO_CAPSULE_NAVIGATION
 import top.yukonga.miuix.kmp.basic.*
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import kotlin.math.roundToInt
@@ -46,14 +45,13 @@ fun SettingsPage(model: AuraViewModel, padding: PaddingValues, open: (String) ->
                     tr("nav_liquid", "液态玻璃导航栏"),
                     tr("nav_material", "Material 导航栏"),
                     tr("nav_one", "One UI 导航栏"),
-                    tr("nav_clio_capsule", "Clio 悬浮胶囊"),
                 )
-                val navValues = listOf("hyper_os_floating", "harmony_os_floating", "liquid_glass", "material", "one", CLIO_CAPSULE_NAVIGATION)
+                val navValues = listOf("hyper_os_floating", "harmony_os_floating", "liquid_glass", "material", "one")
                 GlassDropdownPreference(tr("navigation_style", "底部导航栏样式"),
                     navOptions,
                     navValues.indexOf(value.navigation).coerceAtLeast(0),
                     backdrop = LocalToolbarBackdrop.current) { index -> model.updateSettings { it.copy(navigation = navValues[index]) } }
-                BlurAnimatedVisibility(visible = value.navigation !in setOf("material", "one", CLIO_CAPSULE_NAVIGATION), label = "nav-material-setting") {
+                BlurAnimatedVisibility(visible = value.navigation !in setOf("material", "one"), label = "nav-material-setting") {
                     Preference(tr("nav_material_title", "底部导航栏材质参数调整")) { open("navigation_material") }
                 }
                 SliderPreference(tr("nav_vertical_offset", "底部导航栏垂直偏移"), value.navigationOffsetDp.toFloat(),

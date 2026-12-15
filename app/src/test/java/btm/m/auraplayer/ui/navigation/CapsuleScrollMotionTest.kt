@@ -6,6 +6,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
+import btm.m.auraplayer.data.normalizeNavigationStyle
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.yield
 import org.junit.Assert.assertEquals
@@ -171,7 +172,7 @@ class CapsuleScrollMotionTest {
             assertEquals(interrupted + .12f, motion.progress, .001f)
             motion.finishTouch(cancelled = true)
             yield()
-            repeat(30) {
+            repeat(80) {
                 clock.sendFrame((5 + it) * 16_000_000L)
                 yield()
             }
@@ -180,12 +181,12 @@ class CapsuleScrollMotionTest {
     }
 
     @Test
-    fun holdingForPlayerFreezesDockProgressAndIgnoresStrayScroll() {
+    fun holdingForPlayerFreezesDockProgressAndExpandAnimatesSmoothly() {
         val clock = BroadcastFrameClock()
         runBlocking(clock) {
-            val motion = CapsuleScrollMotion(this, travelPx = 100f, minimumFlingTravelPx = 10f, flingVelocityPx = 700f)
+            val motion = CapsuleScrollMotion(this, travelPx = 104f, minimumFlingTravelPx = 10f, flingVelocityPx = 700f)
             motion.beginTouch()
-            motion.onPostScroll(Offset(0f, -100f), Offset.Zero, NestedScrollSource.UserInput)
+            motion.onPostScroll(Offset(0f, -104f), Offset.Zero, NestedScrollSource.UserInput)
             motion.onPreFling(Velocity(0f, -900f))
             motion.finishTouch(cancelled = false)
             assertEquals(1f, motion.progress, .001f)
@@ -196,20 +197,62 @@ class CapsuleScrollMotionTest {
 
             motion.holdForPlayer(false)
             assertEquals(1f, motion.progress, .001f)
-            assertEquals(4.5f, clioCapsuleBlurRadius(100).value, .001f)
 
             motion.expand()
             yield()
             clock.sendFrame(0L)
             yield()
-            clock.sendFrame(48_000_000L)
+            clock.sendFrame(128_000_000L)
             yield()
-            assertTrue("expand animates smoothly from compact", motion.progress in 0.05f..0.95f)
-            repeat(35) {
-                clock.sendFrame((4 + it) * 16_000_000L)
+            assertTrue("expand stays gracefully mid-flight at 128ms", motion.progress in 0.25f..0.92f)
+            var minOvershoot = 0f
+            repeat(70) {
+                clock.sendFrame((9 + it) * 16_000_000L)
                 yield()
+                if (motion.overshoot < minOvershoot) minOvershoot = motion.overshoot
             }
+            assertTrue("expand produces gentle natural rebound overshoot", minOvershoot < -0.005f)
             assertEquals(0f, motion.progress, .002f)
+            assertEquals(0f, motion.overshoot, .002f)
         }
+    }
+
+    @Test
+    fun fastFlickCannotTeleportAndSettlesWithGentleBounce() {
+        val clock = BroadcastFrameClock()
+        runBlocking(clock) {
+            val motion = CapsuleScrollMotion(this, travelPx = 104f, minimumFlingTravelPx = 10f, flingVelocityPx = 700f)
+            motion.beginTouch()
+            motion.onPostScroll(Offset(0f, -18f), Offset.Zero, NestedScrollSource.UserInput)
+            motion.onPreFling(Velocity(0f, -4500f))
+            motion.finishTouch(cancelled = false)
+            yield()
+            clock.sendFrame(0L)
+            yield()
+            clock.sendFrame(128_000_000L)
+            yield()
+            assertTrue("fast flick remains visibly in motion at 128ms: ${motion.progress}", motion.progress in 0.20f..0.85f)
+            var maxOvershoot = 0f
+            repeat(70) {
+                clock.sendFrame((9 + it) * 16_000_000L)
+                yield()
+                if (motion.overshoot > maxOvershoot) maxOvershoot = motion.overshoot
+            }
+            assertTrue("collapse settles with subtle natural cushion bounce", maxOvershoot > 0.005f)
+            assertEquals(1f, motion.progress, .002f)
+            assertEquals(0f, motion.overshoot, .002f)
+        }
+    }
+
+    @Test
+    fun legacyClioCapsulePreferenceSafelyMigratesToLiquidGlassWithoutAlteringOthers() {
+        assertEquals("liquid_glass", normalizeNavigationStyle("clio_capsule"))
+        assertEquals("liquid_glass", normalizeNavigationStyle(null))
+        assertEquals("liquid_glass", normalizeNavigationStyle(""))
+        assertEquals("liquid_glass", normalizeNavigationStyle("liquid_glass"))
+        assertEquals("hyper_os_floating", normalizeNavigationStyle("hyper_os_floating"))
+        assertEquals("harmony_os_floating", normalizeNavigationStyle("harmony_os_floating"))
+        assertEquals("material", normalizeNavigationStyle("material"))
+        assertEquals("one", normalizeNavigationStyle("one"))
     }
 }

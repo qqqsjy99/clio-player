@@ -6,6 +6,7 @@ import android.database.ContentObserver
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import androidx.compose.animation.core.SpringSpec
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -55,7 +56,7 @@ internal fun rememberCapsuleScrollMotion(): CapsuleScrollMotion {
         onDispose { resolver.unregisterContentObserver(observer) }
     }
     val motion = remember(scope, density) {
-        with(density) { CapsuleScrollMotion(scope, 88.dp.toPx(), 10.dp.toPx(), 700.dp.toPx()) }
+        with(density) { CapsuleScrollMotion(scope, 104.dp.toPx(), 10.dp.toPx(), 700.dp.toPx()) }
     }
     SideEffect { motion.reduceMotion = reduced }
     return motion
@@ -77,7 +78,24 @@ internal fun capsuleSettleTarget(
     else -> previous
 }
 
-/** Reads scroll after the content and its toolbar have handled it. Every callback consumes zero. */
+/**
+ * 较缓、柔化起止并保留自然回弹的 Clio 液态玻璃底栏收展弹簧：
+ * 收起与展开均在约 480–720 ms 内柔和落定，即使快甩也不会瞬间跳变。
+ */
+internal fun liquidDockSettleSpring(collapsing: Boolean): SpringSpec<Float> =
+    if (collapsing) {
+        spring(dampingRatio = .72f, stiffness = 92f, visibilityThreshold = .001f)
+    } else {
+        spring(dampingRatio = .68f, stiffness = 84f, visibilityThreshold = .001f)
+    }
+
+/** 限制快甩注入弹簧的初速度，避免快甩直接跳到终态，同时保留自然方向动量。 */
+internal fun liquidDockReleaseVelocity(direction: Float, travelPx: Float, cancelled: Boolean): Float {
+    if (direction == 0f || cancelled || travelPx <= 0f) return 0f
+    return (direction / travelPx * 0.14f).coerceIn(-0.85f, 0.85f)
+}
+
+/** 仅观察子容器已消耗的纵向滚动，不消耗任何位移或速度。手指拖动直驱无延迟，松手走柔和回弹弹簧。 */
 @Stable
 internal class CapsuleScrollMotion(
     private val scope: CoroutineScope,
@@ -87,6 +105,11 @@ internal class CapsuleScrollMotion(
 ) : NestedScrollConnection {
     var progress by mutableFloatStateOf(0f)
         private set
+
+    /** 弹簧越过 [0, 1] 时的温和弹性尾段，仅供 graphicsLayer 表现自然回弹，不影响布局防碰撞。 */
+    var overshoot by mutableFloatStateOf(0f)
+        private set
+
     var reduceMotion by mutableStateOf(false)
     private var target = 0f
     private var dragging = false
@@ -112,6 +135,7 @@ internal class CapsuleScrollMotion(
         if (!dragging) {
             animation?.cancel()
             release?.cancel()
+            overshoot = 0f
             dragging = true
             dragProgress = progress
             directionTravel = 0f
@@ -124,15 +148,16 @@ internal class CapsuleScrollMotion(
             if (delta > 0f) reachedTop = false
         }
         if (topRemainder) reachedTop = true
-        if (!reduceMotion) progress = dragProgress
+        if (!reduceMotion) {
+            progress = dragProgress
+            overshoot = 0f
+        }
         if (!touching) settleAfterRelease()
         return Offset.Zero
     }
 
     override suspend fun onPreFling(available: Velocity): Velocity {
         val vertical = if (abs(available.y) > abs(available.x)) -available.y else 0f
-        // Compose also emits a zero-velocity fling while cancelling a scrollable. Let the
-        // final pointer pass distinguish cancellation from release before settling at rest.
         if (!touching || vertical != 0f) finish(vertical, cancelled = false)
         return Velocity.Zero
     }
@@ -148,6 +173,7 @@ internal class CapsuleScrollMotion(
         touching = true
         animation?.cancel()
         release?.cancel()
+        overshoot = 0f
     }
 
     fun finishTouch(cancelled: Boolean) {
@@ -161,8 +187,6 @@ internal class CapsuleScrollMotion(
     }
 
     private fun settleAfterRelease() {
-        // Give scrollables time to deliver their measured release velocity. This also handles
-        // wheel and accessibility input and containers that never dispatch a fling.
         release?.cancel()
         release = scope.launch {
             delay(40)
@@ -171,7 +195,7 @@ internal class CapsuleScrollMotion(
         }
     }
 
-    /** Keep the mini player anchored at the same point throughout its full-screen morph. */
+    /** 完整播放器开合期间锁定迷你播放器停靠点，避免几何跳位。 */
     fun holdForPlayer(held: Boolean) {
         if (heldForPlayer == held) return
         heldForPlayer = held
@@ -179,6 +203,7 @@ internal class CapsuleScrollMotion(
             animation?.cancel()
             release?.cancel()
             dragging = false
+            overshoot = 0f
         } else {
             settle(target)
         }
@@ -203,22 +228,29 @@ internal class CapsuleScrollMotion(
             abs(velocity) >= flingVelocityPx && directionTravel.sign == velocity.sign
         ) velocity else 0f
         val next = capsuleSettleTarget(target, dragProgress, direction, reachedTop, cancelled)
-        settle(next, if (direction != 0f && !cancelled) direction / travelPx else 0f)
+        val initialVelocity = liquidDockReleaseVelocity(direction, travelPx, cancelled)
+        settle(next, initialVelocity)
     }
 
     private fun settle(next: Float, velocity: Float = 0f) {
         animation?.cancel()
         target = next
         if (heldForPlayer) return
-        if (reduceMotion || progress == next) {
+        if (reduceMotion || (progress == next && overshoot == 0f)) {
             progress = next
+            overshoot = 0f
             return
         }
+        val start = progress + overshoot
+        val spec = liquidDockSettleSpring(collapsing = next > start)
         animation = scope.launch {
-            animate(progress, next, velocity.coerceIn(-7f, 7f), spring(dampingRatio = .83f, stiffness = 410f, visibilityThreshold = .002f)) { value, _ ->
-                progress = value.coerceIn(0f, 1f)
+            animate(start, next, velocity, spec) { value, _ ->
+                val clamped = value.coerceIn(0f, 1f)
+                progress = clamped
+                overshoot = (value - clamped).coerceIn(-.08f, .08f)
             }
             progress = next
+            overshoot = 0f
         }
     }
 }

@@ -69,7 +69,6 @@ import btm.m.auraplayer.ui.*
 import btm.m.auraplayer.ui.GlassIconDropdownMenu
 import btm.m.auraplayer.ui.navigation.CapsuleScrollMotion
 import btm.m.auraplayer.ui.navigation.ClioDockGeometry
-import btm.m.auraplayer.ui.navigation.clioCapsuleGlass
 import btm.m.auraplayer.ui.navigation.dockPhase
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
@@ -483,21 +482,29 @@ internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, song: Song?,
         val restingCorner by animateDpAsState(if (settledFullScreen) 0.dp else screenCorner,
             animationSpec = if (settledFullScreen) tween(180, easing = FastOutSlowInEasing) else snap(),
             label = "playerRestingCorner")
-        val miniCornerRadius = if (capsuleMotion != null) lerp(miniHeight / 2, 22.dp, capsuleCompact) else miniHeight / 2
-        val morphRadius = playerMorphCornerRadius(e, miniCornerRadius, screenCorner)
+        val morphRadius = playerMorphCornerRadius(e, miniHeight / 2, screenCorner)
         val radius = when {
-            capsuleMotion != null -> morphRadius * (1f - dockPhase(e, .88f, 1f))
             settledFullScreen -> restingCorner
+            capsuleMotion != null -> morphRadius * (1f - dockPhase(e, .88f, 1f))
             else -> morphRadius
         }
         val shape = if (radius <= 0.dp) RectangleShape else RoundedCornerShape(radius)
         val miniStartX = miniInset + (if (capsuleMini != null) lerp(capsuleMini.start, metrics.outerInset, dock) else metrics.outerInset)
         Box(Modifier.offset(miniStartX * (1f - e), miniY * (1f - e))
             .size(lerp(miniWidth, screenWidth, e), lerp(miniHeight, screenHeight, e))
+            .graphicsLayer {
+                if (capsuleMotion != null && e <= .001f) {
+                    val bounce = capsuleMotion.overshoot
+                    if (bounce != 0f) {
+                        scaleX = 1f - bounce * .36f
+                        scaleY = 1f - bounce * .28f
+                        translationY = bounce * 4.dp.toPx()
+                    }
+                }
+            }
             .then(when {
                 shareActive && e > .995f -> Modifier
                 settledFullScreen -> Modifier.background(playerBaseColor, shape)
-                capsuleMotion != null -> Modifier.clioCapsuleGlass(backdrop, shape, e, playerBaseColor)
                 else -> Modifier.miniPlayerMaterial(backdrop, style, shape, e, playerBaseColor)
             })
             .clip(shape)
