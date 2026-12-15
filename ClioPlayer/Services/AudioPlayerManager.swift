@@ -26,6 +26,9 @@ final class AudioPlayerManager: ObservableObject {
     /// 高频位置不再走 @Published：改由 `clock` 单独广播，避免整页刷新。
     private(set) var currentTimeMs: Int64 = 0
     @Published var durationMs: Int64 = 0
+    /// 当前 `durationMs` 归属于哪一首歌。切歌瞬间播放器仍持有上一首 item 的时长，
+    /// 小组件快照据此判断 `durationMs` 是否可采信，避免把上一首总时长带到新歌进度条。
+    private(set) var durationSongId: String = ""
     @Published var volume: Float = 1.0
     @Published var activeQuality: StreamQuality = .lossless
     @Published var currentTrackDetails: AudioTrackDetails?
@@ -44,6 +47,8 @@ final class AudioPlayerManager: ObservableObject {
     private var fadeTask: Task<Void, Never>?
     private var stallWatchdogTask: Task<Void, Never>?
     private var activeURL: URL?
+    /// 当前 AVPlayerItem 对应的歌曲 id，用于给播放器观测到的真实时长标注归属。
+    private var activeSongId: String = ""
 
     // 音频设置同步参数
     var fadeEnabled: Bool = true
@@ -90,18 +95,22 @@ final class AudioPlayerManager: ObservableObject {
         applyEffectiveVolume()
     }
 
-    /// 切歌时立刻停止旧声音并重置进度，避免解析新直链期间还响着上一首歌
-    func prepareForNewTrack(durationMs: Int64) {
+    /// 切歌时立刻停止旧声音并重置进度，避免解析新直链期间还响着上一首歌。
+    /// 时长与归属必须先于 `isPlaying = false` 写入：该 @Published 会同步触发
+    /// 小组件快照写入，若晚一步会读到上一首的 `durationMs` 并留下错误总时长。
+    func prepareForNewTrack(durationMs: Int64, songId: String) {
         fadeTask?.cancel()
         stallWatchdogTask?.cancel()
         itemStatusObserver?.invalidate()
         itemStatusObserver = nil
         activeURL = nil
+        activeSongId = songId
+        durationSongId = songId
+        self.durationMs = max(0, durationMs)
         player.pause()
         isPlaying = false
         currentTimeMs = 0
         clock.timeMs = 0
-        self.durationMs = max(0, durationMs)
     }
 
     func playURL(_ url: URL, song: Song, quality: StreamQuality, seekMs: Int64 = 0, autoPlay: Bool = true) {
@@ -110,6 +119,11 @@ final class AudioPlayerManager: ObservableObject {
         itemStatusObserver = nil
         activeURL = url
         activeQuality = quality
+        activeSongId = song.id
+        if durationSongId != song.id {
+            // 极端情况下（如直接 playURL 未经过 prepare）仍以新 item 的真实时长为准。
+            durationSongId = song.id
+        }
         currentTrackDetails = nil
 
         // 仅对本地文件启用 PreferPreciseDurationAndTimingKey；在线流媒体绝不开启，
@@ -456,8 +470,12 @@ final class AudioPlayerManager: ObservableObject {
                 }
                 if let dur = self.player.currentItem?.duration.seconds, dur.isFinite, dur > 0 {
                     let durMs = Int64(dur * 1000)
-                    // 仅在时长真正变化时写入 @Published，避免无谓刷新整页
+                    // 仅在时长真正变化时写入 @Published，避免无谓刷新整页。
+                    // 播放器真实时长可能晚于元数据到达，归属标记保证它不会被算到别的歌上。
                     if durMs != self.durationMs {
+                        if !self.activeSongId.isEmpty {
+                            self.durationSongId = self.activeSongId
+                        }
                         self.durationMs = durMs
                     }
                 }

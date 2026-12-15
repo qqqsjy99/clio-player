@@ -821,7 +821,7 @@ final class AppState: ObservableObject {
         playTask?.cancel()
         isResolvingStream = true
         if seekMs == 0 {
-            audio.prepareForNewTrack(durationMs: song.durationMs)
+            audio.prepareForNewTrack(durationMs: song.durationMs, songId: song.id)
         }
 
         let requestedQ: StreamQuality = {

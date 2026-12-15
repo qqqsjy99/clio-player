@@ -4,9 +4,9 @@ import SwiftUI
 import UIKit
 import WidgetKit
 
-/// 把当前歌曲、播放进度与逐字歌词同步到 App Group，供 2x2 / 4x2 桌面小组件读取。
+/// 把当前歌曲、播放进度与逐字歌词同步到 App Group，供 2x2 / 4x2 / 4x4 桌面小组件读取。
 /// 在切歌、歌词到达、播放/暂停、拖动进度、主题/倍速变化与前后台切换时触发时间线重载；
-/// 持续播放中每约 120 秒主动续期一次时间线，防止 150 秒窗口用尽后因 WidgetKit 预算推迟 `.after` 而停更。
+/// 持续播放中每约 120 秒主动续期一次时间线，防止 300 秒窗口用尽后因 WidgetKit 预算推迟 `.after` 而停更。
 @MainActor
 final class ClioWidgetBridge {
     static let shared = ClioWidgetBridge()
@@ -30,6 +30,9 @@ final class ClioWidgetBridge {
     private var lastRate: Double = 1
     private var lastWriteDate = Date.distantPast
     private var lastReloadDate = Date.distantPast
+    /// 最近一次写入快照的总时长与归属，用于在播放器真实时长晚到时只补一次重载。
+    private var lastSnapshotSongId = ""
+    private var lastSnapshotDurationMs: Int64 = 0
     private var coverSongId = ""
     private var coverTaskSongId = ""
     private let ioQueue = DispatchQueue(label: "clio.widget.bridge.io", qos: .utility)
@@ -54,6 +57,13 @@ final class ClioWidgetBridge {
             .sink { [weak self] _ in self?.handlePlayStateChanged() }
             .store(in: &cancellables)
 
+        // 在线流的总时长往往晚于歌曲元数据到达；等真实时长落定后补一次重载，
+        // 避免 4x2/4x4 进度条右侧长时间停在 0:00 或上一首的旧时长。
+        appState.audio.$durationMs
+            .removeDuplicates()
+            .sink { [weak self] _ in self?.handleDurationChanged() }
+            .store(in: &cancellables)
+
         // 逐字歌词性能分支把高频进度迁移到了独立的 PlaybackClock，
         // 小组件锚点校准同样只订阅这个 20Hz 时钟。
         appState.audio.clock.$timeMs
@@ -70,6 +80,12 @@ final class ClioWidgetBridge {
         appState.$settings
             .map(\.playbackSpeed)
             .removeDuplicates()
+            .sink { [weak self] _ in self?.writeSnapshot(reload: true) }
+            .store(in: &cancellables)
+
+        // 上滑回桌面前先补一次重载：`didEnterBackground` 往往在桌面首帧之后才触发，
+        // 提前在 `willResignActive` 写入并请求刷新，缩短首帧停留在旧快照 / 0:00 的时间。
+        NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)
             .sink { [weak self] _ in self?.writeSnapshot(reload: true) }
             .store(in: &cancellables)
 
@@ -113,6 +129,16 @@ final class ClioWidgetBridge {
     }
 
     private func handlePlayStateChanged() {
+        writeSnapshot(reload: true)
+    }
+
+    private func handleDurationChanged() {
+        guard let appState, let song = appState.currentSong else { return }
+        let known = max(song.durationMs,
+                        appState.audio.durationSongId == song.id ? appState.audio.durationMs : 0)
+        guard known > 0 else { return }
+        // 只有当前快照里的总时长确实变了（且变化可见）才重载，避免播放器抖动触发刷新风暴。
+        if lastSnapshotSongId == song.id && abs(known - lastSnapshotDurationMs) <= 500 { return }
         writeSnapshot(reload: true)
     }
 
@@ -183,6 +209,8 @@ final class ClioWidgetBridge {
             let empty = ClioWidgetSnapshot.empty
             lastIsPlaying = false
             lastWriteDate = now
+            lastSnapshotSongId = ""
+            lastSnapshotDurationMs = 0
             ioQueue.async {
                 ClioWidgetStore.save(empty)
                 if reload {
@@ -197,12 +225,17 @@ final class ClioWidgetBridge {
         let playhead = max(0, appState.audio.livePlaybackTimeMs())
         let snapshotLines = makeLines(from: appState.lyrics, playheadMs: playhead)
 
+        // 切歌瞬间 AVPlayer 仍持有上一首 item，`audio.durationMs` 可能还是上一首总时长；
+        // 只有归属当前歌曲的播放器时长才可采信，否则仅用当前歌曲元数据，避免旧时长残留。
+        let audioDuration = appState.audio.durationSongId == song.id ? appState.audio.durationMs : 0
+        let resolvedDuration = max(song.durationMs, audioDuration)
+
         var snapshot = ClioWidgetSnapshot()
         snapshot.songId = song.id
         snapshot.title = song.title
         snapshot.artist = song.artist
         snapshot.album = song.album
-        snapshot.durationMs = max(song.durationMs, appState.audio.durationMs)
+        snapshot.durationMs = resolvedDuration
         snapshot.anchorDate = now
         snapshot.anchorTimeMs = playhead
         snapshot.isPlaying = appState.audio.isPlaying
@@ -225,6 +258,8 @@ final class ClioWidgetBridge {
         lastIsPlaying = appState.audio.isPlaying
         lastRate = max(0.5, min(2.0, appState.settings.playbackSpeed))
         lastWriteDate = now
+        lastSnapshotSongId = song.id
+        lastSnapshotDurationMs = resolvedDuration
         if reload {
             lastReloadDate = now
         }
@@ -239,13 +274,13 @@ final class ClioWidgetBridge {
         }
     }
 
-    /// 2x2 与 4x2 是两种 kind，分别显式重载，避免某一尺寸的旧空态时间线
-    /// 因系统刷新预算被延后（reloadAllTimelines 之外再补一次定点重载）。
+    /// 三种尺寸各为独立 kind。一次 `reloadAllTimelines()` 已覆盖全部 kind，
+    /// 且只消耗一次刷新预算；此前额外补发的两次定点重载会让 WidgetKit 在
+    /// 短时间内收到三倍请求，反而更容易被节流丢弃，造成 2x2 停在旧快照、
+    /// 2x2 与 4x2 显示不同歌词行。这里统一收敛为单次全量重载。
     private func reloadWidgets(at date: Date) {
         lastReloadDate = date
         WidgetCenter.shared.reloadAllTimelines()
-        WidgetCenter.shared.reloadTimelines(ofKind: "ClioLyricSmall")
-        WidgetCenter.shared.reloadTimelines(ofKind: "ClioLyricMedium")
     }
 
     /// 只把当前行附近到后面的歌词带给 Widget，最多少量历史行。
