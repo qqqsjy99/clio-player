@@ -184,11 +184,15 @@ internal class CapsuleScrollMotion(
         }
     }
 
-    fun reset() {
+    fun expand() {
         dragging = false
         reachedTop = false
         release?.cancel()
         settle(0f)
+    }
+
+    fun reset() {
+        expand()
     }
 
     private fun finish(velocity: Float, cancelled: Boolean) {

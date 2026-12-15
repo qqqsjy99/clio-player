@@ -64,7 +64,7 @@ class CapsuleScrollMotionTest {
 
     @Test
     fun portraitDockSharesARowWithoutOverlappingDuringTheTransition() {
-        for (width in listOf(320.dp, 360.dp, 393.dp, 480.dp)) {
+        for (width in listOf(320.dp, 360.dp, 363.dp, 393.dp, 480.dp)) {
             for (tabs in 2..3) {
                 val dock = ClioDockGeometry(width, tabs, null, 0.dp, hasMini = true)
                 val fractions = (0..100).map { it / 100f }
@@ -72,31 +72,62 @@ class CapsuleScrollMotionTest {
                     val nav = dock.navigation(it)
                     val mini = dock.mini(it)
                     val search = dock.search(it)
-                    assertTrue("Tab touch targets", nav.width >= (48 * tabs + 10).dp)
+                    assertTrue("Nav touch target >= 48dp", nav.width >= 48.dp)
+                    assertTrue("Search touch target >= 48dp", search.width >= 48.dp)
                     assertTrue("Search stays inside the pane", search.start + search.width <= width)
-                    val collides = mini.bottom < nav.bottom + nav.height && mini.start + mini.width > nav.start
-                    assertTrue("Mini player intersects navigation at ${width.value}/$tabs/$it", !collides)
+                    val hitsNav = mini.bottom < nav.bottom + nav.height &&
+                        mini.start < nav.start + nav.width && mini.start + mini.width > nav.start
+                    val hitsSearch = mini.bottom < search.bottom + search.height &&
+                        mini.start < search.start + search.width && mini.start + mini.width > search.start
+                    assertTrue("Mini player intersects navigation at ${width.value}/$tabs/$it", !hitsNav)
+                    assertTrue("Mini player intersects search at ${width.value}/$tabs/$it", !hitsSearch)
                 }
-                assertTrue(dock.mini(1f).width < dock.mini(0f).width)
-                if (width >= 360.dp) assertEquals(dock.navigation(1f).bottom, dock.mini(1f).bottom)
+                val compactNav = dock.navigation(1f)
+                val compactMini = dock.mini(1f)
+                val compactSearch = dock.search(1f)
+                assertEquals(50.dp, compactMini.height)
+                assertEquals(compactNav.bottom, compactMini.bottom)
+                assertEquals(compactSearch.bottom, compactMini.bottom)
+                assertTrue("Left nav anchor sits before center mini", compactNav.start + compactNav.width < compactMini.start)
+                assertTrue("Center mini sits before right search", compactMini.start + compactMini.width < compactSearch.start)
+                assertTrue("Center mini gets priority width on ${width.value}dp", compactMini.width >= 192.dp)
+                assertTrue("Left nav collapses to single anchor", compactNav.width <= 50.dp)
             }
         }
     }
 
     @Test
+    fun noSongKeepsMultiTabCompactCapsuleAndUltraNarrowStacksSafely() {
+        val noSong = ClioDockGeometry(363.dp, 3, null, 0.dp, hasMini = false)
+        assertEquals(false, noSong.collapsesToSingleAnchor)
+        val nav = noSong.navigation(1f)
+        val search = noSong.search(1f)
+        assertTrue("No-song compact keeps all tab targets", nav.width >= (48 * 3 + 10).dp)
+        assertTrue(nav.start + nav.width < search.start)
+        assertTrue(search.start + search.width <= 363.dp)
+
+        val ultraNarrow = ClioDockGeometry(260.dp, 3, null, 0.dp, hasMini = true)
+        assertEquals(false, ultraNarrow.inlineMini)
+        val narrowMini = ultraNarrow.mini(1f)
+        val narrowNav = ultraNarrow.navigation(1f)
+        assertTrue("Ultra-narrow stacks mini above nav without overlap", narrowMini.bottom >= narrowNav.bottom + narrowNav.height)
+    }
+
+    @Test
     fun landscapeDockShrinksBothSurfacesAndKeepsTheSameBottomEdge() {
-        val dock = ClioDockGeometry(502.dp, 3, 225.dp, 22.dp, hasMini = true)
+        val dock = ClioDockGeometry(504.dp, 3, 225.dp, 22.dp, hasMini = true)
         for (step in 0..100) {
             val progress = step / 100f
             val nav = dock.navigation(progress)
             val mini = dock.mini(progress)
-            assertEquals(480f, (nav.start + nav.width).value, .001f)
+            assertEquals(482f, (nav.start + nav.width).value, .001f)
             assertEquals(nav.bottom, mini.bottom)
             assertEquals(nav.height, mini.height)
             assertTrue(mini.start + mini.width < nav.start)
         }
-        assertEquals(48.dp, dock.mini(1f).height)
-        assertTrue(dock.mini(1f).width < dock.mini(0f).width)
+        assertEquals(50.dp, dock.mini(1f).height)
+        assertEquals(50.dp, dock.navigation(1f).width)
+        assertTrue("Landscape mini keeps generous width for metadata and controls", dock.mini(1f).width >= 225.dp)
     }
 
     @Test
@@ -166,6 +197,19 @@ class CapsuleScrollMotionTest {
             motion.holdForPlayer(false)
             assertEquals(1f, motion.progress, .001f)
             assertEquals(4.5f, clioCapsuleBlurRadius(100).value, .001f)
+
+            motion.expand()
+            yield()
+            clock.sendFrame(0L)
+            yield()
+            clock.sendFrame(48_000_000L)
+            yield()
+            assertTrue("expand animates smoothly from compact", motion.progress in 0.05f..0.95f)
+            repeat(35) {
+                clock.sendFrame((4 + it) * 16_000_000L)
+                yield()
+            }
+            assertEquals(0f, motion.progress, .002f)
         }
     }
 }

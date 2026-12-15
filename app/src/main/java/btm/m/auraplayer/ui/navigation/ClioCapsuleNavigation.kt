@@ -8,21 +8,21 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.BlurredEdgeTreatment
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -53,10 +53,13 @@ import com.kyant.backdrop.Backdrop
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.shader.isRuntimeShaderSupported
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import kotlin.math.roundToInt
 
 internal const val CLIO_CAPSULE_NAVIGATION = "clio_capsule"
 
-private val capsuleShape = RoundedCornerShape(50)
+// Clio's sculpted squircle-pill geometry (distinct from circular buttons, zero per-frame allocation).
+private val capsuleShape = RoundedCornerShape(21.dp)
+private val searchShape = RoundedCornerShape(20.dp)
 
 @Composable
 internal fun ClioCapsuleDock(
@@ -81,17 +84,26 @@ internal fun ClioCapsuleDock(
 ) {
     Layout(modifier = modifier, content = {
         ClioCapsuleNavigation(
-            backdrop, tabIds, labels, selected, labelMode, tabsEnabled, motion,
-            Modifier.graphicsLayer { alpha = 1f - navExit }
+            backdrop = backdrop,
+            tabIds = tabIds,
+            labels = labels,
+            selected = selected,
+            labelMode = labelMode,
+            enabled = tabsEnabled,
+            collapsesToSingleAnchor = hasMini,
+            motion = motion,
+            modifier = Modifier.graphicsLayer { alpha = 1f - navExit }
                 .then(if (navExit > .001f) Modifier.blur((navExit * 10f).dp, BlurredEdgeTreatment.Unbounded) else Modifier),
-            onSelect,
+            onSelect = onSelect,
         )
         if (landscapeWidth == null) {
             ClioCapsuleSearch(
-                backdrop, searchPhase, searchEnabled,
-                Modifier.graphicsLayer { alpha = 1f - searchExit }
+                backdrop = backdrop,
+                searchPhase = searchPhase,
+                enabled = searchEnabled,
+                modifier = Modifier.graphicsLayer { alpha = 1f - searchExit }
                     .then(if (searchExit > .001f) Modifier.blur((searchExit * 10f).dp, BlurredEdgeTreatment.Unbounded) else Modifier),
-                onSearch,
+                onClick = onSearch,
             )
         }
     }) { measurables, constraints ->
@@ -127,6 +139,7 @@ private fun ClioCapsuleNavigation(
     selected: Int,
     labelMode: String,
     enabled: Boolean,
+    collapsesToSingleAnchor: Boolean,
     motion: CapsuleScrollMotion,
     modifier: Modifier,
     onSelect: (Int) -> Unit,
@@ -151,82 +164,150 @@ private fun ClioCapsuleNavigation(
         label = "capsuleSelection",
     )
     val labelsShown = LabelMode.fromPreference(labelMode)
-    Row(
-        modifier.clioCapsuleGlass(backdrop, capsuleShape)
+    val isSingleAnchor by remember(collapsesToSingleAnchor, motion) {
+        derivedStateOf { collapsesToSingleAnchor && motion.progress >= .5f }
+    }
+    val currentLabel = labels.getOrElse(selected) { labels.firstOrNull().orEmpty() }
+    val expandHint = tr("capsule_nav_expand", "展开导航")
+    val anchorModifier = if (isSingleAnchor) {
+        Modifier
+            .clickable(enabled = enabled, role = Role.Button) { motion.expand() }
+            .semantics { contentDescription = "$currentLabel，$expandHint" }
+    } else {
+        Modifier.selectableGroup()
+    }
+
+    Layout(
+        modifier = modifier
+            .clioCapsuleGlass(backdrop, capsuleShape)
             .clip(capsuleShape)
             .drawBehind {
-                val inset = 5.dp.toPx()
-                val slot = (size.width - 2 * inset) / tabIds.size
+                val compact = motion.progress
+                val collapsePhase = if (collapsesToSingleAnchor) dockPhase(compact, 0f, .60f) else 0f
+                val inset = (5.dp - 1.dp * collapsePhase).toPx()
+                val innerWidth = (size.width - 2 * inset).coerceAtLeast(0f)
+                val multiSlot = innerWidth / tabIds.size
                 val position = selectedPosition.value.coerceIn(0f, tabIds.lastIndex.toFloat())
                 val index = if (layoutDirection == LayoutDirection.Ltr) position else tabIds.lastIndex - position
-                val left = inset + slot * index + 2.dp.toPx()
-                val indicatorWidth = (slot - 4.dp.toPx()).coerceAtLeast(0f)
-                val compact = motion.progress
+                val multiLeft = inset + multiSlot * index + 2.dp.toPx()
+                val multiWidth = (multiSlot - 4.dp.toPx()).coerceAtLeast(0f)
+                val anchorLeft = inset + 2.dp.toPx()
+                val anchorWidth = (innerWidth - 4.dp.toPx()).coerceAtLeast(0f)
+                val left = multiLeft + (anchorLeft - multiLeft) * collapsePhase
+                val indicatorWidth = multiWidth + (anchorWidth - multiWidth) * collapsePhase
                 val vertical = (4.dp + 1.dp * compact).toPx()
                 val indicatorSize = Size(indicatorWidth, (size.height - 2 * vertical).coerceAtLeast(0f))
-                val indicatorCorner = CornerRadius((20.dp - 4.dp * compact).toPx())
+                val indicatorCorner = CornerRadius((17.dp - 2.dp * compact).toPx())
+                val pillAlpha = 1f - .28f * collapsePhase
                 drawRoundRect(
-                    color = selectedFill,
+                    color = selectedFill.copy(alpha = selectedFill.alpha * pillAlpha),
                     topLeft = Offset(left, vertical),
                     size = indicatorSize,
                     cornerRadius = indicatorCorner,
                 )
                 drawRoundRect(
-                    color = selectedRim,
+                    color = selectedRim.copy(alpha = selectedRim.alpha * pillAlpha),
                     topLeft = Offset(left, vertical),
                     size = indicatorSize,
                     cornerRadius = indicatorCorner,
                     style = Stroke(width = 0.75.dp.toPx()),
                 )
-                val lineWidth = (12.dp + 5.dp * compact).toPx()
+                val lineWidth = (12.dp + 3.dp * compact).toPx()
                 drawRoundRect(
                     color = palette.primary,
-                    topLeft = Offset(left + (indicatorWidth - lineWidth) / 2, size.height - (8.dp - compact.dp).toPx()),
-                    size = Size(lineWidth, 2.dp.toPx()),
-                    cornerRadius = CornerRadius(1.dp.toPx()),
+                    topLeft = Offset(left + (indicatorWidth - lineWidth) / 2, size.height - (7.5.dp - .5.dp * compact).toPx()),
+                    size = Size(lineWidth, 2.2.dp.toPx()),
+                    cornerRadius = CornerRadius(1.1.dp.toPx()),
                 )
             }
-            .selectableGroup()
-            .padding(horizontal = 5.dp),
-    ) {
-        tabIds.forEachIndexed { index, id ->
-            val label = labels[index]
-            val isSelected = index == selected
-            val ink = if (isSelected) palette.onSurface else palette.onSurface.copy(alpha = .75f)
-            Column(
-                modifier = Modifier.weight(1f).fillMaxHeight()
-                    .clip(RoundedCornerShape(20.dp))
-                    .selectable(selected = isSelected, enabled = enabled, role = Role.Tab) { onSelect(id) }
-                    .semantics { contentDescription = label }
-                    .padding(bottom = 4.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                if (labelsShown != LabelMode.TEXT_ONLY) {
-                    CapsuleGlyph(
-                        id, ink,
-                        if (labelsShown == LabelMode.ICON_ONLY) Modifier else Modifier.graphicsLayer {
-                            translationY = 7.dp.toPx() * dockPhase(motion.progress, .14f, .88f)
-                        },
-                    )
+            .then(anchorModifier),
+        content = {
+            tabIds.forEachIndexed { index, id ->
+                val label = labels[index]
+                val isSelected = index == selected
+                val ink = if (isSelected) palette.onSurface else palette.onSurface.copy(alpha = .75f)
+                val tabInteractive = if (isSingleAnchor) {
+                    Modifier.clearAndSetSemantics { }
+                } else {
+                    Modifier
+                        .clip(RoundedCornerShape(17.dp))
+                        .selectable(selected = isSelected, enabled = enabled, role = Role.Tab) { onSelect(id) }
+                        .semantics { contentDescription = label }
                 }
-                if (labelsShown != LabelMode.ICON_ONLY) {
-                    Text(
-                        text = label,
-                        modifier = Modifier.clearAndSetSemantics { }
-                            .then(if (labelsShown == LabelMode.TEXT_ONLY) Modifier else Modifier.graphicsLayer {
-                                val gone = dockPhase(motion.progress, .12f, .80f)
-                                alpha = 1f - gone
-                                translationY = -4.dp.toPx() * gone
-                            }),
-                        fontSize = if (labelsShown == LabelMode.TEXT_ONLY) 13.sp else 10.sp,
-                        lineHeight = if (labelsShown == LabelMode.TEXT_ONLY) 15.sp else 12.sp,
-                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                        color = ink,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                Column(
+                    modifier = tabInteractive
+                        .graphicsLayer {
+                            if (collapsesToSingleAnchor && !isSelected) {
+                                val fade = dockPhase(motion.progress, .04f, .42f)
+                                alpha = 1f - fade
+                                val s = 1f - .24f * fade
+                                scaleX = s
+                                scaleY = s
+                            }
+                        }
+                        .padding(bottom = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    if (labelsShown != LabelMode.TEXT_ONLY || isSingleAnchor) {
+                        CapsuleGlyph(
+                            id, ink,
+                            when {
+                                labelsShown == LabelMode.TEXT_ONLY -> Modifier.graphicsLayer {
+                                    alpha = if (collapsesToSingleAnchor && isSelected) dockPhase(motion.progress, .25f, .65f) else 0f
+                                }
+                                labelsShown == LabelMode.ICON_ONLY -> Modifier
+                                else -> Modifier.graphicsLayer {
+                                    translationY = 7.dp.toPx() * dockPhase(motion.progress, .14f, .72f)
+                                }
+                            },
+                        )
+                    }
+                    if (labelsShown != LabelMode.ICON_ONLY) {
+                        Text(
+                            text = label,
+                            modifier = Modifier.clearAndSetSemantics { }
+                                .then(
+                                    if (labelsShown == LabelMode.TEXT_ONLY && !collapsesToSingleAnchor) {
+                                        Modifier
+                                    } else {
+                                        Modifier.graphicsLayer {
+                                            val gone = dockPhase(motion.progress, .08f, .55f)
+                                            alpha = 1f - gone
+                                            translationY = -4.dp.toPx() * gone
+                                        }
+                                    }
+                                ),
+                            fontSize = if (labelsShown == LabelMode.TEXT_ONLY) 13.sp else 10.sp,
+                            lineHeight = if (labelsShown == LabelMode.TEXT_ONLY) 15.sp else 12.sp,
+                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                            color = ink,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
+            }
+        },
+    ) { measurables, constraints ->
+        val compact = motion.progress
+        val collapsePhase = if (collapsesToSingleAnchor) dockPhase(compact, 0f, .60f) else 0f
+        val inset = (5.dp.toPx() * (1f - collapsePhase)).roundToInt()
+        val innerWidth = (constraints.maxWidth - 2 * inset).coerceAtLeast(1)
+        val multiSlotWidth = (innerWidth / tabIds.size.coerceAtLeast(1)).coerceAtLeast(1)
+        val tabWidth = if (collapsesToSingleAnchor) {
+            maxOf(multiSlotWidth, minOf(constraints.maxWidth, 48.dp.roundToPx()))
+        } else {
+            multiSlotWidth
+        }
+        val tabConstraints = Constraints.fixed(tabWidth, constraints.maxHeight)
+        val placeables = measurables.map { it.measure(tabConstraints) }
+        layout(constraints.maxWidth, constraints.maxHeight) {
+            val centerX = (constraints.maxWidth - tabWidth) / 2f
+            placeables.forEachIndexed { index, placeable ->
+                val expandedX = inset + index * multiSlotWidth + (multiSlotWidth - tabWidth) / 2f
+                val x = expandedX + (centerX - expandedX) * collapsePhase
+                placeable.placeRelative(x.roundToInt(), 0, zIndex = if (index == selected) 1f else 0f)
             }
         }
     }
@@ -243,9 +324,9 @@ private fun ClioCapsuleSearch(
     val palette = MiuixTheme.colorScheme
     val label = tr("category_search_open", "搜索音乐")
     Box(
-        modifier.clioCapsuleGlass(backdrop, CircleShape)
-            .clip(CircleShape)
-            .drawBehind { drawCircle(palette.primary.copy(alpha = searchPhase * .22f)) }
+        modifier.clioCapsuleGlass(backdrop, searchShape)
+            .clip(searchShape)
+            .drawBehind { drawRect(palette.primary.copy(alpha = searchPhase * .22f)) }
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .semantics { contentDescription = label },
         contentAlignment = Alignment.Center,
