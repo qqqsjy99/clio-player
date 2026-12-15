@@ -475,7 +475,13 @@ struct ClioLyricProvider: TimelineProvider {
             let coversRestOfSong = songEnd > playhead && reachedHorizon && horizonEnd >= songEnd
             // 未来没有切行变化（间奏、尾奏或无歌词）时不必频繁重载，交给 App 状态变化触发即可。
             let hasFutureChanges = lastPlayhead > playhead + 500
-            if coversRestOfSong || !hasFutureChanges {
+            if snapshot.lines.isEmpty {
+                // 切歌瞬间常见「歌曲元数据先到、歌词后到」：若回桌面时先采用了这版无歌词时间线，
+                // 而歌词落盘后的重载又被 WidgetKit 节流/合并掉，默认 300 秒才会再请求时间线，
+                // 桌面会长时间停在占位音符。歌曲开始 10 秒内用短周期兜底重试，歌词到达后立即刷新；
+                // 超过 10 秒仍无歌词（纯音乐等）则回到 300 秒，避免持续消耗刷新预算。
+                policy = .after(now.addingTimeInterval(playhead < 10_000 ? 1.5 : 300))
+            } else if coversRestOfSong || !hasFutureChanges {
                 policy = .after(now.addingTimeInterval(300))
             } else {
                 let refresh = max(now.addingTimeInterval(30),
