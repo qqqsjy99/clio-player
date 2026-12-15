@@ -68,6 +68,36 @@ enum StreamQuality: String, Codable, CaseIterable, Identifiable {
         }
     }
 
+    /// 去除与 displayName 重复词后的规格副标，供音质切换/下载菜单展示。
+    var specSubtitle: String? {
+        switch self {
+        case .standard: return "128k"
+        case .higher: return "192k"
+        case .exhigh: return "320k HQ"
+        case .lossless: return "FLAC SQ"
+        case .hires: return "24bit"
+        case .jyeffect: return nil
+        case .sky: return "全景环绕"
+        case .jymaster: return nil
+        }
+    }
+
+    /// 菜单标题（中点分隔，避免「超清母带 · 超清母带」类重复文案）。
+    var menuTitle: String {
+        guard let spec = specSubtitle, !spec.isEmpty, spec != displayName else {
+            return displayName
+        }
+        return "\(displayName) · \(spec)"
+    }
+
+    /// 括号规格标题（避免「超清母带 (超清母带)」「高清臻音 (高清臻音)」类重复文案）。
+    var parenthesizedTitle: String {
+        guard let spec = specSubtitle, !spec.isEmpty, spec != displayName else {
+            return displayName
+        }
+        return "\(displayName) (\(spec))"
+    }
+
     var lxQuality: String {
         switch self {
         case .standard: return "128k"
@@ -269,6 +299,13 @@ struct CloudUserProfile: Codable, Equatable {
     let provider: MusicProviderKind
 }
 
+/// 网易云官方听歌排行条目（/api/v1/play/record 返回的歌曲与播放次数）。
+struct ListeningRankItem: Identifiable, Codable, Hashable {
+    let song: Song
+    let playCount: Int
+    var id: String { song.id }
+}
+
 struct UserPlaylist: Identifiable, Codable, Hashable {
     let id: String
     var name: String
@@ -363,4 +400,45 @@ struct SearchSuggestion: Identifiable, Hashable {
     /// 次级说明（如歌手名或类型标签）。
     let subtitle: String
     let kind: Kind
+}
+
+/// Cookie 字符串去重合并工具：
+/// 按 Cookie 键去重（保留最后一条非空值并维持首次出现顺序），
+/// 避免 WebView 多域 Cookie 重复拼接导致 UserDefaults / plist 中
+/// `MUSIC_A_T`、`MUSIC_R_T` 等键膨胀十余次；已登录 `MUSIC_U` 时剔除匿名 `MUSIC_A`。
+enum ClioCookieUtil {
+    static func deduplicated(_ cookie: String) -> String {
+        var order: [String] = []
+        var values: [String: String] = [:]
+        for part in cookie.split(separator: ";", omittingEmptySubsequences: true) {
+            let trimmed = part.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let eq = trimmed.firstIndex(of: "=") else { continue }
+            let key = trimmed[..<eq].trimmingCharacters(in: .whitespacesAndNewlines)
+            let val = trimmed[trimmed.index(after: eq)...].trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !key.isEmpty, !val.isEmpty else { continue }
+            if values[key] == nil {
+                order.append(key)
+            }
+            values[key] = val
+        }
+        let hasSession = !(values["MUSIC_U"] ?? "").isEmpty
+        var keptKeys: [String] = []
+        for key in order {
+            if hasSession && key == "MUSIC_A" { continue }
+            if values[key] != nil { keptKeys.append(key) }
+        }
+        return keptKeys.map { "\($0)=\(values[$0] ?? "")" }.joined(separator: "; ")
+    }
+
+    static func map(_ cookie: String) -> [String: String] {
+        var out: [String: String] = [:]
+        for part in deduplicated(cookie).split(separator: ";", omittingEmptySubsequences: true) {
+            let trimmed = part.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let eq = trimmed.firstIndex(of: "=") else { continue }
+            let key = trimmed[..<eq].trimmingCharacters(in: .whitespacesAndNewlines)
+            let val = trimmed[trimmed.index(after: eq)...].trimmingCharacters(in: .whitespacesAndNewlines)
+            if !key.isEmpty, !val.isEmpty { out[key] = val }
+        }
+        return out
+    }
 }

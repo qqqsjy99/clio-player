@@ -4,6 +4,12 @@ import UniformTypeIdentifiers
 // MARK: - 主题与颜色
 struct ThemeSettingsView: View {
     @EnvironmentObject var appState: AppState
+    @Environment(\.colorScheme) private var colorScheme
+
+    /// 调色盘快捷选色仅展示互不重复的 6 个预设主题色（跟随系统/封面/自定义已由上方菜单提供）。
+    private let presetThemes: [AccentThemeColor] = [
+        .ocean, .sakura, .forest, .amber, .twilight, .crimson
+    ]
 
     var body: some View {
         ScrollView {
@@ -85,30 +91,31 @@ struct ThemeSettingsView: View {
                         }
                     }
                     Divider().padding(.leading, 16)
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 12) {
-                            ForEach(AccentThemeColor.allCases) { theme in
-                                Button {
-                                    ClioHaptics.selection()
-                                    appState.updateSettings { $0.accentColor = theme }
-                                } label: {
-                                    Circle()
-                                        .fill(theme == .custom ? (Color(hexString: appState.settings.customAccentHex) ?? theme.color) : theme.color)
-                                        .frame(width: 34, height: 34)
-                                        .overlay {
-                                            if appState.settings.accentColor == theme {
-                                                Image(systemName: "checkmark")
-                                                    .font(.caption.bold())
-                                                    .foregroundStyle(.white)
-                                            }
+                    HStack(spacing: 0) {
+                        ForEach(presetThemes) { theme in
+                            Button {
+                                ClioHaptics.selection()
+                                appState.updateSettings { $0.accentColor = theme }
+                            } label: {
+                                Circle()
+                                    .fill(theme.color)
+                                    .frame(width: 34, height: 34)
+                                    .overlay {
+                                        if appState.settings.accentColor == theme {
+                                            Image(systemName: "checkmark")
+                                                .font(.caption.bold())
+                                                .foregroundStyle(theme.color.clioOnFilledColor(in: colorScheme))
                                         }
-                                }
-                                .buttonStyle(.plain)
+                                    }
+                                    .frame(maxWidth: .infinity)
+                                    .contentShape(Rectangle())
                             }
+                            .buttonStyle(ClioPressScaleButtonStyle(scale: 0.90))
+                            .accessibilityLabel(theme.title)
                         }
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 14)
                     }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 14)
                 }
             }
             .padding(.horizontal, 18)
@@ -376,14 +383,14 @@ struct CloudSettingsView: View {
         .navigationTitle("云端")
         .navigationBarTitleDisplayMode(.inline)
         .sheet(isPresented: $showNeteaseLogin) {
-            LoginWebView(platform: .netease) { cookie in
+            LoginWebView(platform: .netease, clearCookiesOnAppear: true) { cookie in
                 appState.saveNeteaseCookie(cookie)
                 showNeteaseLogin = false
                 Task { await appState.refreshHome() }
             }
         }
         .sheet(isPresented: $showQqLogin) {
-            LoginWebView(platform: .qq) { cookie in
+            LoginWebView(platform: .qq, clearCookiesOnAppear: true) { cookie in
                 appState.saveQqCookie(cookie)
                 showQqLogin = false
                 Task { await appState.refreshHome() }
@@ -485,9 +492,7 @@ struct CloudSettingsView: View {
                 if !appState.neteaseCookie.isEmpty {
                     Divider().padding(.leading, 16)
                     ClioSettingsRow(title: "退出登录", showChevron: false) {
-                        appState.saveNeteaseCookie("")
-                        appState.neteaseProfile = nil
-                        appState.neteaseUserPlaylists = []
+                        appState.logoutNetease()
                     }
                 }
             }
@@ -549,7 +554,7 @@ struct CloudSettingsView: View {
                 if !appState.qqCookie.isEmpty {
                     Divider().padding(.leading, 16)
                     ClioSettingsRow(title: "退出登录", showChevron: false) {
-                        appState.saveQqCookie("")
+                        appState.logoutQq()
                     }
                 }
             }

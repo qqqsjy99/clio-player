@@ -20,6 +20,7 @@ enum LocalSortOrder: String, CaseIterable, Identifiable {
 struct LibraryView: View {
     @EnvironmentObject var appState: AppState
     @Environment(\.clioLandscapeWide) private var isLandscapeWide
+    @Environment(\.colorScheme) private var colorScheme
     @State private var selectedTab = 0
     @State private var sortOrder: LocalSortOrder = .title
     @State private var showImporter = false
@@ -345,6 +346,10 @@ struct LibraryView: View {
         }
     }
 
+    private var actionFillColor: Color { appState.effectiveAccentColor }
+    private var actionOnFillColor: Color { actionFillColor.clioOnFilledColor(in: colorScheme) }
+    private var actionFillBorderColor: Color { actionFillColor.clioFilledBorderColor(in: colorScheme) }
+
     // MARK: - 歌曲分栏（支持多选批量操作 + A-Z 索引）
     private var songsTab: some View {
         ScrollViewReader { proxy in
@@ -389,13 +394,21 @@ struct LibraryView: View {
                                     Button {
                                         appState.play(songs: sortedSongs, startIndex: 0)
                                     } label: {
-                                        Label("全部播放 (\(sortedSongs.count))", systemImage: "play.fill")
-                                            .font(.subheadline.weight(.semibold))
-                                            .padding(.horizontal, 16)
-                                            .frame(height: 36)
+                                        HStack(spacing: 6) {
+                                            Image(systemName: "play.fill")
+                                                .font(.system(size: 12, weight: .semibold))
+                                            Text("全部播放 (\(sortedSongs.count))")
+                                                .font(.subheadline.weight(.semibold))
+                                                .lineLimit(1)
+                                                .minimumScaleFactor(0.75)
+                                        }
+                                        .foregroundStyle(actionOnFillColor)
+                                        .padding(.horizontal, 14)
+                                        .frame(height: 36)
+                                        .background(Capsule().fill(actionFillColor))
+                                        .overlay(Capsule().strokeBorder(actionFillBorderColor, lineWidth: 0.8))
                                     }
-                                    .buttonStyle(.borderedProminent)
-                                    .clipShape(Capsule())
+                                    .buttonStyle(ClioPressScaleButtonStyle(scale: 0.96))
 
                                     Button {
                                         appState.play(songs: sortedSongs.shuffled(), startIndex: 0)
@@ -446,7 +459,9 @@ struct LibraryView: View {
                                 }
                             }
                             .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-                            .padding(.horizontal, 18)
+                            .padding(.leading, 18)
+                            // 竖屏按歌名排序时右侧保留 A-Z 索引条净空，卡片圆角不被索引条压住。
+                            .padding(.trailing, sortOrder == .title && !isLandscapeWide ? 32 : 18)
                         }
                     }
                     .padding(.top, 8)
@@ -489,7 +504,7 @@ struct LibraryView: View {
         return HStack(spacing: 12) {
             if isMultiSelect {
                 Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                    .foregroundStyle(isSelected ? appState.effectiveAccentColor : .secondary)
+                    .foregroundStyle(isSelected ? appState.readableAccentColor(for: colorScheme) : .secondary)
             }
 
             Button {
@@ -710,8 +725,8 @@ struct LibraryView: View {
                     NavigationLink {
                         SongCollectionDetailView(
                             title: "我的喜欢",
-                            subtitle: "\(appState.favoriteSongs.count) 首歌曲",
-                            songs: appState.favoriteSongs,
+                            subtitle: "\(appState.localFavoriteSongs.count) 首歌曲",
+                            songs: appState.localFavoriteSongs,
                             liveSource: .localFavorites
                         )
                     } label: {
@@ -732,7 +747,7 @@ struct LibraryView: View {
                             .frame(width: 46, height: 46)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("我的喜欢").font(.body.weight(.medium)).foregroundStyle(.primary)
-                                Text("\(appState.favoriteSongs.count) 首歌曲").font(.caption).foregroundStyle(.secondary)
+                                Text("\(appState.localFavoriteSongs.count) 首歌曲").font(.caption).foregroundStyle(.secondary)
                             }
                             Spacer()
                             Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)

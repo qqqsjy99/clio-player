@@ -3,6 +3,7 @@ import SwiftUI
 struct CloudHubView: View {
     @EnvironmentObject var appState: AppState
     @Environment(\.clioLandscapeWide) private var isLandscapeWide
+    @Environment(\.colorScheme) private var colorScheme
     @State private var selectedTab = 0
     @State private var hasInitializedTab = false
     @State private var selectedPlaylist: CloudPlaylist?
@@ -12,6 +13,7 @@ struct CloudHubView: View {
     @State private var newPlaylistName = ""
     @State private var showReport = false
     @State private var actionSong: Song?
+    @State private var accountPanel: CloudAccountPlatform?
 
     private let titles = ["通用", "网易云音乐", "QQ音乐"]
 
@@ -67,18 +69,30 @@ struct CloudHubView: View {
                     .environmentObject(appState)
             }
             .sheet(isPresented: $showNeteaseLogin) {
-                LoginWebView(platform: .netease) { cookie in
+                LoginWebView(platform: .netease, clearCookiesOnAppear: true) { cookie in
                     appState.saveNeteaseCookie(cookie)
                     showNeteaseLogin = false
                     Task { await appState.refreshHome() }
                 }
             }
             .sheet(isPresented: $showQqLogin) {
-                LoginWebView(platform: .qq) { cookie in
+                LoginWebView(platform: .qq, clearCookiesOnAppear: true) { cookie in
                     appState.saveQqCookie(cookie)
                     showQqLogin = false
                     Task { await appState.refreshHome() }
                 }
+            }
+            .sheet(item: $accountPanel) { platform in
+                CloudAccountManagementSheet(platform: platform) {
+                    accountPanel = nil
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                        switch platform {
+                        case .netease: showNeteaseLogin = true
+                        case .qq: showQqLogin = true
+                        }
+                    }
+                }
+                .environmentObject(appState)
             }
             .sheet(isPresented: $showReport) {
                 ListeningReportSheet()
@@ -301,11 +315,13 @@ struct CloudHubView: View {
                         }
                     }
                     Spacer()
-                    Button(appState.neteaseCookie.isEmpty ? "登录" : "管理") {
-                        showNeteaseLogin = true
+                    accountActionButton(isNeteaseLoggedIn ? "管理" : "登录") {
+                        if isNeteaseLoggedIn {
+                            accountPanel = .netease
+                        } else {
+                            showNeteaseLogin = true
+                        }
                     }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
                 }
                 .padding(16)
                 .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
@@ -320,16 +336,23 @@ struct CloudHubView: View {
                     }
                     .buttonStyle(.plain)
 
-                    NavigationLink {
-                        SongCollectionDetailView(
-                            title: "听歌排行",
-                            subtitle: "近期常听单曲",
-                            songs: appState.recentSongs
-                        )
-                    } label: {
-                        quickTile(title: "听歌排行", count: "\(appState.recentSongs.count) 首", icon: "flame.fill", color: .orange)
+                    Group {
+                        if isNeteaseLoggedIn {
+                            NavigationLink {
+                                NeteaseListeningRankView()
+                            } label: {
+                                quickTile(title: "听歌排行", count: listeningRankTileCount, icon: "flame.fill", color: .orange)
+                            }
+                            .buttonStyle(.plain)
+                        } else {
+                            Button {
+                                showNeteaseLogin = true
+                            } label: {
+                                quickTile(title: "听歌排行", count: "登录后查看", icon: "flame.fill", color: .orange)
+                            }
+                            .buttonStyle(.plain)
+                        }
                     }
-                    .buttonStyle(.plain)
                 }
                 .padding(.horizontal, 18)
 
@@ -400,11 +423,13 @@ struct CloudHubView: View {
                             .foregroundStyle(.secondary)
                     }
                     Spacer()
-                    Button(appState.qqCookie.isEmpty ? "登录" : "管理") {
-                        showQqLogin = true
+                    accountActionButton(appState.qqCookie.isEmpty ? "登录" : "管理") {
+                        if appState.qqCookie.isEmpty {
+                            showQqLogin = true
+                        } else {
+                            accountPanel = .qq
+                        }
                     }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
                 }
                 .padding(16)
                 .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
@@ -485,6 +510,29 @@ struct CloudHubView: View {
         .buttonStyle(.plain)
     }
 
+    private var listeningRankTileCount: String {
+        if appState.neteaseListeningRankLoading { return "加载中…" }
+        if appState.neteaseListeningRankError != nil { return "点击重试" }
+        if appState.neteaseListeningRank.isEmpty { return "暂无记录" }
+        return "\(appState.neteaseListeningRank.count) 首"
+    }
+
+    private func accountActionButton(_ title: String, action: @escaping () -> Void) -> some View {
+        let fill = appState.effectiveAccentColor
+        let onFill = fill.clioOnFilledColor(in: colorScheme)
+        let border = fill.clioFilledBorderColor(in: colorScheme)
+        return Button(action: action) {
+            Text(title)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(onFill)
+                .padding(.horizontal, 14)
+                .frame(height: 34)
+                .background(Capsule().fill(fill))
+                .overlay(Capsule().strokeBorder(border, lineWidth: 0.8))
+        }
+        .buttonStyle(ClioPressScaleButtonStyle(scale: 0.94))
+    }
+
     private func quickTile(title: String, count: String, icon: String, color: Color) -> some View {
         HStack(spacing: 12) {
             Image(systemName: icon)
@@ -553,6 +601,7 @@ enum SongCollectionLiveSource: Equatable {
 struct SongCollectionDetailView: View {
     @EnvironmentObject var appState: AppState
     @Environment(\.clioLandscapeWide) private var isLandscapeWide
+    @Environment(\.colorScheme) private var colorScheme
     let title: String
     let subtitle: String
     let songs: [Song]
@@ -567,7 +616,7 @@ struct SongCollectionDetailView: View {
         guard let liveSource else { return songs }
         switch liveSource {
         case .localFavorites:
-            return appState.favoriteSongs
+            return appState.localFavoriteSongs
         case .cloudFavorites:
             return appState.cloudFavoriteSongs
         case .recent:
@@ -604,6 +653,9 @@ struct SongCollectionDetailView: View {
     var body: some View {
         let activeSongs = resolvedSongs
         let activeSubtitle = resolvedSubtitle
+        let fillColor = appState.effectiveAccentColor
+        let onFill = fillColor.clioOnFilledColor(in: colorScheme)
+        let fillBorder = fillColor.clioFilledBorderColor(in: colorScheme)
         List {
             if !activeSongs.isEmpty {
                 if isLandscapeWide {
@@ -631,9 +683,10 @@ struct SongCollectionDetailView: View {
                             } label: {
                                 Image(systemName: "play.fill")
                                     .font(.system(size: 16, weight: .semibold))
-                                    .foregroundStyle(.white)
+                                    .foregroundStyle(onFill)
                                     .frame(width: 42, height: 42)
-                                    .background(Circle().fill(appState.effectiveAccentColor))
+                                    .background(Circle().fill(fillColor))
+                                    .overlay(Circle().strokeBorder(fillBorder, lineWidth: 0.8))
                             }
                             .buttonStyle(ClioPressScaleButtonStyle(scale: 0.90))
                             .accessibilityLabel("全部播放")
@@ -655,23 +708,12 @@ struct SongCollectionDetailView: View {
                     }
                 } else {
                     Section {
-                        HStack(spacing: 12) {
-                            Button {
-                                appState.play(songs: filtered, startIndex: 0)
-                            } label: {
-                                Label("全部播放 (\(filtered.count))", systemImage: "play.fill")
-                                    .frame(maxWidth: .infinity)
-                            }
-                            .buttonStyle(.borderedProminent)
-
-                            Button {
-                                appState.play(songs: filtered.shuffled(), startIndex: 0)
-                            } label: {
-                                Label("随机播放", systemImage: "shuffle")
-                                    .frame(maxWidth: .infinity)
-                            }
-                            .buttonStyle(.bordered)
-                        }
+                        ClioCollectionActionBar(
+                            playTitle: "全部播放",
+                            count: filtered.count,
+                            onPlayAll: { appState.play(songs: filtered, startIndex: 0) },
+                            onShuffle: { appState.play(songs: filtered.shuffled(), startIndex: 0) }
+                        )
                         .listRowBackground(Color.clear)
                         .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
                     }
@@ -1043,5 +1085,335 @@ struct CloudPlaylistCollectionListView: View {
         }
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+// MARK: - 云端账号管理面板（展示账号 / 切换账号 / 退出登录）
+
+enum CloudAccountPlatform: String, Identifiable {
+    case netease
+    case qq
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .netease: return "网易云音乐"
+        case .qq: return "QQ 音乐"
+        }
+    }
+}
+
+struct CloudAccountManagementSheet: View {
+    @EnvironmentObject var appState: AppState
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
+    let platform: CloudAccountPlatform
+    let onSwitchAccount: () -> Void
+    @State private var showLogoutConfirm = false
+
+    private var accent: Color {
+        appState.readableAccentColor(for: colorScheme)
+    }
+
+    private var isLoggedIn: Bool {
+        switch platform {
+        case .netease: return !appState.neteaseCookie.isEmpty
+        case .qq: return !appState.qqCookie.isEmpty
+        }
+    }
+
+    private var accountTitle: String {
+        switch platform {
+        case .netease:
+            if let profile = appState.neteaseProfile, !profile.nickname.isEmpty {
+                return profile.nickname
+            }
+            return isLoggedIn ? "网易云音乐账号" : "未登录网易云音乐"
+        case .qq:
+            if let uin = ClioCookieUtil.map(appState.qqCookie)["uin"], !uin.isEmpty {
+                return "QQ \(uin)"
+            }
+            return isLoggedIn ? "QQ 音乐账号" : "未登录 QQ 音乐"
+        }
+    }
+
+    private var accountSubtitle: String {
+        switch platform {
+        case .netease:
+            if let uid = appState.neteaseProfile?.userId, !uid.isEmpty {
+                return "UID: \(uid)"
+            }
+            return isLoggedIn ? "已连接网易云音乐" : "登录后同步个人歌单、红心与听歌排行"
+        case .qq:
+            if isLoggedIn {
+                return "已登录 · 已同步 \(appState.qqUserPlaylists.count) 个个人歌单"
+            }
+            return "登录后同步个人歌单与高品音质解析"
+        }
+    }
+
+    var body: some View {
+        ClioSheetContainer(title: "账号管理", subtitle: platform.title) {
+            ScrollView {
+                VStack(spacing: 14) {
+                    HStack(spacing: 14) {
+                        if platform == .netease, let profile = appState.neteaseProfile {
+                            CoverArtworkView(urlString: profile.avatarURL, size: 56, cornerRadius: 28)
+                        } else {
+                            Image(systemName: platform == .netease ? "person.crop.circle.fill" : "music.note.house.fill")
+                                .font(.system(size: 46))
+                                .foregroundStyle(platform == .netease ? accent : Color.green)
+                                .frame(width: 56, height: 56)
+                        }
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(accountTitle)
+                                .font(.headline)
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
+                            Text(accountSubtitle)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                        Spacer(minLength: 8)
+                        Text(isLoggedIn ? "已登录" : "未登录")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(accent)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 4)
+                            .background(accent.opacity(colorScheme == .dark ? 0.18 : 0.12), in: Capsule())
+                    }
+                    .padding(16)
+                    .background(
+                        RoundedRectangle(cornerRadius: 24, style: .continuous)
+                            .fill(colorScheme == .dark ? Color.white.opacity(0.08) : Color.white.opacity(0.88))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 24, style: .continuous)
+                            .strokeBorder(colorScheme == .dark ? Color.white.opacity(0.12) : Color.black.opacity(0.06), lineWidth: 0.6)
+                    )
+
+                    ClioSheetCardGroup {
+                        ClioSheetActionRow(
+                            icon: "arrow.triangle.2.circlepath",
+                            title: "切换账号",
+                            subtitle: "退出当前账号并重新登录\(platform.title)",
+                            tint: accent,
+                            showChevron: true
+                        ) {
+                            switchAccount()
+                        }
+                        ClioSheetDivider()
+                        ClioSheetActionRow(
+                            icon: "rectangle.portrait.and.arrow.right",
+                            title: "退出登录",
+                            subtitle: "清除本机登录状态与网页登录 Cookie",
+                            destructive: true
+                        ) {
+                            showLogoutConfirm = true
+                        }
+                    }
+
+                    Text("切换或退出账号会清除云端通用中的网易云红心残留与会话数据；本地音频收藏不会删除。")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.leading)
+                        .padding(.horizontal, 6)
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 6)
+                .padding(.bottom, 24)
+            }
+        }
+        .clioSheetPresentation(detents: [.medium, .large])
+        .confirmationDialog(
+            "退出\(platform.title)账号？",
+            isPresented: $showLogoutConfirm,
+            titleVisibility: .visible
+        ) {
+            Button("退出登录", role: .destructive) {
+                ClioHaptics.medium()
+                performLogout()
+                dismiss()
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("退出后将清除该账号在本机的登录状态与网络 Cookie；本地音频文件与收藏保留。")
+        }
+    }
+
+    private func switchAccount() {
+        ClioHaptics.light()
+        performLogout()
+        onSwitchAccount()
+    }
+
+    private func performLogout() {
+        switch platform {
+        case .netease: appState.logoutNetease()
+        case .qq: appState.logoutQq()
+        }
+    }
+}
+
+// MARK: - 网易云官方听歌排行（/api/v1/play/record 真实数据）
+
+struct NeteaseListeningRankView: View {
+    @EnvironmentObject var appState: AppState
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var items: [ListeningRankItem] { appState.neteaseListeningRank }
+    private var songs: [Song] { items.map(\.song) }
+
+    private var accent: Color {
+        appState.readableAccentColor(for: colorScheme)
+    }
+
+    private var weekBinding: Binding<Bool> {
+        Binding(
+            get: { appState.neteaseListeningRankWeek },
+            set: { newValue in
+                guard newValue != appState.neteaseListeningRankWeek else { return }
+                Task { await appState.refreshNeteaseListeningRank(week: newValue) }
+            }
+        )
+    }
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(spacing: 14) {
+                Picker("排行范围", selection: weekBinding) {
+                    Text("累计最常听").tag(false)
+                    Text("最近一周").tag(true)
+                }
+                .pickerStyle(.segmented)
+                .padding(.horizontal, 18)
+
+                if appState.neteaseListeningRankLoading && items.isEmpty {
+                    ProgressView("正在加载网易云听歌排行…")
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 56)
+                } else if let error = appState.neteaseListeningRankError {
+                    VStack(spacing: 12) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.system(size: 30))
+                            .foregroundStyle(.orange)
+                        Text(error)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                        Button {
+                            Task { await appState.refreshNeteaseListeningRank() }
+                        } label: {
+                            Text("重新加载")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(accent)
+                                .padding(.horizontal, 18)
+                                .padding(.vertical, 9)
+                                .background(accent.opacity(colorScheme == .dark ? 0.18 : 0.12), in: Capsule())
+                        }
+                        .buttonStyle(ClioPressScaleButtonStyle(scale: 0.96))
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 44)
+                    .padding(.horizontal, 24)
+                } else if items.isEmpty {
+                    VStack(spacing: 12) {
+                        Image(systemName: "flame")
+                            .font(.system(size: 32))
+                            .foregroundStyle(.secondary)
+                        Text("暂无网易云听歌排行数据")
+                            .font(.headline)
+                        Text("在网易云音乐播放歌曲后，官方排行会同步到这里。")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                        Button {
+                            Task { await appState.refreshNeteaseListeningRank() }
+                        } label: {
+                            Text("刷新")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(accent)
+                                .padding(.horizontal, 18)
+                                .padding(.vertical, 9)
+                                .background(accent.opacity(colorScheme == .dark ? 0.18 : 0.12), in: Capsule())
+                        }
+                        .buttonStyle(ClioPressScaleButtonStyle(scale: 0.96))
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 44)
+                    .padding(.horizontal, 24)
+                } else {
+                    VStack(spacing: 10) {
+                        Text("\(appState.neteaseListeningRankWeek ? "最近一周" : "累计最常听") · 共 \(items.count) 首")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 18)
+
+                        ClioCollectionActionBar(
+                            playTitle: "播放全部",
+                            count: songs.count,
+                            onPlayAll: { appState.play(songs: songs, startIndex: 0) },
+                            onShuffle: { appState.play(songs: songs.shuffled(), startIndex: 0) }
+                        )
+                        .padding(.horizontal, 18)
+                    }
+
+                    VStack(spacing: 0) {
+                        ForEach(Array(items.enumerated()), id: \.element.id) { idx, item in
+                            Button {
+                                appState.play(songs: songs, startIndex: idx)
+                            } label: {
+                                HStack(spacing: 12) {
+                                    Text("\(idx + 1)")
+                                        .font(.system(size: 15, weight: .bold, design: .rounded))
+                                        .foregroundStyle(idx < 3 ? accent : Color.secondary)
+                                        .frame(width: 28, alignment: .center)
+                                    CoverArtworkView(urlString: item.song.artworkURL, size: 46, cornerRadius: 12)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(item.song.title)
+                                            .font(.body.weight(.medium))
+                                            .foregroundStyle(.primary)
+                                            .lineLimit(1)
+                                        Text(item.song.artist)
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                            .lineLimit(1)
+                                    }
+                                    Spacer(minLength: 8)
+                                    Text("\(item.playCount) 次")
+                                        .font(.caption.monospacedDigit())
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                }
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 10)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+
+                            if idx < items.count - 1 {
+                                Divider().padding(.leading, 100)
+                            }
+                        }
+                    }
+                    .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                    .padding(.horizontal, 18)
+                }
+            }
+            .padding(.top, 8)
+            .padding(.bottom, 28)
+        }
+        .background(Color(.systemGroupedBackground))
+        .navigationTitle("听歌排行")
+        .navigationBarTitleDisplayMode(.inline)
+        .task {
+            await appState.refreshNeteaseListeningRank()
+        }
+        .refreshable {
+            await appState.refreshNeteaseListeningRank()
+        }
     }
 }

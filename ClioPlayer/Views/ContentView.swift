@@ -34,7 +34,7 @@ struct ContentView: View {
                         portraitLayout
                     }
                 }
-                .tint(appState.effectiveAccentColor)
+                .clioAdaptiveTint()
                 // 播放页展开时底层 Tab 不参与无障碍枚举，避免 VoiceOver 焦点泄漏（P2-10）。
                 .accessibilityHidden(showFullPlayer)
 
@@ -46,7 +46,7 @@ struct ContentView: View {
                     PlayerSurfaceHost(isPresented: $showFullPlayer, morph: morph)
                         .environmentObject(appState)
                         .environmentObject(playerChrome)
-                        .tint(appState.effectiveAccentColor)
+                        .clioAdaptiveTint()
                         .zIndex(100)
                 }
             }
@@ -89,7 +89,7 @@ struct ContentView: View {
             .sheet(isPresented: $showSettings) {
                 SettingsView()
                     .environmentObject(appState)
-                    .tint(appState.effectiveAccentColor)
+                    .clioAdaptiveTint()
                     .preferredColorScheme(appState.settings.themeMode.colorScheme)
             }
             .alert("播放提示", isPresented: Binding(

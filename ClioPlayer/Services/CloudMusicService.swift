@@ -2562,6 +2562,61 @@ final class CloudMusicService {
         return (json["code"] as? Int ?? -1) == 200
     }
 
+    /// 网易云官方听歌排行（/api/v1/play/record，对齐 Android OfficialNeteaseClient user/record）。
+    /// - Parameters:
+    ///   - week: true 返回最近一周（weekData），false 返回累计（allData）。
+    ///   - Returns: 失败返回 nil；成功即使无记录也返回数组（以区分网络失败与空排行）。
+    func fetchNeteaseListeningRank(uid: String, week: Bool, cookie: String) async -> [ListeningRankItem]? {
+        guard !uid.isEmpty, !cookie.isEmpty else { return nil }
+        let type = week ? 1 : 0
+        if let json = await postNeteaseEapi(
+            path: "/api/v1/play/record",
+            payload: ["uid": uid, "type": type],
+            cookie: cookie
+        ), let parsed = parseNeteaseListeningRank(json, week: week) {
+            return parsed
+        }
+        // 降级直连 /api/v1/play/record
+        guard let url = URL(string: "https://music.163.com/api/v1/play/record") else { return nil }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.httpBody = "uid=\(uid)&type=\(type)".data(using: .utf8)
+        req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        req.setValue("https://music.163.com/", forHTTPHeaderField: "Referer")
+        req.setValue(sanitizedNeteaseCookie(cookie), forHTTPHeaderField: "Cookie")
+        guard let (data, _) = try? await session.data(for: req),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              (json["code"] as? Int ?? 200) == 200 else {
+            return nil
+        }
+        return parseNeteaseListeningRank(json, week: week)
+    }
+
+    private func parseNeteaseListeningRank(_ json: [String: Any], week: Bool) -> [ListeningRankItem]? {
+        let key = week ? "weekData" : "allData"
+        let rows: [[String: Any]]
+        if let direct = json[key] as? [[String: Any]] {
+            rows = direct
+        } else if let dataObj = json["data"] as? [String: Any], let nested = dataObj[key] as? [[String: Any]] {
+            rows = nested
+        } else if json[key] != nil {
+            rows = []
+        } else {
+            return nil
+        }
+        var seen = Set<String>()
+        var out: [ListeningRankItem] = []
+        for row in rows {
+            guard let songObj = row["song"] as? [String: Any],
+                  let song = parseNeteaseTrack(songObj) else { continue }
+            let count = max(0, jsonInt(row["playCount"]) > 0 ? jsonInt(row["playCount"]) : jsonInt(row["playedCount"]))
+            if seen.insert(song.id).inserted {
+                out.append(ListeningRankItem(song: song, playCount: count))
+            }
+        }
+        return out
+    }
+
     // MARK: - 网易云 EAPI 请求辅助
 
     private func parseCookieMap(_ cookie: String) -> [String: String] {
