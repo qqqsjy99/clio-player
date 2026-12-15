@@ -10,6 +10,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.unit.dp
 import btm.m.auraplayer.ui.DEFAULT_MATERIAL_EXPRESSIVE_SEED
@@ -51,9 +52,13 @@ internal fun Modifier.miniPlayerMaterial(
 ): Modifier {
     val dark = MiuixTheme.colorScheme.surface.luminance() < .5f
     val chromeStyle = btm.m.auraplayer.ui.resolveBottomBarChromeUiStyle(style)
+    val progress = expansion.coerceIn(0f, 1f)
+    val surfaceBlend = (progress / .24f).coerceIn(0f, 1f)
+    val fade = 1f - if (settledBaseColor != null) surfaceBlend else progress
+    // All mini materials converge on exactly the same opaque player base.
+    if (surfaceBlend == 1f && settledBaseColor != null) return background(settledBaseColor, shape)
     if (chromeStyle == btm.m.auraplayer.ui.AppUiStyle.MATERIAL) {
         val expressive = LocalAuraExpressiveScheme.current ?: rememberAuraExpressiveScheme(DEFAULT_MATERIAL_EXPRESSIVE_SEED, dark)
-        val fade = (1f - expansion).coerceIn(0f, 1f)
         val container = expressive.surfaceContainerHigh
         return this
             .shadow(
@@ -63,12 +68,11 @@ internal fun Modifier.miniPlayerMaterial(
                 ambientColor = Color.Black.copy(alpha = (if (dark) .45f else .18f) * fade),
                 spotColor = Color.Black.copy(alpha = (if (dark) .45f else .18f) * fade),
             )
-            .background(container, shape)
+            .background(lerp(container, settledBaseColor ?: container, surfaceBlend), shape)
             .border(BorderStroke(1.dp, expressive.outlineVariant.copy(alpha = (if (dark) .32f else .5f) * fade)), shape)
     }
     if (chromeStyle == btm.m.auraplayer.ui.AppUiStyle.ONE) {
         val onePalette = btm.m.auraplayer.ui.rememberActiveOneUiPalette()
-        val fade = (1f - expansion).coerceIn(0f, 1f)
         val container = Color(onePalette.card)
         return this
             .shadow(
@@ -78,11 +82,10 @@ internal fun Modifier.miniPlayerMaterial(
                 ambientColor = Color.Black.copy(alpha = (if (dark) .48f else .14f) * fade),
                 spotColor = Color.Black.copy(alpha = (if (dark) .48f else .14f) * fade),
             )
-            .background(container, shape)
+            .background(lerp(container, settledBaseColor ?: container, surfaceBlend), shape)
             .border(BorderStroke(0.75.dp, Color(onePalette.divider).copy(alpha = fade)), shape)
     }
     if (!btm.m.auraplayer.ui.LocalAdvancedMaterialEnabled.current) {
-        val fade = (1f - expansion).coerceIn(0f, 1f)
         val solidContainer = if (dark) Color(0xFF242424) else Color(0xFFF5F5F5)
         return this
             .shadow(
@@ -92,18 +95,13 @@ internal fun Modifier.miniPlayerMaterial(
                 ambientColor = Color.Black.copy(alpha = .35f * fade),
                 spotColor = Color.Black.copy(alpha = .35f * fade),
             )
-            .background(solidContainer, shape)
+            .background(lerp(solidContainer, settledBaseColor ?: solidContainer, surfaceBlend), shape)
     }
     // Skip expensive full-screen backdrop blur/refraction once the expanding container
     // has transitioned to the player's base surface.
-    val progress = expansion.coerceIn(0f, 1f)
-    if (progress >= .24f && settledBaseColor != null) {
-        return background(settledBaseColor, shape)
-    }
-    val isMorphing = progress > .001f
     val glassFade = (1f - progress / .24f).coerceIn(0f, 1f)
     val lensFade = (1f - progress / .12f).coerceIn(0f, 1f)
-    val backingAlpha = if (settledBaseColor != null) (progress / .24f).coerceIn(0f, 1f) else 0f
+    val backingAlpha = if (settledBaseColor != null) surfaceBlend else 0f
     val material = rememberModuleNavigationMaterial(style)
     val liquid = style == "liquid_glass"
     val harmony = style == "harmony_os_floating"
@@ -114,7 +112,7 @@ internal fun Modifier.miniPlayerMaterial(
         vibrancy()
         blur(playerMiniBlurRadius(style, material.blur).toPx())
         if (lensFade > .01f) {
-            val chromatic = !isMorphing && (material.dispersion ?: false)
+            val chromatic = material.dispersion ?: false
             val minDim = size.minDimension
             if (liquid) {
                 lens(
@@ -126,7 +124,7 @@ internal fun Modifier.miniPlayerMaterial(
                 lens(
                     safeLiquidLensHeightPx(16.dp.toPx() * material.thickness / 100f * lensFade, minDim, maxRatio = 0.44f),
                     safeLiquidLensAmountPx(32.dp.toPx() * material.refraction / 100f * lensFade, minDim, maxRatio = 0.56f),
-                    depthEffect = !isMorphing,
+                    depthEffect = true,
                     chromaticAberration = chromatic,
                 )
             }

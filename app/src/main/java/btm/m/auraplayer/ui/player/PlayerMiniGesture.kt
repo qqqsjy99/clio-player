@@ -6,9 +6,10 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import kotlin.math.abs
 
-internal enum class MiniPlayerDragAxis { TRACK, EXPAND }
+internal enum class PlayerDragAxis { TRACK, EXPANSION }
 
 internal fun miniTrackDragFraction(distancePx: Float, travelPx: Float): Float =
     .46f * distancePx / (travelPx.coerceAtLeast(1f) + abs(distancePx))
@@ -21,73 +22,39 @@ internal fun miniTrackExitFraction(distancePx: Float, thresholdPx: Float, releas
 internal fun miniTrackIncomingAlpha(fraction: Float): Float =
     1f - ((1f - abs(fraction)) / (1f - .46f)).coerceIn(0f, 1f)
 
-/** Gesture-only values. Ownership transfers to the expansion animation before reset. */
-@Stable
-internal class MiniPlayerDragState {
-    var axis by mutableStateOf<MiniPlayerDragAxis?>(null)
-        private set
-    var progress by mutableFloatStateOf(0f)
-        private set
-    var horizontalOffset by mutableFloatStateOf(0f)
-        private set
-    private var origin = 0f
-    private var distanceY = 0f
-
-    fun begin(axis: MiniPlayerDragAxis, expansion: Float) {
-        reset()
-        this.axis = axis
-        origin = expansion.coerceIn(0f, 1f)
-        progress = origin
-    }
-
-    fun update(delta: Offset, range: Float, width: Float) {
-        when (axis) {
-            MiniPlayerDragAxis.EXPAND -> {
-                distanceY += delta.y
-                progress = (origin - distanceY / range.coerceAtLeast(1f)).coerceIn(0f, 1f)
-            }
-            MiniPlayerDragAxis.TRACK -> {
-                val limit = width.coerceAtLeast(1f)
-                horizontalOffset = (horizontalOffset + delta.x).coerceIn(-limit, limit)
-            }
-            null -> Unit
-        }
-    }
-
-    fun reset() {
-        axis = null
-        progress = 0f
-        horizontalOffset = 0f
-        origin = 0f
-        distanceY = 0f
-    }
-}
-
-/** Lives on the morphing container, not on controls removed partway through expansion. */
+/** The container owns both directions for the lifetime of a touch. Children can consume slop first. */
 @Composable
-internal fun Modifier.playerMiniDragGesture(
-    enabled: Boolean,
+internal fun Modifier.playerDragGesture(
+    canExpand: Boolean,
+    canCollapse: Boolean,
+    headerBottom: Float?,
     allowTrackSwipe: Boolean,
-    onStart: (MiniPlayerDragAxis) -> Unit,
-    onDelta: (Offset) -> Unit,
-    onEnd: (Boolean) -> Unit,
+    onStart: (PlayerDragAxis) -> Unit,
+    onDelta: (PlayerDragAxis, Offset) -> Unit,
+    onEnd: (PlayerDragAxis, Boolean, Float, Float) -> Unit,
 ): Modifier {
-    val canStart by rememberUpdatedState(enabled)
+    val expands by rememberUpdatedState(canExpand)
+    val collapses by rememberUpdatedState(canCollapse)
+    val header by rememberUpdatedState(headerBottom)
     val canSwipeTracks by rememberUpdatedState(allowTrackSwipe)
     val startCallback by rememberUpdatedState(onStart)
     val deltaCallback by rememberUpdatedState(onDelta)
     val endCallback by rememberUpdatedState(onEnd)
-    // No open/size keys: changing the morph must not cancel the gesture driving it.
     return pointerInput(Unit) {
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false)
-            if (!canStart) return@awaitEachGesture
-            var axis: MiniPlayerDragAxis? = null
+            val mayExpand = expands
+            val mayCollapse = collapses
+            val maySwipeTracks = canSwipeTracks
+            val inHeader = header?.let { down.position.y <= it } ?: true
+            if (!maySwipeTracks && !(inHeader && (mayExpand || mayCollapse))) return@awaitEachGesture
+            var axis: PlayerDragAxis? = null
             var initialDelta = Offset.Zero
             val start = awaitTouchSlopOrCancellation(down.id) { change, delta ->
                 axis = when {
-                    abs(delta.x) > abs(delta.y) && canSwipeTracks -> MiniPlayerDragAxis.TRACK
-                    abs(delta.y) >= abs(delta.x) && delta.y < 0f -> MiniPlayerDragAxis.EXPAND
+                    abs(delta.x) > abs(delta.y) && maySwipeTracks -> PlayerDragAxis.TRACK
+                    abs(delta.y) >= abs(delta.x) && inHeader &&
+                        (if (delta.y < 0f) mayExpand else mayCollapse) -> PlayerDragAxis.EXPANSION
                     else -> null
                 }
                 if (axis != null) {
@@ -95,19 +62,37 @@ internal fun Modifier.playerMiniDragGesture(
                     change.consume()
                 }
             } ?: return@awaitEachGesture
+            val gestureAxis = axis ?: return@awaitEachGesture
+            val tracker = VelocityTracker()
+            // The container can move between down and slop while a spring is running.
+            // Track delivered deltas so that movement of the container isn't counted as a swipe.
+            var distanceY = initialDelta.y
+            var lastMove = start.uptimeMillis
+            tracker.addPosition(down.uptimeMillis, Offset.Zero)
+            tracker.addPosition(lastMove, Offset(0f, distanceY))
             var completed = false
             try {
-                startCallback(axis ?: return@awaitEachGesture)
-                deltaCallback(initialDelta)
+                startCallback(gestureAxis)
+                deltaCallback(gestureAxis, initialDelta)
                 val released = drag(start.id) { change ->
-                    deltaCallback(change.position - change.previousPosition)
+                    val delta = change.position - change.previousPosition
+                    if (gestureAxis == PlayerDragAxis.EXPANSION) {
+                        distanceY += delta.y
+                        lastMove = change.uptimeMillis
+                        tracker.addPosition(lastMove, Offset(0f, distanceY))
+                    }
+                    deltaCallback(gestureAxis, delta)
                     change.consume()
                 }
+                val upTime = currentEvent.changes.firstOrNull { !it.pressed }?.uptimeMillis ?: lastMove
+                val velocity = if (released && gestureAxis == PlayerDragAxis.EXPANSION && upTime - lastMove < 45) {
+                    tracker.calculateVelocity().y
+                } else 0f
                 completed = true
-                endCallback(released)
+                endCallback(gestureAxis, released, velocity, distanceY)
             } finally {
                 // Includes pointer coroutine cancellation when the view leaves composition.
-                if (!completed) endCallback(false)
+                if (!completed) endCallback(gestureAxis, false, 0f, distanceY)
             }
         }
     }

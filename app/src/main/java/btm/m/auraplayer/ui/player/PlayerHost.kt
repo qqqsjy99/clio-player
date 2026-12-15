@@ -25,6 +25,7 @@ import androidx.compose.ui.*
 import androidx.compose.ui.draw.*
 import androidx.compose.ui.geometry.*
 import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.*
 import androidx.compose.ui.layout.ContentScale
@@ -163,17 +164,13 @@ internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, song: Song?,
         onPauseOrDispose { foreground = false }
     }
     val scope = rememberCoroutineScope()
-    val expansion = remember { Animatable(if (open) 1f else 0f) }
+    val expansion = remember(scope) { PlayerExpansionMotion(scope, open) }
     var lyricsOpen by rememberSaveable { mutableStateOf(false) }
     var queueOpen by rememberSaveable { mutableStateOf(false) }
     val compactOpen = lyricsOpen || queueOpen
     val lyricProgress = remember { Animatable(if (compactOpen) 1f else 0f) }
     val queueBlend = remember { Animatable(if (queueOpen) 1f else 0f) }
-    var gesturing by remember { mutableStateOf(false) }
-    var playerSwipeGesturing by remember { mutableStateOf(false) }
-    var backExiting by remember { mutableStateOf(false) }
-    var swipeDistance by remember { mutableFloatStateOf(0f) }
-    var settlingSwipe by remember { mutableStateOf(false) }
+    var predictiveBack by remember { mutableStateOf(false) }
     var lyricMenuOpen by remember { mutableStateOf(false) }
     var actionsOpen by remember { mutableStateOf(false) }
     var actionsBusy by remember { mutableStateOf(false) }
@@ -182,15 +179,17 @@ internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, song: Song?,
     val miniTrackOffset = remember { Animatable(0f) }
     var settlingMiniTrack by remember { mutableStateOf(false) }
     var miniTrackPreview by remember { mutableStateOf<MiniTrackPreview?>(null) }
-    val miniDrag = remember { MiniPlayerDragState() }
+    var miniTrackDistance by remember { mutableFloatStateOf(0f) }
     val onLyricsToggle = remember { { lyricsOpen = !lyricsOpen; queueOpen = false } }
     val onQueueToggle = remember { { queueOpen = !queueOpen; lyricsOpen = false } }
     val onMoreActions = remember { { actionsOpen = true } }
-    LaunchedEffect(open, gesturing, shareOpening) {
-        if (!gesturing && !shareOpening) expansion.animateTo(if (open) 1f else 0f, spring(.88f, 300f, visibilityThreshold = .0005f))
+    LaunchedEffect(open) {
+        if (expansion.position != (if (open) 1f else 0f)) {
+            expansion.settle(open, spring(.88f, 300f, visibilityThreshold = .0005f))
+        }
     }
     LaunchedEffect(compactOpen, shareOpening) {
-        if (!gesturing && !shareOpening) lyricProgress.animateTo(if (compactOpen) 1f else 0f, spring(.86f, 280f, visibilityThreshold = .0005f))
+        if (!predictiveBack && !shareOpening) lyricProgress.animateTo(if (compactOpen) 1f else 0f, spring(.86f, 280f, visibilityThreshold = .0005f))
     }
     LaunchedEffect(queueOpen, lyricsOpen) {
         queueBlend.animateTo(if (queueOpen) 1f else 0f, tween(280, easing = FastOutSlowInEasing))
@@ -206,19 +205,27 @@ internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, song: Song?,
         else onOpenChange(false)
     }
     BackHandler(open && !model.settings.value.predictive && !lyricMenuOpen && !actionsBusy && !shareOpening) { back() }
-    PredictiveBackHandler(enabled = open && model.settings.value.predictive && !lyricMenuOpen && !actionsBusy && !shareOpening && swipeDistance == 0f && !settlingSwipe) { events ->
+    PredictiveBackHandler(enabled = open && model.settings.value.predictive && !lyricMenuOpen && !actionsBusy && !shareOpening && !expansion.dragging && expansion.destination == null) { events ->
         val secondary = compactOpen
-        val target = if (secondary) lyricProgress else expansion
-        val start = target.value
-        gesturing = true
-        if (!secondary) backExiting = true
+        val start = if (secondary) lyricProgress.value else expansion.progress
+        predictiveBack = true
         try {
-            events.collect { event -> target.snapTo(start * (1f - event.progress.coerceIn(0f, model.settings.value.maxBackProgress))) }
-            target.animateTo(0f, tween(220, easing = FastOutSlowInEasing))
-            if (secondary) { lyricsOpen = false; queueOpen = false } else onOpenChange(false)
+            events.collect { event ->
+                val progress = start * (1f - event.progress.coerceIn(0f, model.settings.value.maxBackProgress))
+                if (secondary) lyricProgress.snapTo(progress) else expansion.snapTo(progress)
+            }
+            val exitSpec = tween<Float>(220, easing = FastOutSlowInEasing)
+            if (secondary) {
+                lyricProgress.animateTo(0f, exitSpec)
+                lyricsOpen = false
+                queueOpen = false
+            } else {
+                expansion.settle(false, exitSpec, onFinish = { onOpenChange(false) }).join()
+            }
         } catch (cancel: CancellationException) {
-            scope.launch { target.animateTo(1f, spring(.88f, 320f)) }
-        } finally { gesturing = false; backExiting = false }
+            if (secondary) scope.launch { lyricProgress.animateTo(1f, spring(.88f, 320f)) }
+            else expansion.settle(true, spring(.88f, 320f))
+        } finally { predictiveBack = false }
     }
     val dark = MiuixTheme.colorScheme.surface.luminance() < .5f
     val miniColor = if (dark) Color.White else Color.Black
@@ -385,7 +392,7 @@ internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, song: Song?,
     val chromeExitDistance = PlayerNavigationGeometry.barHeight +
         WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 24.dp
     BoxWithConstraints(Modifier.fillMaxSize().graphicsLayer {
-        val exit = chromeExitProgress * (1f - expansion.value)
+        val exit = chromeExitProgress * (1f - expansion.progress)
         alpha = 1f - exit
         translationY = exit * chromeExitDistance.toPx()
         val radius = (exit * 10f).dp.toPx()
@@ -438,7 +445,7 @@ internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, song: Song?,
         val miniTrackMotion = remember(miniTrackTravelPx) {
             derivedStateOf {
                 if (settlingMiniTrack) miniTrackOffset.value
-                else miniTrackDragFraction(miniDrag.horizontalOffset, miniTrackTravelPx)
+                else miniTrackDragFraction(miniTrackDistance, miniTrackTravelPx)
             }
         }
         val navigationOffset = model.settings.value.navigationOffsetDp.dp
@@ -460,93 +467,66 @@ internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, song: Song?,
         }
         // 上滑展开手势行程绑定稳定 [0, 1] 锚点，避免弹性越位期间手势阈值漂移。
         val swipeRange = with(LocalDensity.current) { baseMiniY.toPx().coerceAtLeast(1f) }
-        val morphProgress = remember(swipeRange) {
-            derivedStateOf {
-                val gestureExpansion = if (miniDrag.axis == MiniPlayerDragAxis.EXPAND) miniDrag.progress else expansion.value
-                (gestureExpansion - swipeDistance / swipeRange).coerceIn(0f, 1f)
-            }
-        }
+        val morphProgress = remember(expansion) { derivedStateOf { expansion.progress } }
         val e = morphProgress.value
         val backgroundVisible = e > 0f
         val backgroundModifier = remember(morphProgress, shareBgAlpha, shareBgBlur, playerBackdrop, miuixBackdrop) {
-            Modifier.fillMaxSize().graphicsLayer { alpha = morphProgress.value * shareBgAlpha }
+            Modifier.fillMaxSize().graphicsLayer { alpha = smoothstep01(0f, .85f, morphProgress.value) * shareBgAlpha }
                 .blur(shareBgBlur).layerBackdrop(playerBackdrop).miuixLayerBackdrop(miuixBackdrop)
         }
         // Publish the actual morph, including drag/predictive back and cancelled gestures.
         // The shell blurs its own page layers so shared artwork/metadata stay sharp.
         SideEffect { onExpansionProgress(e * (1f - shareProgress)) }
-        fun settleSwipe(velocity: Float, cancelled: Boolean) {
-            val releaseExpansion = (expansion.value - swipeDistance / swipeRange).coerceIn(0f, 1f)
-            val dismiss = !cancelled && PlayerDismissGesture.shouldDismiss(swipeDistance / densityScale,
-                velocity / densityScale, screenHeight.value)
-            settlingSwipe = true
-            scope.launch {
-                try {
-                    expansion.snapTo(releaseExpansion)
-                    swipeDistance = 0f
-                    expansion.animateTo(if (dismiss) 0f else 1f, spring(.88f, 320f, visibilityThreshold = .0005f))
-                    if (dismiss) onOpenChange(false)
-                } finally { settlingSwipe = false; gesturing = false; playerSwipeGesturing = false }
-            }
-        }
         val playerBaseColor = when {
             isMaterialTheme && appearance.materialBackground == MaterialPlayerBackground.MATERIAL && activeExpressive != null -> activeExpressive.surface
             isOneTheme && activeOneUi != null -> activeOneUi.background
-            else -> Color(coverPalette.a2.tone(14))
+            oklabAmbient != null -> oklabAmbient.surface
+            else -> Color(coverPalette.a2.tone(if (effectivePlayerDark) 14 else 93))
         }
-        val settledFullScreen = open && !playerSwipeGesturing && !backExiting && !settlingSwipe &&
-            !expansion.isRunning && miniDrag.axis != MiniPlayerDragAxis.EXPAND && e >= .999f
-        val restingCorner by animateDpAsState(if (settledFullScreen) 0.dp else screenCorner,
-            animationSpec = if (settledFullScreen) tween(180, easing = FastOutSlowInEasing) else snap(),
-            label = "playerRestingCorner")
         val morphRadius = playerMorphCornerRadius(e, miniHeight / 2, screenCorner)
-        val radius = when {
-            settledFullScreen -> restingCorner
-            capsuleMotion != null -> morphRadius * (1f - dockPhase(e, .88f, 1f))
-            else -> morphRadius
-        }
+        val radius = morphRadius * (1f - smoothstep01(.86f, 1f, e))
         val shape = if (radius <= 0.dp) RectangleShape else RoundedCornerShape(radius)
         val miniStartX = miniInset + (if (capsuleMini != null) lerp(capsuleMini.start, metrics.outerInset, dock) else metrics.outerInset)
+        val canDrag = !predictiveBack && !settlingMiniTrack && !shareOpening && !lyricMenuOpen && !actionsBusy
+        val canRegrab = expansion.destination != null
+        val bodyStatus = playerStatusInset((context as? android.app.Activity)?.isInMultiWindowMode == true)
+        val dragHeader = if (open && lyricProgress.value > .5f) {
+            with(density) { (bodyStatus + 48.dp * PlayerPaddingScale + 84.dp).toPx() }
+        } else null
         Box(Modifier.offset(miniStartX * (1f - e), miniY * (1f - e))
             .size(lerp(miniWidth, screenWidth, e), lerp(miniHeight, screenHeight, e))
-            .then(when {
-                shareActive && e > .995f -> Modifier
-                settledFullScreen -> Modifier.background(playerBaseColor, shape)
-                else -> Modifier.miniPlayerMaterial(backdrop, style, shape, e, playerBaseColor)
-            })
+            .drawWithContent {
+                val rebound = playerOvershoot(-expansion.position)
+                if (rebound == 0f) drawContent()
+                else withTransform({ scale(1f - .04f * rebound, 1f - .15f * rebound, Offset(center.x, size.height)) }) {
+                    this@drawWithContent.drawContent()
+                }
+            }
+            .then(if (shareActive && e > .995f) Modifier else Modifier.miniPlayerMaterial(backdrop, style, shape, e, playerBaseColor))
             .clip(shape)
-            .playerMiniDragGesture(enabled = !open && !settlingSwipe && !settlingMiniTrack && !shareOpening && e < .34f,
-                allowTrackSwipe = appearance.swipeTracks,
+            .playerDragGesture(
+                canExpand = canDrag && (!open || canRegrab),
+                canCollapse = canDrag && (open || canRegrab),
+                headerBottom = dragHeader,
+                allowTrackSwipe = canDrag && !open && !canRegrab && appearance.swipeTracks,
                 onStart = { axis ->
-                    miniDrag.begin(axis, expansion.value)
-                    if (axis == MiniPlayerDragAxis.EXPAND) {
+                    if (axis == PlayerDragAxis.EXPANSION) {
+                        expansion.beginDrag(open, swipeRange)
                         capsuleMotion?.holdForPlayer(true)
-                        gesturing = true
                     }
                 },
-                onDelta = { miniDrag.update(it, swipeRange, miniWidthPx) },
-                onEnd = { released ->
-                    if (miniDrag.axis == MiniPlayerDragAxis.EXPAND) {
-                        val releaseProgress = miniDrag.progress
-                        settlingSwipe = true
-                        scope.launch {
-                            try {
-                                // Transfer the exact visual progress before clearing the gesture.
-                                expansion.snapTo(releaseProgress)
-                                miniDrag.reset()
-                                if (released) onOpenChange(true)
-                                expansion.animateTo(if (released || open) 1f else 0f, spring(.88f, 320f))
-                            } finally {
-                                miniDrag.reset()
-                                settlingSwipe = false
-                                gesturing = false
-                                if (!released && !open && releaseProgress <= .001f) {
-                                    capsuleMotion?.holdForPlayer(false)
-                                }
-                            }
+                onDelta = { axis, delta ->
+                    if (axis == PlayerDragAxis.EXPANSION) expansion.dragBy(delta.y)
+                    else miniTrackDistance = (miniTrackDistance + delta.x).coerceIn(-miniWidthPx, miniWidthPx)
+                },
+                onEnd = { axis, released, velocityY, distanceY ->
+                    if (axis == PlayerDragAxis.EXPANSION) {
+                        expansion.endDrag(velocityY, distanceY, densityScale, screenHeight.value, released) { opened ->
+                            if (opened != open) onOpenChange(opened)
+                            if (!opened) capsuleMotion?.holdForPlayer(false)
                         }
-                    } else if (miniDrag.axis == MiniPlayerDragAxis.TRACK) {
-                        val dragDistance = miniDrag.horizontalOffset
+                    } else {
+                        val dragDistance = miniTrackDistance
                         val start = miniTrackDragFraction(dragDistance, miniTrackTravelPx)
                         val direction = miniTrackExitFraction(dragDistance, miniThresholdPx, released)
                         val forward = direction < 0f
@@ -556,7 +536,7 @@ internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, song: Song?,
                         scope.launch {
                             miniTrackOffset.snapTo(start)
                             settlingMiniTrack = true
-                            miniDrag.reset()
+                            miniTrackDistance = 0f
                             try {
                                 if (target == null) {
                                     miniTrackOffset.animateTo(0f, tween(155, easing = LinearOutSlowInEasing))
@@ -587,7 +567,7 @@ internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, song: Song?,
             Box(Modifier.wrapContentSize(Alignment.TopStart, unbounded = true).requiredSize(screenWidth, screenHeight)) {
                 Box(Modifier.fillMaxSize()) {
                     PlayerThemeBackground(song.artwork, coverPalette, appearance, lyricProgress.value.coerceIn(0f, 1f),
-                        animate = open && foreground && !gesturing && !shareActive,
+                        animate = open && foreground && !predictiveBack && !expansion.dragging && !shareActive,
                         queueBlend = queueBlend.value.coerceIn(0f, 1f),
                         spatialTilt = if (appearance.spatialLyrics && lyricProgress.value > 0f) {
                             scaleSpatialParallaxTilt(spatialTilt.value, appearance.spatialLyricsSensitivity) * lyricProgress.value.coerceIn(0f, 1f)
@@ -605,6 +585,13 @@ internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, song: Song?,
                         seed = coverSeed)
                     CompositionLocalProvider(LocalPlayerSurfaceStyle provides surfaceStyle) {
                     FullPlayer(model, lyricProgress.value, expansion = morphProgress, miniColor = miniColor, miniTrackMotion = miniTrackMotion,
+                        modifier = Modifier.drawWithContent {
+                            val rebound = playerOvershoot(expansion.position - 1f)
+                            if (rebound == 0f) drawContent()
+                            else withTransform({ scale(1f + .026f * rebound, 1f + .026f * rebound, center) }) {
+                                this@drawWithContent.drawContent()
+                            }
+                        },
                         miniTrackPreview = miniTrackPreview.takeIf { e == 0f },
                         miniWidth = miniWidth, miniHeight = miniHeight,
                         miniControlClearance = miniControlClearance,
@@ -617,10 +604,6 @@ internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, song: Song?,
                         mixVisual = mixVisual,
                         shareTransition = lyricShareTransition,
                         onExpand = { onOpenChange(true) }, onClose = { onOpenChange(false) },
-                        swipeEnabled = open && !settlingSwipe && !lyricMenuOpen && !actionsBusy && !shareOpening,
-                        onSwipeStart = { gesturing = true; playerSwipeGesturing = true; scope.launch { expansion.stop() } },
-                        onSwipeDelta = { swipeDistance = (swipeDistance + it).coerceIn(0f, swipeRange) },
-                        onSwipeRelease = { settleSwipe(it, false) }, onSwipeCancel = { settleSwipe(0f, true) },
                         onLyrics = onLyricsToggle, queueOpen = queueOpen,
                         lyricsOpen = lyricsOpen, queueBlend = queueBlend.value, backdrop = playerBackdrop, menuTint = resolvedMenuTint,
                         coverPalette = coverPalette,
@@ -755,7 +738,14 @@ internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, song: Song?,
 }
 
 @Composable
-private fun FullPlayer(model: AuraViewModel, progress: Float, expansion: State<Float>,
+private fun playerStatusInset(isMultiWindow: Boolean): Dp = maxOf(
+    WindowInsets.statusBars.asPaddingValues().calculateTopPadding(),
+    WindowInsets.safeDrawing.asPaddingValues().calculateTopPadding(),
+    if (isMultiWindow) 24.dp else 0.dp,
+)
+
+@Composable
+private fun FullPlayer(model: AuraViewModel, progress: Float, expansion: State<Float>, modifier: Modifier,
                        appearance: NowPlayingConfig, active: Boolean, controlsUnobscured: Boolean,
                        landscapeDock: Boolean,
                        spatialTilt: State<Offset>,
@@ -763,8 +753,6 @@ private fun FullPlayer(model: AuraViewModel, progress: Float, expansion: State<F
                        shareTransition: LyricShareTransitionState? = null,
                        miniColor: Color, miniTrackMotion: State<Float>, miniTrackPreview: MiniTrackPreview?, miniWidth: Dp, miniHeight: Dp,
                        miniControlClearance: Dp, capsuleMini: Boolean, capsuleCompact: Float, onExpand: () -> Unit,
-                       swipeEnabled: Boolean, onSwipeStart: () -> Unit, onSwipeDelta: (Float) -> Unit,
-                       onSwipeRelease: (Float) -> Unit, onSwipeCancel: () -> Unit,
                        onClose: () -> Unit, onLyrics: () -> Unit, queueOpen: Boolean,
                        lyricsOpen: Boolean, queueBlend: Float, backdrop: Backdrop, menuTint: Color,
                        coverPalette: com.materialkolor.palettes.CorePalette,
@@ -793,13 +781,11 @@ private fun FullPlayer(model: AuraViewModel, progress: Float, expansion: State<F
     val chromeVisible by remember(expansion) { derivedStateOf { expansion.value > PlayerChromeRevealStart } }
     val stageVisible by remember(expansion) { derivedStateOf { expansion.value > .05f } }
     val safeDrawing = WindowInsets.safeDrawing.asPaddingValues()
-    val status = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val nav = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val effectiveStatus = maxOf(status, safeDrawing.calculateTopPadding(), if (isMultiWindow) 24.dp else 0.dp)
+    val effectiveStatus = playerStatusInset(isMultiWindow)
     val effectiveLeftInset = safeDrawing.calculateLeftPadding(layoutDirection)
     val effectiveRightInset = safeDrawing.calculateRightPadding(layoutDirection)
     val effectiveBottomInset = maxOf(nav, safeDrawing.calculateBottomPadding())
-    val headerBottom = with(density) { (effectiveStatus + 48.dp * PlayerPaddingScale + 84.dp).toPx() }
     var lastInteraction by remember { mutableLongStateOf(android.os.SystemClock.uptimeMillis()) }
     var touching by remember { mutableStateOf(false) }
     var touchPoint by remember { mutableStateOf(Offset.Zero) }
@@ -860,7 +846,7 @@ private fun FullPlayer(model: AuraViewModel, progress: Float, expansion: State<F
     } else {
         Modifier
     }
-    BoxWithConstraints(Modifier.fillMaxSize()
+    BoxWithConstraints(modifier.fillMaxSize()
         .pointerInput(active) {
             if (!active) return@pointerInput
             awaitPointerEventScope {
@@ -872,7 +858,6 @@ private fun FullPlayer(model: AuraViewModel, progress: Float, expansion: State<F
                 }
             }
         }
-        .playerDismissGesture(swipeEnabled, p > .5f, headerBottom, onSwipeStart, onSwipeDelta, onSwipeRelease, onSwipeCancel)
         .then(transportFallback)
         .clickable(indication = null, interactionSource = remember { MutableInteractionSource() },
             enabled = collapsed, onClick = onExpand)) {
@@ -1121,8 +1106,11 @@ private class FullPlayerMetrics(
     val alpha: Float get() = ((e - PlayerChromeRevealStart) / (1f - PlayerChromeRevealStart)).coerceIn(0f, 1f)
     val coverflowReveal: Float get() = if (coverflowActive) alpha * (1f - p) else 0f
     val stageRevealAlpha: Float get() = if (coverflowActive) smoothstep01(.16f, .90f, coverflowReveal) else 0f
-    val stageHeroContentAlpha: Float get() = if (coverflowActive) smoothstep01(.68f, .90f, coverflowReveal) else 1f
-    val coverflowSharedVis: Float get() = if (coverflowActive) 1f - smoothstep01(.76f, .97f, coverflowReveal) else 1f
+    val stageHeroContentAlpha: Float get() = if (stageRevealAlpha > 0f) (coverHeroHandoff / stageRevealAlpha).coerceIn(0f, 1f) else 0f
+    private val coverHeroHandoff: Float get() = smoothstep01(.82f, .99f, coverflowReveal)
+    // The stage draws above the shared cover. Keep the backing cover through the handoff
+    // so two translucent layers cannot expose the player background at their center.
+    val coverflowSharedVis: Float get() = 1f - smoothstep01(.94f, 1f, coverHeroHandoff)
     val spatialCoverRendering: Boolean get() = spatialCoverAllowed && spatialCoverRequested && p < .99f && e > .25f
     val spatialCoverTilt: Offset get() = if (spatialCoverRendering) requestedSpatialTilt else Offset.Zero
     val motionOverlayAlpha: Float get() = computeMotionCoverOverlayAlpha(

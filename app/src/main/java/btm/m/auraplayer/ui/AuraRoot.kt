@@ -68,6 +68,7 @@ import btm.m.auraplayer.ui.player.LyricShareTransitionState
 import btm.m.auraplayer.ui.player.LocalLyricShareTransition
 import btm.m.auraplayer.ui.player.playerMiniBlurRadius
 import btm.m.auraplayer.ui.player.playerTransitionBlurRadius
+import btm.m.auraplayer.ui.player.landscapePlayerShellReveal
 import com.itos.coui.search.CouiSearchBarDefaults
 import com.itos.coui.search.SearchBar
 import com.itos.coui.search.rememberCouiSearchBarState
@@ -215,10 +216,6 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
     var playerReturnIndex by rememberSaveable { mutableIntStateOf(-1) }
     var restoreLyricsRequest by remember { mutableIntStateOf(0) }
     var playerExpansion by remember { mutableFloatStateOf(0f) }
-    // 横屏收起播放页的方向信号：展开途中 playerOpen 仍可能是 false（上拉手势），
-    // 因此不能只看 playerOpen 判断「正在收起」，否则上拉展开时右栏会被误淡出。
-    // 这里跟随 onExpansionProgress 的变化方向，只在真正收起的帧里驱动淡入/位移。
-    var playerCollapsing by remember { mutableStateOf(false) }
     val mainActivity = context as btm.m.auraplayer.MainActivity
     val mediaPlayerRequest = mainActivity.mediaPlayerRequest
     var handledMediaPlayerRequest by rememberSaveable { mutableIntStateOf(0) }
@@ -466,25 +463,14 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                     Modifier.fillMaxSize()
                 } else {
                     Modifier.fillMaxSize().graphicsLayer {
-                        // Keep page state, but stop rendering its blur/captures while
-                        // the fully opaque player covers the shell. Restore on drag.
-                        // 用 .999 而不是 1：收起闩锁在 e>=.999 释放，落在同一阈值上，
-                        // 避免收尾时从平滑 alpha 跳到二值 1。
-                        val covered = playerExpansion >= .999f
-                        // 横屏分栏：收起播放页时，右侧分栏不再在 e<1 的瞬间突然全亮，
-                        // 而是跟随播放页收起进度淡入并轻微上浮，避免「硬弹出」。
-                        // 只在「正在收起」时启用；展开方向（含上拉手势）保持原有二值行为。
-                        // 直接映射同一个收起进度（不叠第二层缓动），保证与播放页严格同步。
-                        val collapsing = landscapeHomeSplit && playerCollapsing
-                        val reveal = if (collapsing) {
-                            ((1f - playerExpansion) / .7f).coerceIn(0f, 1f)
-                        } else if (covered) 0f else 1f
+                        val reveal = if (landscapeHomeSplit) landscapePlayerShellReveal(playerExpansion)
+                            else if (playerExpansion >= 1f) 0f else 1f
                         alpha = reveal
-                        translationY = if (collapsing) (1f - reveal) * 10.dp.toPx() else 0f
+                        translationY = if (landscapeHomeSplit) (1f - reveal) * 10.dp.toPx() else 0f
                         // Read progress in the draw layer, without recomposing the whole page stack
                         // for each spring/gesture frame. Clamp keeps the screen edges filled.
                         val radius = ((searchProgress * 14f + bannerOverviewProgress * 18f).dp + playerTransitionBlurRadius(miniBlurRadius, playerExpansion)).toPx()
-                        renderEffect = if (!covered && radius > .01f) BlurEffect(radius, radius, TileMode.Clamp) else null
+                        renderEffect = if (reveal > 0f && radius > .01f) BlurEffect(radius, radius, TileMode.Clamp) else null
                     }
                 }
                 val pageBackdropModifier = if (bypassShellBackdropLayer) {
@@ -823,14 +809,10 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                             .fillMaxHeight()
                             // 底部留到 24dp：导航胶囊自身贴底后的视觉底边就在这条线上（实测）。
                             .padding(start = 12.dp, top = 12.dp, bottom = 24.dp)
-                            // 与右侧分栏共用播放页收起进度：收起时一起淡入上浮，
-                            // 播放页完全展开时不必再绘制侧栏。
                             .graphicsLayer {
-                                val reveal = if (playerCollapsing) {
-                                    ((1f - playerExpansion) / .7f).coerceIn(0f, 1f)
-                                } else if (playerExpansion >= .999f) 0f else 1f
+                                val reveal = landscapePlayerShellReveal(playerExpansion)
                                 alpha = reveal
-                                translationY = if (playerCollapsing) (1f - reveal) * 10.dp.toPx() else 0f
+                                translationY = (1f - reveal) * 10.dp.toPx()
                             },
                     )
                 }
@@ -912,21 +894,15 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                 val bottomBar: @Composable BoxScope.() -> Unit = {
                     AuraBottomBar(selected, model, backdrop, Modifier.align(Alignment.BottomCenter).graphicsLayer {
                         val playerHide = ((playerExpansion - 0.08f) / 0.42f).coerceIn(0f, 1f)
-                        // 横屏：底栏与右侧分栏共用同一个收起进度淡入。
-                        // 关键：隐藏条件只看播放页是否真正展开（e >= .999），不看 playerOpen。
-                        // 手势收起结束时 playerOpen 要等 spring 结束才翻转，若此时按 playerOpen
-                        // 隐藏，就会出现「收尾一帧消失、下一帧又出现」的闪烁。
-                        val fullyExpanded = landscapeHomeSplit && playerExpansion >= .999f
                         val reveal = if (landscapeHomeSplit) {
-                            if (fullyExpanded) 0f
-                            else ((1f - playerExpansion) / .7f).coerceIn(0f, 1f)
+                            landscapePlayerShellReveal(playerExpansion)
                         } else if (capsuleMotion != null) {
                             capsuleChromeReveal(playerExpansion)
                         } else {
                             1f - playerHide
                         }
                         alpha = reveal * (1f - bannerOverviewProgress * 0.45f)
-                        translationY = if (landscapeHomeSplit && playerCollapsing) {
+                        translationY = if (landscapeHomeSplit) {
                             (1f - reveal) * 10.dp.toPx()
                         } else if (capsuleMotion != null) {
                             (1f - reveal) * 16.dp.toPx()
@@ -937,9 +913,7 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                         renderEffect = if (playerHide < 1f && radius > .01f) BlurEffect(radius, radius, TileMode.Clamp) else null
                     }.drawWithContent {
                         val show = if (landscapeHomeSplit) {
-                            // 与 alpha 同一个条件：只有真正展开时不绘制，避免收尾帧因
-                            // playerOpen 翻转而整块消失/重现。
-                            playerExpansion < .999f
+                            landscapePlayerShellReveal(playerExpansion) > 0f
                         } else if (capsuleMotion != null) {
                             capsuleChromeReveal(playerExpansion) > 0f
                         } else {
@@ -996,19 +970,7 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                         secondaryProgress = secondaryProgress,
                         chromeExitProgress = materialChromeExit,
                         restoreLyricsRequest = restoreLyricsRequest,
-                        onExpansionProgress = { progress ->
-                            // 用「闩锁」记录是否处在一次收起过程中：一旦开始收起就保持到
-                            // 播放页完全展开或完全收起。这样滑动/预测返回中途取消时，
-                            // 分栏的淡入会跟着回弹淡出，而不是瞬间跳回全亮。
-                            // 分享转场期间 progress 被 shareProgress 压低，不能当成收起。
-                            if (progress <= 0.0005f || progress >= 0.999f) {
-                                playerCollapsing = false
-                            } else if (progress < playerExpansion - 0.0001f &&
-                                !lyricShareTransition.active) {
-                                playerCollapsing = true
-                            }
-                            playerExpansion = progress
-                        },
+                        onExpansionProgress = { playerExpansion = it },
                         open = playerOpen, onOpenChange = { opened ->
                             if (opened) {
                                 searchOpen = false

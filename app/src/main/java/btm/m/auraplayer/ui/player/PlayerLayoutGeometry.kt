@@ -30,6 +30,9 @@ internal fun playerMiniBlurRadius(style: String, blurPercent: Int): Dp =
 internal fun playerTransitionBlurRadius(miniBlurRadius: Dp, expansion: Float): Dp =
     miniBlurRadius * .8f * expansion.coerceIn(0f, 1f)
 
+internal fun landscapePlayerShellReveal(expansion: Float): Float =
+    ((1f - expansion) / .7f).coerceIn(0f, 1f)
+
 internal fun playerMorphCornerRadius(expansion: Float, miniRadius: Dp, screenRadius: Dp): Dp {
     val progress = expansion.coerceIn(0f, 1f)
     return miniRadius * (1f - progress) + screenRadius * progress
