@@ -19,6 +19,8 @@ struct ContentView: View {
     /// 并把迷你播放器的入场过渡卡死在半途。真正需要跟随进度的只有
     /// 播放页宿主和底栏淡出层，它们各自用 `@ObservedObject` 局部订阅。
     @State private var morph = PlayerMorphModel()
+    /// 播放页顶部 chrome 状态（状态栏明暗），由播放页按封面亮度写入。
+    @StateObject private var playerChrome = PlayerChromeModel()
 
     var body: some View {
         GeometryReader { geo in
@@ -33,7 +35,8 @@ struct ContentView: View {
                     }
                 }
                 .tint(appState.effectiveAccentColor)
-                .preferredColorScheme(appState.settings.themeMode.colorScheme)
+                // 播放页展开时底层 Tab 不参与无障碍枚举，避免 VoiceOver 焦点泄漏（P2-10）。
+                .accessibilityHidden(showFullPlayer)
 
                 // 零 Transition 僵尸层独立形变宿主：
                 // 1) 绝对不使用 SwiftUI .transition(.move) 移除含 TimelineView(.animation) 的视图树（SwiftUI 6.2 会卡在移除态拦截全屏触控！）
@@ -42,13 +45,29 @@ struct ContentView: View {
                 if showFullPlayer {
                     PlayerSurfaceHost(isPresented: $showFullPlayer, morph: morph)
                         .environmentObject(appState)
+                        .environmentObject(playerChrome)
                         .tint(appState.effectiveAccentColor)
-                        .preferredColorScheme(appState.settings.themeMode.colorScheme)
                         .zIndex(100)
                 }
             }
+            // 播放页展开时按封面亮度切换状态栏明暗；收起后恢复 App 主题模式。
+            .preferredColorScheme(
+                showFullPlayer ? playerChrome.statusBarScheme : appState.settings.themeMode.colorScheme
+            )
             .environment(\.clioLandscapeWide, landscape)
             .environment(\.clioAdaptIrregularCovers, appState.settings.adaptIrregularCovers)
+            // 提前分析当前封面亮度（迷你条阶段就完成），打开播放页时状态栏无需再等异步结果，
+            // 避免在展开形变过程中触发根视图重算而影响已验收的动画手感。
+            .task(id: appState.currentSong?.artworkURL) {
+                guard let url = appState.currentSong?.artworkURL, !url.isEmpty else {
+                    if playerChrome.coverIsLight { playerChrome.coverIsLight = false }
+                    return
+                }
+                let light = await CoverTone.isLight(urlString: url) ?? false
+                if !Task.isCancelled, playerChrome.coverIsLight != light {
+                    playerChrome.coverIsLight = light
+                }
+            }
             .onChange(of: selectedTab) { newTab in
                 visitedTabs.insert(newTab)
             }
@@ -91,12 +110,32 @@ struct ContentView: View {
             morph.requestReopen()
             return
         }
+        // 在插入全屏表面之前先定好状态栏明暗：打开动画期间不再异步改 scheme，避免根视图中途重算。
+        refreshPlayerStatusBarScheme()
         morph.prepareForPresentation()
         var tx = Transaction()
         tx.disablesAnimations = true
         withTransaction(tx) {
             showFullPlayer = true
         }
+    }
+
+    /// 与播放页内部 `syncPlayerChrome` 相同的判定：仅沉浸式封面 + 浅色封面使用深色状态栏文字。
+    private func refreshPlayerStatusBarScheme() {
+        let settings = appState.settings
+        let landscape = currentWindowIsLandscapeWide()
+        let immersive = settings.immersiveCover
+            && settings.playerBackground != .fullscreen
+            && settings.coverTheme == .square
+            && !landscape
+        playerChrome.statusBarScheme = (immersive && playerChrome.coverIsLight) ? .light : .dark
+    }
+
+    private func currentWindowIsLandscapeWide() -> Bool {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let scene = scenes.first(where: { $0.activationState == .foregroundActive }) ?? scenes.first
+        let window = scene?.windows.first(where: { $0.isKeyWindow }) ?? scene?.windows.first
+        return ClioAdaptive.isLandscapeWide(window?.bounds.size ?? UIScreen.main.bounds.size)
     }
 
     @ViewBuilder
@@ -347,6 +386,25 @@ private struct NativeAppleMusicAccessoryBar: View {
     @ObservedObject var morph: PlayerMorphModel
     let onExpand: () -> Void
 
+    /// 与形变表面 `SurfaceMiniContent` 完全一致的横滑切歌手势：
+    /// 62pt 阈值 + medium 触感反馈。原生液态玻璃配件此前只挂了点击展开，导致横滑失效（P1-5）。
+    private var miniSwipeGesture: some Gesture {
+        DragGesture(minimumDistance: 14)
+            .onEnded { value in
+                let dx = value.translation.width
+                let dy = value.translation.height
+                if dy < -40 && abs(dy) > abs(dx) * 1.2 {
+                    onExpand()
+                } else if dx < -62 {
+                    ClioHaptics.medium()
+                    appState.playNext()
+                } else if dx > 62 {
+                    ClioHaptics.medium()
+                    appState.playPrevious()
+                }
+            }
+    }
+
     var body: some View {
         HStack(spacing: 12) {
             HStack(spacing: 10) {
@@ -365,6 +423,7 @@ private struct NativeAppleMusicAccessoryBar: View {
             }
             .contentShape(Rectangle())
             .onTapGesture(perform: onExpand)
+            .simultaneousGesture(miniSwipeGesture)
 
             HStack(spacing: 14) {
                 ClioPlayPauseButton(audio: audio, iconSize: 17, weight: .semibold, scale: 0.9)

@@ -14,6 +14,27 @@ struct QqHomePayload {
     var charts: [CloudPlaylist] = []
 }
 
+/// 一条网易云歌曲评论（只读展示，不含发评论）。
+struct SongComment: Identifiable, Hashable {
+    let id: String
+    let nickname: String
+    let avatarURL: String
+    let content: String
+    let likedCount: Int
+    let timeMs: Int64
+    /// 被回复的楼层摘要（如「回复 @xxx：...」），普通评论为 nil。
+    let replyTo: String?
+    let isHot: Bool
+}
+
+/// 一页评论：热门评论只在第一页返回。
+struct SongCommentsPage {
+    let hot: [SongComment]
+    let comments: [SongComment]
+    let total: Int
+    let hasMore: Bool
+}
+
 /// 云端「通用」分栏的服务端真实数据（喜欢 / 收藏专辑 / 关注艺人）。
 struct NeteaseCloudLibraryPayload {
     var likedSongs: [Song] = []
@@ -2302,6 +2323,81 @@ final class CloudMusicService {
         req.setValue("https://music.163.com/", forHTTPHeaderField: "Referer")
         req.setValue(cookie, forHTTPHeaderField: "Cookie")
         _ = try? await session.data(for: req)
+    }
+
+    // MARK: - 歌曲评论（只读列表 + 分页）
+
+    /// 拉取网易云歌曲评论。`offset = 0` 时同时返回热门评论。
+    func fetchNeteaseComments(songId: String, offset: Int, limit: Int = 20) async -> SongCommentsPage? {
+        guard !songId.isEmpty,
+              let url = URL(string: "https://music.163.com/api/v1/resource/comments/R_SO_4_\(songId)?limit=\(limit)&offset=\(max(0, offset))") else {
+            return nil
+        }
+        var req = URLRequest(url: url)
+        req.setValue("https://music.163.com/", forHTTPHeaderField: "Referer")
+        req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15", forHTTPHeaderField: "User-Agent")
+        guard let (data, _) = try? await session.data(for: req),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return nil
+        }
+
+        let hotRaw = offset == 0 ? (json["hotComments"] as? [[String: Any]] ?? []) : []
+        let hot = hotRaw.compactMap { parseComment($0, isHot: true) }
+        let comments = (json["comments"] as? [[String: Any]] ?? []).compactMap { parseComment($0, isHot: false) }
+        let total = json["total"] as? Int ?? 0
+        let more = (json["more"] as? Bool) ?? (offset + comments.count < total)
+        return SongCommentsPage(hot: hot, comments: comments, total: total, hasMore: more)
+    }
+
+    /// 把任意平台曲目解析到网易云歌曲 id：网易云直接用 trackId，其他平台用「歌名 + 歌手」搜索匹配。
+    func resolveNeteaseSongId(for song: Song, cookie: String = "") async -> String? {
+        if song.provider == .netease, !song.trackId.isEmpty {
+            return song.trackId
+        }
+        let results = await searchNetease(
+            query: "\(song.title) \(song.artist)",
+            cookie: cookie,
+            limit: 8
+        )
+        guard !results.isEmpty else { return nil }
+        let normalized: (String) -> String = { value in
+            value.lowercased().replacingOccurrences(of: " ", with: "")
+        }
+        let title = normalized(song.title)
+        let exact = results.first { normalized($0.title) == title }
+        return (exact ?? results.first)?.trackId
+    }
+
+    private func parseComment(_ item: [String: Any], isHot: Bool) -> SongComment? {
+        guard let commentId = item["commentId"] as? Int64 ?? (item["commentId"] as? Int).map(Int64.init) else {
+            return nil
+        }
+        let content = (item["content"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !content.isEmpty else { return nil }
+        let user = item["user"] as? [String: Any]
+        let nickname = user?["nickname"] as? String ?? "网易云用户"
+        let avatar = (user?["avatarUrl"] as? String ?? "").httpsURL
+        let liked = item["likedCount"] as? Int ?? 0
+        let time = item["time"] as? Int64 ?? (item["time"] as? Int).map(Int64.init) ?? 0
+
+        var replyTo: String?
+        if let replies = item["beReplied"] as? [[String: Any]], let first = replies.first {
+            let replyUser = (first["user"] as? [String: Any])?["nickname"] as? String ?? "用户"
+            let replyContent = (first["content"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if !replyContent.isEmpty {
+                replyTo = "回复 @\(replyUser)：\(replyContent)"
+            }
+        }
+        return SongComment(
+            id: "\(commentId)",
+            nickname: nickname,
+            avatarURL: avatar,
+            content: content,
+            likedCount: liked,
+            timeMs: time,
+            replyTo: replyTo,
+            isHot: isHot
+        )
     }
 
     private func isPlayableAudioURL(_ urlString: String) async -> Bool {
