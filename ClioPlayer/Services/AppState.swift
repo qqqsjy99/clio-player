@@ -11,11 +11,33 @@ private struct HomeSnapshot: Codable {
 /// 独立搜索状态：避免每次键入字符或搜索结果更新时触发根 AppState 全量重绘。
 @MainActor
 final class SearchState: ObservableObject {
+    private static let historyKey = "clio.search.history"
+    private static let historyLimit = 10
+
     @Published var query: String = ""
     @Published var isCloud: Bool = true
     @Published var scope: SearchScope = .all
     @Published var results: [Song] = []
     @Published var isSearching: Bool = false
+    /// 云端输入联想建议（QQ Smartbox + 网易云 suggest 合并）。
+    @Published var suggestions: [SearchSuggestion] = []
+    /// 本地最近搜索记录（最多 10 条，可清除）。
+    @Published var history: [String] = UserDefaults.standard.stringArray(forKey: "clio.search.history") ?? []
+
+    /// 记录一次有效搜索。相同关键词去重后置顶，最多保留 10 条。
+    func recordHistory(_ raw: String) {
+        let keyword = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !keyword.isEmpty else { return }
+        var next = history.filter { $0.caseInsensitiveCompare(keyword) != .orderedSame }
+        next.insert(keyword, at: 0)
+        history = Array(next.prefix(Self.historyLimit))
+        UserDefaults.standard.set(history, forKey: Self.historyKey)
+    }
+
+    func clearHistory() {
+        history = []
+        UserDefaults.standard.removeObject(forKey: Self.historyKey)
+    }
 }
 
 /// 独立定时关闭倒计时状态：避免每秒倒计时触发首页 / 列表 / 底栏 / 播放页整棵视图树重建。
@@ -98,6 +120,8 @@ final class AppState: ObservableObject {
     @Published var homeBanners: [CloudBanner] = []
     @Published var recommendedPlaylists: [CloudPlaylist] = []
     @Published var recommendedSongs: [Song] = []
+    /// 首页「发现专辑」真实网易云专辑（替代旧版由推荐单曲切片伪造的卡片）。
+    @Published var discoverAlbums: [CloudAlbum] = []
     @Published var recentSongs: [Song] = []
     @Published var qqRecommendedSongs: [Song] = []
     @Published var qqNewSongs: [Song] = []
@@ -152,6 +176,7 @@ final class AppState: ObservableObject {
 
     private var playTask: Task<Void, Never>?
     private var searchTask: Task<Void, Never>?
+    private var searchSuggestionTask: Task<Void, Never>?
     private var fallbackRetrySongId: String?
     /// 启动磁盘加载完成前记录用户的红心增删，避免 bootstrap() 回写旧磁盘快照冲掉刚点的喜欢。
     private var favoritesBootstrapped = false
@@ -373,6 +398,7 @@ final class AppState: ObservableObject {
         async let neteaseTask = CloudMusicService.shared.fetchNeteaseHome(cookie: neteaseCookie)
         async let bannersTask = CloudMusicService.shared.fetchNeteaseBanners(cookie: neteaseCookie)
         async let chartsTask = CloudMusicService.shared.fetchNeteaseChartsWithPreview(baseCharts: cloudCharts, cookie: neteaseCookie)
+        async let albumsTask = CloudMusicService.shared.fetchNeteaseDiscoverAlbums(limit: 24, offset: 0, cookie: neteaseCookie)
         async let qqTask = CloudMusicService.shared.fetchQqHome(cookie: qqCookie)
         async let profileTask = CloudMusicService.shared.fetchNeteaseUserProfile(cookie: neteaseCookie)
 
@@ -382,6 +408,8 @@ final class AppState: ObservableObject {
         if !result.playlists.isEmpty { recommendedPlaylists = result.playlists }
         if !result.newSongs.isEmpty { recommendedSongs = result.newSongs }
         cloudCharts = await chartsTask
+        let albums = await albumsTask
+        if !albums.isEmpty { discoverAlbums = albums }
         applyQqPayload(await qqTask)
         if let profile = await profileTask {
             neteaseProfile = profile
@@ -533,9 +561,19 @@ final class AppState: ObservableObject {
         if !playlists.isEmpty { recommendedPlaylists = playlists }
     }
 
+    /// 「发现专辑 → 换一批」：按分页 offset 拉取下一批真实网易云新碟。
+    func refreshDiscoverAlbums(offset: Int) async {
+        let albums = await CloudMusicService.shared.fetchNeteaseDiscoverAlbums(
+            limit: 12,
+            offset: max(0, offset),
+            cookie: neteaseCookie
+        )
+        if !albums.isEmpty { discoverAlbums = albums }
+    }
+
     /// QQ 首页板块刷新：海报 / 歌单 / 推荐 / 新歌 / 新碟 / 榜单一次拉齐。
+    /// 未登录时同样拉取公开内容（对齐 Android QqHomePage），仅个人歌单依赖登录态。
     func refreshQqHome() async {
-        guard !qqCookie.isEmpty else { return }
         let payload = await CloudMusicService.shared.fetchQqHome(cookie: qqCookie)
         applyQqPayload(payload)
     }
@@ -696,6 +734,7 @@ final class AppState: ObservableObject {
     func performSearch() {
         searchTask?.cancel()
         let query = search.query.trimmingCharacters(in: .whitespacesAndNewlines)
+        refreshSearchSuggestions(for: query)
         if query.isEmpty {
             if !search.results.isEmpty { search.results = [] }
             if search.isSearching { search.isSearching = false }
@@ -732,6 +771,34 @@ final class AppState: ObservableObject {
             guard !Task.isCancelled else { return }
             search.results = hits.filter { !blockedSongIds.contains($0.id) }
             search.isSearching = false
+        }
+    }
+
+    /// 输入联想建议：180ms 防抖 + 取消旧请求，避免逐字符键入时堆积网络任务。
+    /// 仅云端搜索需要远端建议；本地搜索直接清空，历史关键词由 SearchState 独立维护。
+    private func refreshSearchSuggestions(for query: String) {
+        searchSuggestionTask?.cancel()
+        guard search.isCloud, !query.isEmpty else {
+            if !search.suggestions.isEmpty { search.suggestions = [] }
+            return
+        }
+        let scope = search.scope
+        searchSuggestionTask = Task {
+            try? await Task.sleep(nanoseconds: 180_000_000)
+            guard !Task.isCancelled else { return }
+            let list = await CloudMusicService.shared.fetchSearchSuggestions(
+                query: query,
+                scope: scope,
+                cookieNetease: neteaseCookie,
+                cookieQq: qqCookie
+            )
+            guard !Task.isCancelled,
+                  search.query.trimmingCharacters(in: .whitespacesAndNewlines) == query,
+                  search.scope == scope,
+                  search.isCloud else { return }
+            if search.suggestions != list {
+                search.suggestions = list
+            }
         }
     }
 
@@ -1233,8 +1300,14 @@ final class AppState: ObservableObject {
     }
 
     func saveQqCookie(_ cookie: String) {
+        let changed = (qqCookie != cookie)
         qqCookie = cookie
         UserDefaults.standard.set(cookie, forKey: "clio.qq.cookie")
+        if cookie.isEmpty || changed {
+            // 退出 / 切换账号后先清掉个人歌单，避免旧账号数据串入未登录态。
+            qqUserPlaylists = []
+        }
+        Task { await refreshHome() }
     }
 
     func importLxScript(from url: URL) -> Bool {

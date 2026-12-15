@@ -381,10 +381,24 @@ struct ClioPlayPauseButton: View {
 /// 苹果自带音乐同款 `.tabViewBottomAccessory` 原生迷你播放器配件
 private struct NativeAppleMusicAccessoryBar: View {
     @EnvironmentObject var appState: AppState
+    @Environment(\.colorScheme) private var inheritedColorScheme
     let song: Song
     let audio: AudioPlayerManager
     @ObservedObject var morph: PlayerMorphModel
     let onExpand: () -> Void
+    @State private var artworkLuminance: Double?
+
+    /// 折叠态液态玻璃迷你条压在浅色 / 彩色封面上时，系统可能仍按深色内容渲染白字。
+    /// 这里按封面平均亮度切换局部配色方案：浅封面用深色文字，深封面用白色文字。
+    private var contrastScheme: ColorScheme {
+        guard let artworkLuminance else { return inheritedColorScheme }
+        return artworkLuminance > 0.56 ? .light : .dark
+    }
+
+    /// 与配色方案同向的轻量底色：即使玻璃后方是任意彩色封面，文字仍有稳定对比度。
+    private var contrastScrim: Color {
+        contrastScheme == .light ? Color.white.opacity(0.68) : Color.black.opacity(0.58)
+    }
 
     /// 与形变表面 `SurfaceMiniContent` 完全一致的横滑切歌手势：
     /// 62pt 阈值 + medium 触感反馈。原生液态玻璃配件此前只挂了点击展开，导致横滑失效（P1-5）。
@@ -440,9 +454,14 @@ private struct NativeAppleMusicAccessoryBar: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 6)
+        .background(contrastScrim, in: Capsule())
         .reportMiniBarFrame(to: morph, cornerRadius: 22, style: .nativeLiquidAccessory)
         .opacity(morph.miniBarOpacity)
         .allowsHitTesting(!morph.isPresenting)
+        .environment(\.colorScheme, contrastScheme)
+        .task(id: song.artworkURL) {
+            artworkLuminance = await ArtworkPaletteCache.shared.artworkLuminance(for: song.artworkURL)
+        }
     }
 }
 
@@ -1053,7 +1072,20 @@ final class ClioImageCache {
         if url.isFileURL {
             return try? Data(contentsOf: url, options: .mappedIfSafe)
         }
-        guard let (data, _) = try? await session.data(from: url), !data.isEmpty else {
+        var req = URLRequest(url: url)
+        req.setValue(
+            "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148",
+            forHTTPHeaderField: "User-Agent"
+        )
+        // 网易云 / QQ 音乐 CDN 会校验 Referer，缺失时偶发返回 403 导致封面灰块。
+        if let host = url.host {
+            if host.hasSuffix("music.126.net") || host.hasSuffix("126.net") {
+                req.setValue("https://music.163.com/", forHTTPHeaderField: "Referer")
+            } else if host.hasSuffix("gtimg.cn") || host.hasSuffix("qq.com") {
+                req.setValue("https://y.qq.com/", forHTTPHeaderField: "Referer")
+            }
+        }
+        guard let (data, _) = try? await session.data(for: req), !data.isEmpty else {
             return nil
         }
         return data
@@ -1176,8 +1208,10 @@ struct ClioRemoteImage<Placeholder: View>: View {
                 Image(uiImage: img)
                     .resizable()
                     .aspectRatio(contentMode: contentMode)
+                    .transition(.opacity)
             } else {
                 placeholder()
+                    .transition(.opacity)
             }
         }
         .task(id: taskKey) {
@@ -1186,10 +1220,20 @@ struct ClioRemoteImage<Placeholder: View>: View {
             if ClioImageCache.shared.image(for: urlString, tier: tier) != nil {
                 return
             }
-            let fetched = await ClioImageCache.shared.load(urlString, tier: tier)
-            if !Task.isCancelled, let fetched {
-                loadedKey = taskKey
-                loadedImage = fetched
+            // 弱网 / CDN 偶发失败时最多重试两次；成功后淡入，避免灰块长时间停留。
+            for attempt in 0..<3 {
+                if attempt > 0 {
+                    try? await Task.sleep(nanoseconds: UInt64(attempt) * 600_000_000)
+                    guard !Task.isCancelled else { return }
+                }
+                if let fetched = await ClioImageCache.shared.load(urlString, tier: tier) {
+                    guard !Task.isCancelled else { return }
+                    withAnimation(.easeOut(duration: 0.18)) {
+                        loadedKey = taskKey
+                        loadedImage = fetched
+                    }
+                    return
+                }
             }
         }
     }

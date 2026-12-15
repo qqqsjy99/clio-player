@@ -312,13 +312,358 @@ final class CloudMusicService {
         case .kugou:
             return enabledSources.kugou ? await searchKugou(query: trimmed, limit: 25) : []
         case .all:
-            async let ne = enabledSources.netease ? searchNetease(query: trimmed, cookie: cookieNetease, limit: 8) : []
-            async let qq = enabledSources.qq ? searchQq(query: trimmed, cookie: cookieQq, limit: 8) : []
-            async let kw = enabledSources.kuwo ? searchKuwo(query: trimmed, limit: 8) : []
-            async let kg = enabledSources.kugou ? searchKugou(query: trimmed, limit: 8) : []
-            let results = await [ne, qq, kw, kg]
-            return results.flatMap { $0 }
+            async let ne: [Song] = enabledSources.netease ? searchNetease(query: trimmed, cookie: cookieNetease, limit: 12) : []
+            async let qq: [Song] = enabledSources.qq ? searchQq(query: trimmed, cookie: cookieQq, limit: 12) : []
+            async let kw: [Song] = enabledSources.kuwo ? searchKuwo(query: trimmed, limit: 12) : []
+            async let kg: [Song] = enabledSources.kugou ? searchKugou(query: trimmed, limit: 12) : []
+            let platformResults = await [ne, qq, kw, kg]
+            return Self.mergeAllPlatformSearchResults(query: trimmed, platformResults: platformResults)
         }
+    }
+
+    /// 跨平台搜索结果融合排序：
+    /// 1) 规范化「歌名 + 歌手」合并跨平台重复条目，保留元数据更完整且排名更靠前的代表音源；
+    /// 2) 多平台共同命中的曲目获得显著共识加分（避免某单一平台缺版权导致翻唱刷屏）；
+    /// 3) 按关键词匹配度、原唱/翻唱版本信号、各平台相对名次与时长完整度综合打分。
+    static func mergeAllPlatformSearchResults(query: String, platformResults: [[Song]]) -> [Song] {
+        let normalizedQuery = normalizeSearchToken(query)
+        let queryTokens = query
+            .lowercased()
+            .split { $0.isWhitespace || $0 == "-" || $0 == "—" || $0 == "/" }
+            .map { normalizeSearchToken(String($0)) }
+            .filter { !$0.isEmpty }
+        let queryLower = query.lowercased()
+
+        let strongDerivativeMarkers = [
+            "翻唱", "女声版", "男声版", "钢琴版", "钢琴曲", "吉他版", "唢呐", "二胡", "古筝",
+            "伴奏", "纯音乐", "原唱", "cover", "piano", "instrumental", "karaoke",
+            "dj", "remix", "变速", "加速", "降调", "慢摇", "夜店", "铃声", "片段", "完整版翻唱"
+        ]
+        let mildDerivativeMarkers = ["live", "mv版", "现场版", "演唱会", "demo", "ver.", "version"]
+        let queryAsksDerivative = (strongDerivativeMarkers + mildDerivativeMarkers).contains { queryLower.contains($0) }
+
+        struct CandidateGroup {
+            var bestSong: Song
+            var bestSongQuality: Int
+            var bestRank: Int
+            var bestSingleScore: Int
+            var providers: Set<MusicProviderKind>
+            var firstOrder: Int
+        }
+
+        func providerPreference(_ provider: MusicProviderKind) -> Int {
+            switch provider {
+            case .qq: return 4
+            case .netease: return 3
+            case .kugou: return 2
+            case .kuwo: return 1
+            case .local: return 0
+            }
+        }
+
+        func metadataQuality(_ song: Song) -> Int {
+            var q = providerPreference(song.provider) * 2
+            if !song.artworkURL.isEmpty { q += 6 }
+            if !song.album.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { q += 4 }
+            if song.durationMs >= 60_000 { q += 4 }
+            return q
+        }
+
+        func singleScore(song: Song, rank: Int) -> Int {
+            var score = max(0, 30 - rank * 3)
+            let rawTitle = song.title.lowercased()
+            let rawAlbum = song.album.lowercased()
+            let cleanTitle = normalizeSearchToken(song.title)
+            let baseTitle = normalizeBaseTitle(song.title)
+            let cleanArtist = normalizeSearchToken(song.artist)
+            let cleanAlbum = normalizeSearchToken(song.album)
+
+            if !normalizedQuery.isEmpty {
+                if cleanTitle == normalizedQuery {
+                    score += 64
+                } else if baseTitle == normalizedQuery {
+                    score += 46
+                } else if cleanTitle.hasPrefix(normalizedQuery) {
+                    score += 36
+                } else if cleanTitle.contains(normalizedQuery) {
+                    score += 22
+                }
+
+                if cleanArtist == normalizedQuery {
+                    score += 54
+                } else if cleanArtist.contains(normalizedQuery) {
+                    score += 26
+                }
+
+                if cleanAlbum == normalizedQuery {
+                    score += 10
+                }
+
+                if queryTokens.count >= 2 {
+                    let combined = "\(cleanTitle) \(cleanArtist)"
+                    let matchedTokens = queryTokens.filter { combined.contains($0) }.count
+                    if matchedTokens == queryTokens.count {
+                        score += 42
+                    } else if matchedTokens > 0 {
+                        score += matchedTokens * 12
+                    }
+                }
+            }
+
+            if !queryAsksDerivative {
+                let haystack = rawTitle + " " + rawAlbum
+                if strongDerivativeMarkers.contains(where: { haystack.contains($0) }) {
+                    score -= 36
+                } else if mildDerivativeMarkers.contains(where: { haystack.contains($0) }) {
+                    score -= 18
+                }
+            }
+
+            if !song.artworkURL.isEmpty { score += 4 }
+            if !cleanAlbum.isEmpty { score += 3 }
+            if song.durationMs >= 60_000 {
+                score += 5
+            } else if song.durationMs > 0 && song.durationMs < 45_000 {
+                score -= 15
+            }
+            return score
+        }
+
+        var groups: [String: CandidateGroup] = [:]
+        var orderCounter = 0
+
+        for list in platformResults {
+            for (rank, song) in list.enumerated() {
+                let key = canonicalSongDedupKey(song)
+                let score = singleScore(song: song, rank: rank)
+                let quality = metadataQuality(song)
+                if var existing = groups[key] {
+                    let isBetterRank = rank < existing.bestRank
+                    existing.providers.insert(song.provider)
+                    if score > existing.bestSingleScore { existing.bestSingleScore = score }
+                    if quality > existing.bestSongQuality || (quality == existing.bestSongQuality && isBetterRank) {
+                        existing.bestSong = song
+                        existing.bestSongQuality = quality
+                    }
+                    if isBetterRank { existing.bestRank = rank }
+                    groups[key] = existing
+                } else {
+                    groups[key] = CandidateGroup(
+                        bestSong: song,
+                        bestSongQuality: quality,
+                        bestRank: rank,
+                        bestSingleScore: score,
+                        providers: [song.provider],
+                        firstOrder: orderCounter
+                    )
+                    orderCounter += 1
+                }
+            }
+        }
+
+        let ranked = groups.values.sorted { lhs, rhs in
+            // 跨平台共识加分：同一首原曲在多个独立平台均命中时显著优先
+            let lhsTotal = lhs.bestSingleScore + max(0, lhs.providers.count - 1) * 45
+            let rhsTotal = rhs.bestSingleScore + max(0, rhs.providers.count - 1) * 45
+            if lhsTotal != rhsTotal { return lhsTotal > rhsTotal }
+            if lhs.bestRank != rhs.bestRank { return lhs.bestRank < rhs.bestRank }
+            if lhs.bestSongQuality != rhs.bestSongQuality { return lhs.bestSongQuality > rhs.bestSongQuality }
+            return lhs.firstOrder < rhs.firstOrder
+        }
+
+        return ranked.map(\.bestSong)
+    }
+
+    private static func normalizeSearchToken(_ raw: String) -> String {
+        let lower = raw.lowercased()
+            .replacingOccurrences(of: "（", with: "(")
+            .replacingOccurrences(of: "）", with: ")")
+            .replacingOccurrences(of: "【", with: "[")
+            .replacingOccurrences(of: "】", with: "]")
+        let filtered = lower.unicodeScalars.filter { scalar in
+            CharacterSet.alphanumerics.contains(scalar)
+                || (scalar.value >= 0x4E00 && scalar.value <= 0x9FFF)
+                || scalar == "(" || scalar == ")" || scalar == "[" || scalar == "]"
+        }
+        return String(String.UnicodeScalarView(filtered))
+    }
+
+    private static func normalizeBaseTitle(_ raw: String) -> String {
+        let stripped = raw.replacingOccurrences(
+            of: #"[\(（\[【][^\)）\]】]*[\)）\]】]"#,
+            with: "",
+            options: .regularExpression
+        )
+        return normalizeSearchToken(stripped)
+    }
+
+    private static func canonicalSongDedupKey(_ song: Song) -> String {
+        let titleKey = normalizeSearchToken(song.title)
+        let primaryArtist = song.artist
+            .components(separatedBy: CharacterSet(charactersIn: "/,&、"))
+            .first?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? song.artist
+        let artistKey = normalizeSearchToken(primaryArtist)
+        return "\(titleKey)|\(artistKey)"
+    }
+
+    // MARK: - Search Suggestions
+
+    /// 拉取云端输入联想建议（并发结合 QQ Smartbox 与网易云 Web 建议，未登录可用）。
+    func fetchSearchSuggestions(
+        query: String,
+        scope: SearchScope,
+        cookieNetease: String,
+        cookieQq: String
+    ) async -> [SearchSuggestion] {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return [] }
+
+        async let qqTask: [SearchSuggestion] = (scope == .netease)
+            ? []
+            : fetchQqSearchSuggestions(query: trimmed, cookie: cookieQq)
+        async let neTask: [SearchSuggestion] = (scope == .qq)
+            ? []
+            : fetchNeteaseSearchSuggestions(query: trimmed, cookie: cookieNetease)
+
+        let (qqList, neList) = await (qqTask, neTask)
+        let combined = (scope == .netease) ? (neList + qqList) : (qqList + neList)
+        var seen = Set<String>()
+        var out: [SearchSuggestion] = []
+        for item in combined {
+            let dedupKey = "\(item.keyword.lowercased())|\(item.kind.rawValue)"
+            if seen.insert(dedupKey).inserted {
+                out.append(item)
+            }
+            if out.count >= 8 { break }
+        }
+        return out
+    }
+
+    private func fetchQqSearchSuggestions(query: String, cookie: String) async -> [SearchSuggestion] {
+        let allowed = CharacterSet.urlQueryAllowed.subtracting(CharacterSet(charactersIn: "&+=?#"))
+        guard let encoded = query.addingPercentEncoding(withAllowedCharacters: allowed),
+              let url = URL(string: "https://c.y.qq.com/splcloud/fcgi-bin/smartbox_new.fcg?key=\(encoded)&format=json") else {
+            return []
+        }
+        var req = URLRequest(url: url)
+        req.setValue("https://y.qq.com/", forHTTPHeaderField: "Referer")
+        req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15", forHTTPHeaderField: "User-Agent")
+        if !cookie.isEmpty { req.setValue(cookie, forHTTPHeaderField: "Cookie") }
+        guard let (data, _) = try? await session.data(for: req),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let d = json["data"] as? [String: Any] else {
+            return []
+        }
+
+        var out: [SearchSuggestion] = []
+        if let singers = (d["singer"] as? [String: Any])?["itemlist"] as? [[String: Any]] {
+            for item in singers.prefix(2) {
+                let name = (item["name"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !name.isEmpty else { continue }
+                out.append(SearchSuggestion(
+                    id: "qq:artist:\(name)",
+                    keyword: name,
+                    title: name,
+                    subtitle: "歌手",
+                    kind: .artist
+                ))
+            }
+        }
+        if let songs = (d["song"] as? [String: Any])?["itemlist"] as? [[String: Any]] {
+            for item in songs.prefix(4) {
+                let name = (item["name"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                let singer = (item["singer"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !name.isEmpty else { continue }
+                let kw = singer.isEmpty ? name : "\(name) \(singer)"
+                out.append(SearchSuggestion(
+                    id: "qq:song:\(kw)",
+                    keyword: kw,
+                    title: name,
+                    subtitle: singer.isEmpty ? "单曲" : singer,
+                    kind: .song
+                ))
+            }
+        }
+        if let albums = (d["album"] as? [String: Any])?["itemlist"] as? [[String: Any]] {
+            for item in albums.prefix(2) {
+                let name = (item["name"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                let singer = (item["singer"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !name.isEmpty else { continue }
+                out.append(SearchSuggestion(
+                    id: "qq:album:\(name):\(singer)",
+                    keyword: singer.isEmpty ? name : "\(name) \(singer)",
+                    title: name,
+                    subtitle: singer.isEmpty ? "专辑" : "专辑 · \(singer)",
+                    kind: .album
+                ))
+            }
+        }
+        return out
+    }
+
+    private func fetchNeteaseSearchSuggestions(query: String, cookie: String) async -> [SearchSuggestion] {
+        let allowed = CharacterSet.urlQueryAllowed.subtracting(CharacterSet(charactersIn: "&+=?#"))
+        guard let encoded = query.addingPercentEncoding(withAllowedCharacters: allowed),
+              let url = URL(string: "https://music.163.com/api/search/suggest/web?s=\(encoded)") else {
+            return []
+        }
+        var req = URLRequest(url: url)
+        req.setValue("https://music.163.com/", forHTTPHeaderField: "Referer")
+        req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15", forHTTPHeaderField: "User-Agent")
+        if !cookie.isEmpty { req.setValue(cookie, forHTTPHeaderField: "Cookie") }
+        guard let (data, _) = try? await session.data(for: req),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let res = json["result"] as? [String: Any] else {
+            return []
+        }
+
+        var out: [SearchSuggestion] = []
+        if let artists = res["artists"] as? [[String: Any]] {
+            for item in artists.prefix(2) {
+                let name = (item["name"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !name.isEmpty else { continue }
+                out.append(SearchSuggestion(
+                    id: "ne:artist:\(name)",
+                    keyword: name,
+                    title: name,
+                    subtitle: "歌手",
+                    kind: .artist
+                ))
+            }
+        }
+        if let songs = res["songs"] as? [[String: Any]] {
+            for item in songs.prefix(4) {
+                let name = (item["name"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                let artists = (item["artists"] as? [[String: Any]] ?? [])
+                    .compactMap { $0["name"] as? String }
+                    .joined(separator: " / ")
+                guard !name.isEmpty else { continue }
+                let kw = artists.isEmpty ? name : "\(name) \(artists)"
+                out.append(SearchSuggestion(
+                    id: "ne:song:\(kw)",
+                    keyword: kw,
+                    title: name,
+                    subtitle: artists.isEmpty ? "单曲" : artists,
+                    kind: .song
+                ))
+            }
+        }
+        if let albums = res["albums"] as? [[String: Any]] {
+            for item in albums.prefix(2) {
+                let name = (item["name"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                let artist = ((item["artist"] as? [String: Any])?["name"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !name.isEmpty else { continue }
+                out.append(SearchSuggestion(
+                    id: "ne:album:\(name):\(artist)",
+                    keyword: artist.isEmpty ? name : "\(name) \(artist)",
+                    title: name,
+                    subtitle: artist.isEmpty ? "专辑" : "专辑 · \(artist)",
+                    kind: .album
+                ))
+            }
+        }
+        return out
     }
 
     func searchNetease(query: String, cookie: String, limit: Int = 20) async -> [Song] {
@@ -1563,24 +1908,103 @@ final class CloudMusicService {
         }
     }
 
+    /// 拉取网易云全量榜单元数据（官方封面 + 更新频率），覆盖精选榜与曲风/全球榜。
+    func fetchNeteaseToplistMetadata(cookie: String) async -> [String: (artworkURL: String, updateFrequency: String, trackCount: Int)] {
+        let endpoints = [
+            "https://music.163.com/api/toplist/detail",
+            "https://music.163.com/api/toplist"
+        ]
+        for endpoint in endpoints {
+            guard let url = URL(string: endpoint) else { continue }
+            var req = URLRequest(url: url)
+            req.setValue("https://music.163.com/", forHTTPHeaderField: "Referer")
+            if !cookie.isEmpty { req.setValue(cookie, forHTTPHeaderField: "Cookie") }
+            guard let (data, _) = try? await session.data(for: req),
+                  let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let list = json["list"] as? [[String: Any]], !list.isEmpty else { continue }
+
+            var map: [String: (artworkURL: String, updateFrequency: String, trackCount: Int)] = [:]
+            for item in list {
+                let id = jsonInt64(item["id"])
+                guard id > 0 else { continue }
+                let art = ((item["coverImgUrl"] as? String) ?? (item["coverUrl"] as? String) ?? "").httpsURL
+                let freq = (item["updateFrequency"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                let count = jsonInt(item["trackCount"])
+                map["netease:\(id)"] = (art, freq, count)
+            }
+            if !map.isEmpty { return map }
+        }
+        return [:]
+    }
+
+    /// 补齐网易云榜单（含曲风与全球榜）官方封面与更新频率；若官方榜单目录未命中，回退取首曲封面。
+    func enrichNeteaseChartCovers(baseCharts: [CloudPlaylist], cookie: String) async -> [CloudPlaylist] {
+        let meta = await fetchNeteaseToplistMetadata(cookie: cookie)
+        return await withTaskGroup(of: (Int, CloudPlaylist).self) { group in
+            for (idx, chart) in baseCharts.enumerated() {
+                group.addTask {
+                    if let m = meta[chart.id], !m.artworkURL.isEmpty {
+                        let subtitle = m.updateFrequency.isEmpty ? chart.subtitle : m.updateFrequency
+                        let count = m.trackCount > 0 ? m.trackCount : chart.trackCount
+                        return (idx, CloudPlaylist(
+                            id: chart.id,
+                            title: chart.title,
+                            subtitle: subtitle,
+                            artworkURL: m.artworkURL,
+                            provider: chart.provider,
+                            trackCount: count,
+                            previewTracks: chart.previewTracks
+                        ))
+                    }
+                    if !chart.artworkURL.isEmpty {
+                        return (idx, chart)
+                    }
+                    let tracks = await self.fetchPlaylistSongs(playlist: chart, cookie: cookie, limit: 3)
+                    let fallbackArt = tracks.first(where: { !$0.artworkURL.isEmpty })?.artworkURL ?? ""
+                    return (idx, CloudPlaylist(
+                        id: chart.id,
+                        title: chart.title,
+                        subtitle: chart.subtitle,
+                        artworkURL: fallbackArt,
+                        provider: chart.provider,
+                        trackCount: tracks.isEmpty ? chart.trackCount : tracks.count,
+                        previewTracks: Array(tracks.prefix(3))
+                    ))
+                }
+            }
+            var out = baseCharts
+            for await (idx, updated) in group where out.indices.contains(idx) {
+                out[idx] = updated
+            }
+            return out
+        }
+    }
+
     func fetchNeteaseChartsWithPreview(baseCharts: [CloudPlaylist], cookie: String) async -> [CloudPlaylist] {
-        await withTaskGroup(of: (Int, CloudPlaylist).self) { group in
+        let meta = await fetchNeteaseToplistMetadata(cookie: cookie)
+        return await withTaskGroup(of: (Int, CloudPlaylist).self) { group in
             for (idx, chart) in baseCharts.enumerated() {
                 group.addTask {
                     let tracks = await self.fetchPlaylistSongs(playlist: chart, cookie: cookie)
-                    var enriched = chart
-                    enriched.previewTracks = Array(tracks.prefix(3))
-                    if enriched.artworkURL.isEmpty, let firstArt = tracks.first?.artworkURL, !firstArt.isEmpty {
-                        enriched = CloudPlaylist(
-                            id: enriched.id,
-                            title: enriched.title,
-                            subtitle: enriched.subtitle,
-                            artworkURL: firstArt,
-                            provider: enriched.provider,
-                            trackCount: tracks.count,
-                            previewTracks: Array(tracks.prefix(3))
-                        )
-                    }
+                    let officialMeta = meta[chart.id]
+                    let art: String = {
+                        if let mArt = officialMeta?.artworkURL, !mArt.isEmpty { return mArt }
+                        if !chart.artworkURL.isEmpty { return chart.artworkURL }
+                        return tracks.first(where: { !$0.artworkURL.isEmpty })?.artworkURL ?? ""
+                    }()
+                    let subtitle: String = {
+                        if let freq = officialMeta?.updateFrequency, !freq.isEmpty { return freq }
+                        return chart.subtitle
+                    }()
+                    let enriched = CloudPlaylist(
+                        id: chart.id,
+                        title: chart.title,
+                        subtitle: subtitle,
+                        artworkURL: art,
+                        provider: chart.provider,
+                        trackCount: tracks.isEmpty ? chart.trackCount : tracks.count,
+                        previewTracks: Array(tracks.prefix(3))
+                    )
                     return (idx, enriched)
                 }
             }
@@ -1594,12 +2018,69 @@ final class CloudMusicService {
         }
     }
 
+    /// 网易云首页「发现专辑」真实专辑数据（对齐 Android NeteaseApi.discoverAlbums：最新专辑 + 全部新碟分页）。
+    func fetchNeteaseDiscoverAlbums(limit: Int = 24, offset: Int = 0, cookie: String) async -> [CloudAlbum] {
+        func parseAlbumList(_ rawList: [[String: Any]]) -> [CloudAlbum] {
+            rawList.compactMap { item in
+                let albumId = jsonInt64(item["id"])
+                let title = (item["name"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                guard albumId > 0, !title.isEmpty else { return nil }
+                let artist = (item["artist"] as? [String: Any])?["name"] as? String
+                    ?? ((item["artists"] as? [[String: Any]])?.compactMap { $0["name"] as? String }.joined(separator: " / "))
+                    ?? ""
+                let art = ((item["picUrl"] as? String) ?? (item["blurPicUrl"] as? String) ?? "").httpsURL
+                guard !art.isEmpty else { return nil }
+                return CloudAlbum(
+                    id: "netease:\(albumId)",
+                    title: title,
+                    artist: artist,
+                    artworkURL: art,
+                    provider: .netease,
+                    trackCount: jsonInt(item["size"])
+                )
+            }
+        }
+
+        func fetchAlbumsEndpoint(_ urlString: String) async -> [CloudAlbum] {
+            guard let url = URL(string: urlString) else { return [] }
+            var req = URLRequest(url: url)
+            req.setValue("https://music.163.com/", forHTTPHeaderField: "Referer")
+            if !cookie.isEmpty { req.setValue(cookie, forHTTPHeaderField: "Cookie") }
+            guard let (data, _) = try? await session.data(for: req),
+                  let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return [] }
+            let rows = (json["albums"] as? [[String: Any]])
+                ?? (json["monthData"] as? [[String: Any]])
+                ?? (json["weekData"] as? [[String: Any]])
+                ?? []
+            return parseAlbumList(rows)
+        }
+
+        async let pagedTask = fetchAlbumsEndpoint("https://music.163.com/api/album/new?area=ALL&limit=\(limit)&offset=\(offset)")
+        let newest: [CloudAlbum]
+        if offset == 0 {
+            newest = await fetchAlbumsEndpoint("https://music.163.com/api/discovery/newAlbum")
+        } else {
+            newest = []
+        }
+        let paged = await pagedTask
+
+        var seen = Set<String>()
+        var merged: [CloudAlbum] = []
+        for album in (newest + paged) {
+            if seen.insert(album.id).inserted {
+                merged.append(album)
+            }
+            if merged.count >= limit { break }
+        }
+        return merged
+    }
+
     // MARK: - QQ 音乐官方接口（1:1 对齐 Android OfficialQqClient / QqMusicApi）
 
+    /// 拉齐 QQ 音乐首页内容：未登录态也会正常拉取公开海报/新歌/热门歌单/新碟/排行榜/推荐歌单，
+    /// 仅个人歌单依赖登录态 cookie。
     func fetchQqHome(cookie: String) async -> QqHomePayload {
-        guard !cookie.isEmpty else { return QqHomePayload() }
         async let bannersTask = fetchQqBanners(cookie: cookie)
-        async let playlistsTask = fetchQqUserPlaylists(cookie: cookie)
         async let recommendedTask = fetchQqRecommendedPlaylists(cookie: cookie)
         async let hotTask = fetchQqHotPlaylists(cookie: cookie)
         async let newSongsTask = fetchQqNewSongs(cookie: cookie)
@@ -1607,13 +2088,21 @@ final class CloudMusicService {
         async let chartsTask = fetchQqCharts(cookie: cookie)
 
         let recommended = await recommendedTask
-        async let recommendedSongsTask = fetchQqRecommendedSongs(playlists: recommended, cookie: cookie)
+        let hot = await hotTask
+        let songSeedPlaylists = !recommended.isEmpty ? recommended : hot
+        async let recommendedSongsTask = fetchQqRecommendedSongs(playlists: songSeedPlaylists, cookie: cookie)
+        let playlists: [CloudPlaylist]
+        if cookie.isEmpty {
+            playlists = []
+        } else {
+            playlists = await fetchQqUserPlaylists(cookie: cookie)
+        }
 
         var payload = QqHomePayload()
         payload.banners = await bannersTask
-        payload.playlists = await playlistsTask
+        payload.playlists = playlists
         payload.recommendedPlaylists = recommended
-        payload.hotPlaylists = await hotTask
+        payload.hotPlaylists = hot
         payload.newSongs = await newSongsTask
         payload.newAlbums = await newAlbumsTask
         payload.charts = await chartsTask
@@ -1757,7 +2246,7 @@ final class CloudMusicService {
                 "param": ["cmd": 2, "sin": 0, "num": 12]
             ]],
             cookie: cookie,
-            authenticated: true
+            authenticated: !cookie.isEmpty
         )
         let data = ((resp?["req_0"] as? [String: Any])?["data"] as? [String: Any])
             ?? ((resp?["recomPlaylist"] as? [String: Any])?["data"] as? [String: Any])
@@ -1778,7 +2267,7 @@ final class CloudMusicService {
                 "param": ["type": 5, "num": 30]
             ]],
             cookie: cookie,
-            authenticated: true
+            authenticated: !cookie.isEmpty
         )
         guard let data = (resp?["req_0"] as? [String: Any])?["data"] as? [String: Any] else { return [] }
         let list = (data["songlist"] as? [[String: Any]]) ?? (data["songList"] as? [[String: Any]]) ?? []
@@ -1798,7 +2287,7 @@ final class CloudMusicService {
                 "param": ["area": 1, "sin": 0, "num": 12]
             ]],
             cookie: cookie,
-            authenticated: true
+            authenticated: !cookie.isEmpty
         )
         guard let data = (resp?["req_0"] as? [String: Any])?["data"] as? [String: Any] else { return [] }
         let list = (data["albums"] as? [[String: Any]]) ?? (data["albumlist"] as? [[String: Any]]) ?? []
@@ -1818,7 +2307,7 @@ final class CloudMusicService {
                 "param": [String: Any]()
             ]],
             cookie: cookie,
-            authenticated: true
+            authenticated: !cookie.isEmpty
         )
         let data = ((resp?["req_0"] as? [String: Any])?["data"] as? [String: Any])
             ?? ((resp?["topList"] as? [String: Any])?["data"] as? [String: Any])
@@ -1861,7 +2350,7 @@ final class CloudMusicService {
                 "param": ["topId": topId, "offset": 0, "num": 100, "period": ""]
             ]],
             cookie: cookie,
-            authenticated: true
+            authenticated: !cookie.isEmpty
         )
         guard let data = (resp?["req_0"] as? [String: Any])?["data"] as? [String: Any] else { return [] }
         let list = (data["songInfoList"] as? [[String: Any]])
@@ -1894,7 +2383,7 @@ final class CloudMusicService {
                 ]
             ]],
             cookie: cookie,
-            authenticated: true
+            authenticated: !cookie.isEmpty
         )
         if let data = (resp?["req_0"] as? [String: Any])?["data"] as? [String: Any],
            let list = data["songlist"] as? [[String: Any]], !list.isEmpty {
@@ -1933,7 +2422,7 @@ final class CloudMusicService {
                 "param": param
             ]],
             cookie: cookie,
-            authenticated: true
+            authenticated: !cookie.isEmpty
         )
         guard let data = (resp?["req_0"] as? [String: Any])?["data"] as? [String: Any] else { return [] }
         let list = (data["songList"] as? [[String: Any]])
@@ -2247,7 +2736,29 @@ final class CloudMusicService {
         guard let (data, _) = try? await session.data(for: req),
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let songs = json["songs"] as? [[String: Any]] else { return [] }
-        return songs.compactMap(parseNeteaseTrack)
+        let albumObj = json["album"] as? [String: Any]
+        let fallbackArt = ((albumObj?["picUrl"] as? String) ?? (albumObj?["blurPicUrl"] as? String) ?? "").httpsURL
+        let fallbackAlbumName = albumObj?["name"] as? String ?? ""
+        return songs.compactMap { raw in
+            guard let track = parseNeteaseTrack(raw) else { return nil }
+            if !track.artworkURL.isEmpty && !track.album.isEmpty {
+                return track
+            }
+            return Song(
+                id: track.id,
+                trackId: track.trackId,
+                title: track.title,
+                artist: track.artist,
+                album: track.album.isEmpty ? fallbackAlbumName : track.album,
+                durationMs: track.durationMs,
+                artworkURL: track.artworkURL.isEmpty ? fallbackArt : track.artworkURL,
+                provider: track.provider,
+                localFileName: track.localFileName,
+                isVip: track.isVip,
+                addedAt: track.addedAt,
+                trackNumber: track.trackNumber
+            )
+        }
     }
 
     func fetchNeteaseArtistSongs(artistId: String, cookie: String) async -> [Song] {
