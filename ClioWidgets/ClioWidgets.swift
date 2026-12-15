@@ -608,6 +608,7 @@ private struct ClioSmallWidgetView: View {
                         .font(render.translationFont)
                         .foregroundStyle(Color(hex: palette.secondaryInk).opacity(0.55))
                         .lineLimit(1)
+                        .contentTransition(.identity)
                         .padding(.top, 3)
                 }
 
@@ -690,12 +691,14 @@ private struct ClioMediumWidgetView: View {
                                 .font(render.translationFont)
                                 .foregroundStyle(Color(hex: palette.secondaryInk).opacity(0.58))
                                 .lineLimit(1)
+                                .contentTransition(.identity)
                                 .padding(.top, 3)
                         } else if let following = render.followingText {
                             Text(following)
                                 .font(render.followingFont)
                                 .foregroundStyle(Color(hex: palette.secondaryInk).opacity(0.42))
                                 .lineLimit(1)
+                                .contentTransition(.identity)
                                 .padding(.top, 3)
                         }
 
@@ -813,12 +816,14 @@ private struct ClioLargeWidgetView: View {
                             .font(render.translationFont)
                             .foregroundStyle(Color(hex: palette.secondaryInk).opacity(0.58))
                             .lineLimit(1)
+                            .contentTransition(.identity)
                             .padding(.top, 5)
                     } else if let following = render.followingText {
                         Text(following)
                             .font(render.followingFont)
                             .foregroundStyle(Color(hex: palette.secondaryInk).opacity(0.42))
                             .lineLimit(1)
+                            .contentTransition(.identity)
                             .padding(.top, 5)
                     }
 
@@ -1390,69 +1395,68 @@ private struct ClioKaraokeSegmentView: View {
     let litColor: Color
     let fallbackColor: Color
 
-    var body: some View {
+    private var baseColor: Color {
         switch segment.state {
-        case .unlit:
+        case .lit:
+            return litColor
+        case .fallbackAccent:
+            return fallbackColor
+        case .unlit, .staticPartial, .sweeping:
+            return unlitColor
+        }
+    }
+
+    private var showsSweepOverlay: Bool {
+        switch segment.state {
+        case .staticPartial, .sweeping:
+            return true
+        case .unlit, .lit, .fallbackAccent:
+            return false
+        }
+    }
+
+    var body: some View {
+        // 两个 Text 在任何状态下都保持同一个视图身份：只原地更新文本、颜色与遮罩，
+        // 不再用 switch 切换不同的 Text 分支。否则切行/逐字状态变化时，SwiftUI 会把
+        // 旧分支的 Text 移除、新分支的 Text 插入，WidgetKit 的默认透明度过渡会让
+        // 上一行整行文字淡出、下一行淡入，产生叠字/重影。
+        ZStack(alignment: .leading) {
             Text(segment.text)
                 .font(font)
-                .foregroundStyle(unlitColor)
+                .foregroundStyle(baseColor)
                 .lineLimit(1)
                 .contentTransition(.identity)
 
-        case .lit:
             Text(segment.text)
                 .font(font)
                 .foregroundStyle(litColor)
                 .lineLimit(1)
                 .contentTransition(.identity)
+                .opacity(showsSweepOverlay ? 1 : 0)
+                .mask(alignment: .leading) {
+                    sweepMask
+                }
+        }
+        .transition(.identity)
+    }
 
-        case .fallbackAccent:
-            Text(segment.text)
-                .font(font)
-                .foregroundStyle(fallbackColor)
-                .lineLimit(1)
-                .contentTransition(.identity)
-
+    @ViewBuilder
+    private var sweepMask: some View {
+        switch segment.state {
         case .staticPartial(let fraction):
-            Text(segment.text)
-                .font(font)
-                .foregroundStyle(unlitColor)
-                .lineLimit(1)
-                .contentTransition(.identity)
-                .overlay(alignment: .leading) {
-                    Text(segment.text)
-                        .font(font)
-                        .foregroundStyle(litColor)
-                        .lineLimit(1)
-                        .contentTransition(.identity)
-                        .mask(alignment: .leading) {
-                            GeometryReader { geo in
-                                HStack(spacing: 0) {
-                                    Rectangle()
-                                        .frame(width: geo.size.width * fraction)
-                                    Spacer(minLength: 0)
-                                }
-                            }
-                        }
+            GeometryReader { geo in
+                HStack(spacing: 0) {
+                    Rectangle()
+                        .frame(width: geo.size.width * fraction)
+                    Spacer(minLength: 0)
                 }
-
+            }
         case .sweeping(let interval):
-            Text(segment.text)
-                .font(font)
-                .foregroundStyle(unlitColor)
-                .lineLimit(1)
-                .contentTransition(.identity)
-                .overlay(alignment: .leading) {
-                    Text(segment.text)
-                        .font(font)
-                        .foregroundStyle(litColor)
-                        .lineLimit(1)
-                        .contentTransition(.identity)
-                        .mask(alignment: .leading) {
-                            ClioTimerSweepMask(interval: interval)
-                                .id(segment.id)
-                        }
-                }
+            ClioTimerSweepMask(interval: interval)
+                .id(segment.id)
+                .transition(.identity)
+        case .unlit, .lit, .fallbackAccent:
+            Color.clear
         }
     }
 }
@@ -1488,6 +1492,7 @@ private struct ClioKaraokeView: View {
                 }
                 .lineLimit(1)
                 .minimumScaleFactor(0.82)
+                .transition(.identity)
             }
         }
         .shadow(color: Color(hex: palette.glow).opacity(compact ? 0.28 : 0.30),
