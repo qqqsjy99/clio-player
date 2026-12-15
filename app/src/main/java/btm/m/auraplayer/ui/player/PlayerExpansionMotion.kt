@@ -41,7 +41,7 @@ internal fun playerDragOpens(
 
 /** Deliberately bounded deformation for drawing only. Layout and hit testing use [PlayerExpansionMotion.progress]. */
 internal fun playerOvershoot(distance: Float): Float =
-    1f - exp(-distance.coerceAtLeast(0f) / .048f)
+    .875f * (1f - exp(-distance.coerceAtLeast(0f) / .048f))
 
 internal fun playerSwipeSpring(): AnimationSpec<Float> =
     spring(dampingRatio = .61f, stiffness = 255f, visibilityThreshold = .0005f)
