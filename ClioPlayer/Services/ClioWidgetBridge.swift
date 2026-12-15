@@ -7,6 +7,26 @@ import WidgetKit
 /// 把当前歌曲、播放进度与逐字歌词同步到 App Group，供 2x2 / 4x2 / 4x4 桌面小组件读取。
 /// 在切歌、歌词到达、播放/暂停、拖动进度、主题/倍速变化与前后台切换时触发时间线重载；
 /// 持续播放中每约 120 秒主动续期一次时间线，防止 300 秒窗口用尽后因 WidgetKit 预算推迟 `.after` 而停更。
+/// 合并极短时间内的多次时间线重载请求：切歌瞬间歌词、时长、封面、播控可能连续
+/// 触发 3~4 次 `reloadAllTimelines()`，WidgetKit 会按预算节流甚至延迟数秒才刷新。
+/// 这里在后台串行队列上做 40ms 合并，只让最后一次快照落盘后发出一次重载，
+/// 且不经过繁忙的主线程；同时不改变持续播放的 120s 周期续期逻辑。
+private final class ClioWidgetReloadCoalescer: @unchecked Sendable {
+    private let queue = DispatchQueue(label: "clio.widget.bridge.reload", qos: .userInitiated)
+    private var generation: UInt64 = 0
+
+    func schedule(after delay: TimeInterval = 0.04) {
+        queue.async {
+            self.generation &+= 1
+            let target = self.generation
+            self.queue.asyncAfter(deadline: .now() + delay) {
+                guard self.generation == target else { return }
+                WidgetCenter.shared.reloadAllTimelines()
+            }
+        }
+    }
+}
+
 @MainActor
 final class ClioWidgetBridge {
     static let shared = ClioWidgetBridge()
@@ -35,6 +55,7 @@ final class ClioWidgetBridge {
     private var lastSnapshotDurationMs: Int64 = 0
     private var coverSongId = ""
     private var coverTaskSongId = ""
+    private let reloadCoalescer = ClioWidgetReloadCoalescer()
     private let ioQueue = DispatchQueue(label: "clio.widget.bridge.io", qos: .utility)
 
     private init() {}
@@ -48,7 +69,17 @@ final class ClioWidgetBridge {
             .sink { [weak self] _ in self?.handleLyricsChanged() }
             .store(in: &cancellables)
 
-        appState.$currentIndex
+        // 同时监听队列与索引：搜索/播放列表替换可能保持 currentIndex 不变，
+        // 只订阅 `$currentIndex` 会漏掉歌曲身份变化，桌面停留旧歌直到时长/封面晚到。
+        appState.$queue
+            .combineLatest(appState.$currentIndex)
+            .map { pair -> String in
+                let queue = pair.0
+                let index = pair.1
+                guard queue.indices.contains(index) else { return "" }
+                return queue[index].id
+            }
+            .removeDuplicates()
             .sink { [weak self] _ in self?.handleTrackChanged() }
             .store(in: &cancellables)
 
@@ -211,12 +242,14 @@ final class ClioWidgetBridge {
             lastWriteDate = now
             lastSnapshotSongId = ""
             lastSnapshotDurationMs = 0
+            if reload {
+                lastReloadDate = now
+            }
+            let coalescer = reloadCoalescer
             ioQueue.async {
                 ClioWidgetStore.save(empty)
                 if reload {
-                    Task { @MainActor [weak self] in
-                        self?.reloadWidgets(at: now)
-                    }
+                    coalescer.schedule()
                 }
             }
             return
@@ -264,23 +297,16 @@ final class ClioWidgetBridge {
             lastReloadDate = now
         }
 
+        // 三种尺寸各为独立 kind，一次 `reloadAllTimelines()` 已覆盖全部 kind。
+        // 落盘成功后经 coalescer 合并为单次后台重载，避免切歌瞬间多次请求被
+        // WidgetKit 节流；重载不再绕主线程 Task，缩短回桌面后的可见延迟。
+        let coalescer = reloadCoalescer
         ioQueue.async {
             ClioWidgetStore.save(snapshotCopy)
             if reload {
-                Task { @MainActor [weak self] in
-                    self?.reloadWidgets(at: now)
-                }
+                coalescer.schedule()
             }
         }
-    }
-
-    /// 三种尺寸各为独立 kind。一次 `reloadAllTimelines()` 已覆盖全部 kind，
-    /// 且只消耗一次刷新预算；此前额外补发的两次定点重载会让 WidgetKit 在
-    /// 短时间内收到三倍请求，反而更容易被节流丢弃，造成 2x2 停在旧快照、
-    /// 2x2 与 4x2 显示不同歌词行。这里统一收敛为单次全量重载。
-    private func reloadWidgets(at date: Date) {
-        lastReloadDate = date
-        WidgetCenter.shared.reloadAllTimelines()
     }
 
     /// 只把当前行附近到后面的歌词带给 Widget，最多少量历史行。

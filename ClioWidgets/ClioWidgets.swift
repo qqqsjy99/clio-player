@@ -401,7 +401,7 @@ struct ClioLyricProvider: TimelineProvider {
     /// 读取只在 getTimeline 里做。扩展进程刚被拉起时 App Group 容器可能尚未挂载，
     /// 首次读取会失败；这里用一组短间隔快速重试（而不是一次 1.2s 长等待），
     /// 让回桌面后的首屏尽快拿到真实快照，减少 0:00 / 暂停 / 占位图停留时间。
-    private static let loadRetryDelays: [TimeInterval] = [0.12, 0.3, 0.6]
+    private static let loadRetryDelays: [TimeInterval] = [0.05, 0.1, 0.2, 0.35]
 
     private func loadTimeline(
         context: Context,
@@ -445,7 +445,7 @@ struct ClioLyricProvider: TimelineProvider {
         )
         completion(Timeline(entries: [
             ClioWidgetEntry(date: now, playheadMs: 0, render: render)
-        ], policy: .after(now.addingTimeInterval(3))))
+        ], policy: .after(now.addingTimeInterval(1))))
     }
 
     private static func timeline(
@@ -1468,11 +1468,17 @@ private struct ClioKaraokeView: View {
         let fallback = Color(hex: palette.secondaryAccent)
 
         VStack(alignment: .leading, spacing: compact ? 2 : 3) {
-            ForEach(layout.lines) { line in
+            // 行 / 段使用稳定的位置身份：切行时原地更新文本（配合
+            // `contentTransition(.identity)` 与下方禁用动画），避免旧行视图被移除、
+            // 新行视图插入时发生淡入淡出叠字（首字重影）。
+            // 扫光遮罩自身的 `.id(segment.id)` 仍带行级唯一键，确保切行后
+            // ProgressView 重新创建，不会复用上一行 100% 满格状态。
+            ForEach(Array(layout.lines.enumerated()), id: \.offset) { linePair in
+                let line = linePair.element
                 HStack(spacing: 0) {
-                    ForEach(line.segments) { segment in
+                    ForEach(Array(line.segments.enumerated()), id: \.offset) { segmentPair in
                         ClioKaraokeSegmentView(
-                            segment: segment,
+                            segment: segmentPair.element,
                             font: layout.font,
                             unlitColor: unlit,
                             litColor: lit,
@@ -1484,10 +1490,13 @@ private struct ClioKaraokeView: View {
                 .minimumScaleFactor(0.82)
             }
         }
-        .id(layout.lineKey)
         .shadow(color: Color(hex: palette.glow).opacity(compact ? 0.28 : 0.30),
                 radius: compact ? 6 : 7)
         .frame(maxWidth: .infinity, alignment: .leading)
+        .transaction { transaction in
+            transaction.animation = nil
+            transaction.disablesAnimations = true
+        }
     }
 }
 
@@ -1611,15 +1620,24 @@ private struct ClioWidgetChrome: ViewModifier {
     let blurredCover: UIImage?
 
     func body(content: Content) -> some View {
-        if #available(iOS 17.0, *) {
-            content
-                .containerBackground(for: .widget) {
-                    ClioWidgetThemeBackground(palette: palette, cover: cover, blurredCover: blurredCover)
-                }
-        } else {
-            content
-                .padding(12)
-                .background(ClioWidgetThemeBackground(palette: palette, cover: cover, blurredCover: blurredCover))
+        Group {
+            if #available(iOS 17.0, *) {
+                content
+                    .containerBackground(for: .widget) {
+                        ClioWidgetThemeBackground(palette: palette, cover: cover, blurredCover: blurredCover)
+                    }
+            } else {
+                content
+                    .padding(12)
+                    .background(ClioWidgetThemeBackground(palette: palette, cover: cover, blurredCover: blurredCover))
+            }
+        }
+        // 小组件时间线 entry 切换必须是瞬时替换：禁用隐式动画，避免旧行/旧歌曲
+        // 与新内容交叉淡入产生重影；扫光由 ProgressView(timerInterval:) 在
+        // Render Server 侧连续插值，不依赖 SwiftUI 动画事务。
+        .transaction { transaction in
+            transaction.animation = nil
+            transaction.disablesAnimations = true
         }
     }
 }
