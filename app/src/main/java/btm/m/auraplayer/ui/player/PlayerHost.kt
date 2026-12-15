@@ -407,7 +407,15 @@ internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, song: Song?,
             }
         } else null
         val compact = capsuleMotion?.progress ?: 0f
-        val capsuleMini = capsuleGeometry?.mini(compact)
+        val capsuleOvershoot = if (capsuleMotion != null && dock <= .001f) capsuleMotion.overshoot else 0f
+        val baseCapsuleMini = capsuleGeometry?.mini(compact)
+        val capsuleMini = capsuleGeometry?.visualMini(compact, capsuleOvershoot)
+        val baseMiniHeight = when {
+            baseCapsuleMini != null && landscapeMini -> baseCapsuleMini.height
+            baseCapsuleMini != null -> lerp(baseCapsuleMini.height, metrics.barHeight, dock)
+            landscapeMini -> metrics.barHeight
+            else -> lerp(metrics.miniHeight, metrics.barHeight, dock)
+        }
         val miniHeight = when {
             capsuleMini != null && landscapeMini -> capsuleMini.height
             capsuleMini != null -> lerp(capsuleMini.height, metrics.barHeight, dock)
@@ -434,6 +442,14 @@ internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, song: Song?,
             }
         }
         val navigationOffset = model.settings.value.navigationOffsetDp.dp
+        val baseMiniY = when {
+            landscapeMini -> screenHeight - maxOf(nav, miniBottomAlign ?: 12.dp) - baseMiniHeight
+            baseCapsuleMini != null -> {
+                val bottom = lerp(baseCapsuleMini.bottom, metrics.bottomSpacing, dock)
+                screenHeight - nav - navigationOffset - bottom - baseMiniHeight
+            }
+            else -> screenHeight - nav - metrics.topInset(dock, hasMiniPlayer = true) - navigationOffset
+        }
         val miniY = when {
             landscapeMini -> screenHeight - maxOf(nav, miniBottomAlign ?: 12.dp) - miniHeight
             capsuleMini != null -> {
@@ -442,7 +458,8 @@ internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, song: Song?,
             }
             else -> screenHeight - nav - metrics.topInset(dock, hasMiniPlayer = true) - navigationOffset
         }
-        val swipeRange = with(LocalDensity.current) { miniY.toPx().coerceAtLeast(1f) }
+        // 上滑展开手势行程绑定稳定 [0, 1] 锚点，避免弹性越位期间手势阈值漂移。
+        val swipeRange = with(LocalDensity.current) { baseMiniY.toPx().coerceAtLeast(1f) }
         val morphProgress = remember(swipeRange) {
             derivedStateOf {
                 val gestureExpansion = if (miniDrag.axis == MiniPlayerDragAxis.EXPAND) miniDrag.progress else expansion.value
@@ -492,16 +509,6 @@ internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, song: Song?,
         val miniStartX = miniInset + (if (capsuleMini != null) lerp(capsuleMini.start, metrics.outerInset, dock) else metrics.outerInset)
         Box(Modifier.offset(miniStartX * (1f - e), miniY * (1f - e))
             .size(lerp(miniWidth, screenWidth, e), lerp(miniHeight, screenHeight, e))
-            .graphicsLayer {
-                if (capsuleMotion != null && e <= .001f) {
-                    val bounce = capsuleMotion.overshoot
-                    if (bounce != 0f) {
-                        scaleX = 1f - bounce * .36f
-                        scaleY = 1f - bounce * .28f
-                        translationY = bounce * 4.dp.toPx()
-                    }
-                }
-            }
             .then(when {
                 shareActive && e > .995f -> Modifier
                 settledFullScreen -> Modifier.background(playerBaseColor, shape)

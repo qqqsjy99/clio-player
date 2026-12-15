@@ -7,6 +7,7 @@ import androidx.compose.foundation.border
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.luminance
@@ -23,6 +24,21 @@ import com.kyant.backdrop.effects.vibrancy
 import com.kyant.backdrop.highlight.Highlight
 import com.kyant.backdrop.shadow.Shadow
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+
+/**
+ * 钳位液态玻璃折射高度，确保胶囊/正圆中心始终留出安全平区（-sd >= refractionHeight），
+ * 永久避免 AGSL gradSdRoundedRect 在水平中线或圆心触发 normalize(0, 0) NaN 1px 亮线伪影。
+ */
+internal fun safeLiquidLensHeightPx(requestedPx: Float, minDimensionPx: Float, maxRatio: Float = 0.42f): Float {
+    if (requestedPx <= 0f || minDimensionPx <= 0f) return 0f
+    return minOf(requestedPx, minDimensionPx * maxRatio)
+}
+
+/** 按组件最小边比例钳位折射位移，保留边缘通透折射的同时防止紧凑圆形中心畸变。 */
+internal fun safeLiquidLensAmountPx(requestedPx: Float, minDimensionPx: Float, maxRatio: Float = 0.44f): Float {
+    if (requestedPx <= 0f || minDimensionPx <= 0f) return 0f
+    return minOf(requestedPx, minDimensionPx * maxRatio)
+}
 
 /** One recipe for the real mini player and the material settings preview. */
 @Composable
@@ -99,16 +115,17 @@ internal fun Modifier.miniPlayerMaterial(
         blur(playerMiniBlurRadius(style, material.blur).toPx())
         if (lensFade > .01f) {
             val chromatic = !isMorphing && (material.dispersion ?: false)
+            val minDim = size.minDimension
             if (liquid) {
                 lens(
-                    24.dp.toPx() * material.thickness / 100f * lensFade,
-                    24.dp.toPx() * material.refraction / 100f * lensFade,
+                    safeLiquidLensHeightPx(24.dp.toPx() * material.thickness / 100f * lensFade, minDim),
+                    safeLiquidLensAmountPx(24.dp.toPx() * material.refraction / 100f * lensFade, minDim),
                     chromaticAberration = chromatic,
                 )
             } else {
                 lens(
-                    16.dp.toPx() * material.thickness / 100f * lensFade,
-                    32.dp.toPx() * material.refraction / 100f * lensFade,
+                    safeLiquidLensHeightPx(16.dp.toPx() * material.thickness / 100f * lensFade, minDim, maxRatio = 0.44f),
+                    safeLiquidLensAmountPx(32.dp.toPx() * material.refraction / 100f * lensFade, minDim, maxRatio = 0.56f),
                     depthEffect = !isMorphing,
                     chromaticAberration = chromatic,
                 )
@@ -121,7 +138,22 @@ internal fun Modifier.miniPlayerMaterial(
             Shadow.Default.copy(radius = 6.dp, alpha = .35f * glassFade)
         }) else null,
         onDrawSurface = {
-            if (glassFade > .001f) drawRect(tint.copy(alpha = material.alpha(tint.alpha) * glassFade))
+            if (glassFade > .001f) {
+                drawRect(tint.copy(alpha = material.alpha(tint.alpha) * glassFade))
+                // 液态玻璃内芯柔和亮度保护：仅在上下边界之间轻托中心文字与控制区可读性，保留完整边缘折射。
+                if (liquid) {
+                    val veilColor = if (dark) Color(0xFF141518) else Color.White
+                    val centerAlpha = (if (dark) 0.14f else 0.22f) * glassFade
+                    drawRect(
+                        brush = Brush.verticalGradient(
+                            0.0f to Color.Transparent,
+                            0.22f to veilColor.copy(alpha = centerAlpha),
+                            0.78f to veilColor.copy(alpha = centerAlpha),
+                            1.0f to Color.Transparent,
+                        ),
+                    )
+                }
+            }
             if (settledBaseColor != null && backingAlpha > .001f) drawRect(settledBaseColor.copy(alpha = backingAlpha))
         })
 }

@@ -19,7 +19,7 @@ internal class ClioDockGeometry(
     val width: Dp,
     tabCount: Int,
     landscapeWidth: Dp?,
-    landscapeEndInset: Dp,
+    private val landscapeEndInset: Dp,
     val hasMini: Boolean,
 ) {
     private val metrics = PlayerNavigationGeometry
@@ -72,7 +72,7 @@ internal class ClioDockGeometry(
     }
 
     fun navigation(progress: Float): DockItem {
-        val gather = dockPhase(progress, 0f, .60f)
+        val gather = dockPhase(progress, 0f, .68f)
         return DockItem(
             lerp(expandedNavStart, compactNavStart, gather),
             bottom,
@@ -82,7 +82,7 @@ internal class ClioDockGeometry(
     }
 
     fun search(progress: Float): DockItem {
-        val gather = dockPhase(progress, 0f, .60f)
+        val gather = dockPhase(progress, 0f, .68f)
         val size = lerp(expandedHeight, compactSearchWidth, progress)
         val expandedSearchStart = expandedNavStart + expandedNavWidth + expandedGap
         val start = if (inlineMini) {
@@ -96,8 +96,8 @@ internal class ClioDockGeometry(
 
     fun mini(progress: Float): DockItem {
         val height = lerp(if (landscape) expandedHeight else metrics.miniHeight, compactHeight, progress)
-        val horizontal = dockPhase(progress, 0f, .58f)
-        val drop = dockPhase(progress, .56f, 1f)
+        val horizontal = dockPhase(progress, 0f, .66f)
+        val drop = dockPhase(progress, .46f, 1f)
         val expandedBaseline = bottom + expandedHeight + metrics.miniGap
         return DockItem(
             lerp(expandedMiniStart, compactMiniStart, horizontal),
@@ -109,6 +109,121 @@ internal class ClioDockGeometry(
             lerp(expandedMiniWidth, compactMiniWidth, horizontal),
             height,
         )
+    }
+
+    /**
+     * 含双向液态玻璃弹性越位的导航视觉轮廓：
+     * 收起越位（overshoot > 0）向中心轻柔收紧并下沉回弹；展开越位（overshoot < 0）舒展微涨再落定。
+     * 仅作用于视觉渲染轮廓，外层触控锚点保持使用 [navigation] 的稳定 [0, 1] 几何。
+     */
+    fun visualNavigation(progress: Float, overshoot: Float): DockItem {
+        val base = navigation(progress)
+        val o = overshoot.coerceIn(-.14f, .14f)
+        if (o == 0f) return base
+        return if (o > 0f) {
+            val dw = -38.dp * o
+            val dh = -38.dp * o
+            val dy = -34.dp * o
+            DockItem(
+                start = base.start - dw / 2f,
+                bottom = base.bottom + dy,
+                width = (base.width + dw).coerceAtLeast(36.dp),
+                height = (base.height + dh).coerceAtLeast(36.dp),
+            )
+        } else {
+            val b = -o
+            val dw = 44.dp * b
+            val dh = 32.dp * b
+            if (landscape) {
+                val newW = base.width + dw
+                val maxW = (width - landscapeEndInset - expandedInset - 16.dp - compactMiniWidth).coerceAtLeast(base.width)
+                val finalW = minOf(newW, maxW)
+                DockItem(
+                    start = base.start + base.width - finalW,
+                    bottom = base.bottom + 10.dp * b,
+                    width = finalW,
+                    height = base.height + dh,
+                )
+            } else {
+                val searchVis = visualSearch(progress, o)
+                val start = maxOf(6.dp, base.start - dw * .45f)
+                val maxW = (searchVis.start - 4.dp - start).coerceAtLeast(base.width)
+                DockItem(
+                    start = start,
+                    bottom = base.bottom + 10.dp * b,
+                    width = minOf(base.width + dw, maxW),
+                    height = base.height + dh,
+                )
+            }
+        }
+    }
+
+    /** 含双向液态玻璃弹性越位的搜索圆钮视觉轮廓（1:1 真实尺寸驱动 backdrop 与高光，无刚性缩放失真）。 */
+    fun visualSearch(progress: Float, overshoot: Float): DockItem {
+        val base = search(progress)
+        val o = overshoot.coerceIn(-.14f, .14f)
+        if (o == 0f) return base
+        return if (o > 0f) {
+            val d = -38.dp * o
+            DockItem(
+                start = base.start - d / 2f,
+                bottom = base.bottom - 34.dp * o,
+                width = (base.width + d).coerceAtLeast(36.dp),
+                height = (base.height + d).coerceAtLeast(36.dp),
+            )
+        } else {
+            val b = -o
+            val d = 34.dp * b
+            val newSize = base.width + d
+            val start = minOf(width - 6.dp - newSize, base.start + d * .15f)
+            DockItem(
+                start = start,
+                bottom = base.bottom + 10.dp * b,
+                width = newSize,
+                height = base.height + d,
+            )
+        }
+    }
+
+    /** 含双向液态玻璃弹性越位的迷你播放器视觉轮廓，与左右玻璃同步呼吸且全程零碰撞。 */
+    fun visualMini(progress: Float, overshoot: Float): DockItem {
+        val base = mini(progress)
+        val o = overshoot.coerceIn(-.14f, .14f)
+        if (o == 0f) return base
+        return if (o > 0f) {
+            val dw = -(if (landscape) 52.dp else 96.dp) * o
+            val dh = -38.dp * o
+            val dy = -(if (landscape) 26.dp else 56.dp) * o
+            DockItem(
+                start = if (landscape) base.start else base.start - dw / 2f,
+                bottom = base.bottom + dy,
+                width = (base.width + dw).coerceAtLeast(140.dp),
+                height = (base.height + dh).coerceAtLeast(40.dp),
+            )
+        } else {
+            val b = -o
+            val dw = (if (landscape) 36.dp else 54.dp) * b
+            val dh = 30.dp * b
+            if (landscape) {
+                val navVis = visualNavigation(progress, o)
+                val maxW = (navVis.start - 12.dp - base.start).coerceAtLeast(base.width)
+                DockItem(
+                    start = base.start,
+                    bottom = base.bottom + 14.dp * b,
+                    width = minOf(base.width + dw, maxW),
+                    height = base.height + dh,
+                )
+            } else {
+                val start = maxOf(6.dp, base.start - dw / 2f)
+                val maxW = (width - start * 2f).coerceAtLeast(base.width)
+                DockItem(
+                    start = start,
+                    bottom = base.bottom + 74.dp * b,
+                    width = minOf(base.width + dw, maxW),
+                    height = base.height + dh,
+                )
+            }
+        }
     }
 }
 

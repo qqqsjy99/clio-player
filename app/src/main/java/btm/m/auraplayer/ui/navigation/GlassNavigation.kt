@@ -58,6 +58,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ImageBitmap
@@ -105,6 +106,8 @@ import btm.m.auraplayer.ui.navigation.NavigationScaleSettings
 import btm.m.auraplayer.ui.navigation.NavigationCornerSettings
 import com.kyant.shapes.RoundedRectangularShape
 import btm.m.auraplayer.ui.navigation.AppColorMode
+import btm.m.auraplayer.ui.player.safeLiquidLensAmountPx
+import btm.m.auraplayer.ui.player.safeLiquidLensHeightPx
 import com.kyant.backdrop.Backdrop
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberCombinedBackdrop
@@ -609,9 +612,19 @@ private fun TrailingActionButton(
                         else -> radius.toFloat()
                     }.dp.toPx() * material.blur / 100f
                 })
-                if (liquid) lens(24.dp.toPx() * material.thickness / 100f, 24.dp.toPx() * material.refraction / 100f, chromaticAberration = material.dispersion ?: false)
-                else if (floating) {
-                    lens(16.dp.toPx() * material.thickness / 100f, 32.dp.toPx() * material.refraction / 100f, depthEffect = true, chromaticAberration = material.dispersion ?: false)
+                if (liquid) {
+                    lens(
+                        safeLiquidLensHeightPx(24.dp.toPx() * material.thickness / 100f, size.minDimension, maxRatio = 0.40f),
+                        safeLiquidLensAmountPx(24.dp.toPx() * material.refraction / 100f, size.minDimension, maxRatio = 0.42f),
+                        chromaticAberration = material.dispersion ?: false,
+                    )
+                } else if (floating) {
+                    lens(
+                        safeLiquidLensHeightPx(16.dp.toPx() * material.thickness / 100f, size.minDimension, maxRatio = 0.44f),
+                        safeLiquidLensAmountPx(32.dp.toPx() * material.refraction / 100f, size.minDimension, maxRatio = 0.56f),
+                        depthEffect = true,
+                        chromaticAberration = material.dispersion ?: false,
+                    )
                 }
             },
             highlight = {
@@ -1613,8 +1626,8 @@ private fun LiquidCollapsingTabContainer(
         modifier = modifier,
         content = { with(dummyRowScope) { content() } },
     ) { measurables, constraints ->
-        val collapsePhase = dockPhase(scrollMotion.progress, 0f, .60f)
-        val fade = dockPhase(scrollMotion.progress, .05f, .44f)
+        val collapsePhase = dockPhase(scrollMotion.progress, 0f, .68f)
+        val fade = dockPhase(scrollMotion.progress, .08f, .52f)
         val count = tabsCount.coerceAtLeast(1)
         val multiSlotW = (constraints.maxWidth.toFloat() / count).coerceAtLeast(1f)
         val tabW = maxOf(multiSlotW.fastRoundToInt(), minOf(constraints.maxWidth, 44.dp.roundToPx())).coerceAtLeast(1)
@@ -1751,8 +1764,20 @@ private fun LiquidBottomTabs(
                 )
             }
         }
+        // 滞回切换紧凑锚点点击层，避免在运动中段 0.5f 触发重组或换层顿挫。
+        val compactAnchorGate = remember(collapsesToSingleAnchor, scrollMotion) { BooleanArray(1) }
         val compactAnchor by remember(collapsesToSingleAnchor, scrollMotion) {
-            derivedStateOf { collapsesToSingleAnchor && (scrollMotion?.progress ?: 0f) >= .5f }
+            derivedStateOf {
+                if (!collapsesToSingleAnchor || scrollMotion == null) {
+                    compactAnchorGate[0] = false
+                    false
+                } else {
+                    val p = scrollMotion.progress
+                    val next = if (compactAnchorGate[0]) p >= .72f else p >= .88f
+                    compactAnchorGate[0] = next
+                    next
+                }
+            }
         }
         val dynamicHeight = scrollMotion != null
         val solidContainer = if (isLightTheme) Color(0xFFF5F5F5) else Color(0xFF242424)
@@ -1766,7 +1791,11 @@ private fun LiquidBottomTabs(
                         effects = {
                             vibrancy()
                             blur(blurRadius.toPx() * material.blur / 100f)
-                            lens(24.dp.toPx() * material.thickness / 100f, 24.dp.toPx() * material.refraction / 100f, chromaticAberration = material.dispersion ?: false)
+                            lens(
+                                safeLiquidLensHeightPx(24.dp.toPx() * material.thickness / 100f, size.minDimension),
+                                safeLiquidLensAmountPx(24.dp.toPx() * material.refraction / 100f, size.minDimension),
+                                chromaticAberration = material.dispersion ?: false,
+                            )
                         },
                         highlight = { Highlight.Default.copy(alpha = material.light(Highlight.Default.alpha)) },
                         shadow = if (suppressShadow) null else ({ floatingShadow }),
@@ -1776,7 +1805,20 @@ private fun LiquidBottomTabs(
                             scaleX = scale
                             scaleY = scale
                         },
-                        onDrawSurface = { drawRect(containerColor.copy(alpha = material.alpha(containerColor.alpha))) }
+                        onDrawSurface = {
+                            drawRect(containerColor.copy(alpha = material.alpha(containerColor.alpha)))
+                            // 仅在中心柔和提亮/托底，保留外缘液态玻璃折射，避免深灰背景将浅色图标吸暗。
+                            val veilColor = if (isLightTheme) Color.White else Color(0xFF141518)
+                            val veilAlpha = if (isLightTheme) 0.20f else 0.16f
+                            drawRect(
+                                brush = Brush.verticalGradient(
+                                    0.0f to Color.Transparent,
+                                    0.22f to veilColor.copy(alpha = veilAlpha),
+                                    0.78f to veilColor.copy(alpha = veilAlpha),
+                                    1.0f to Color.Transparent,
+                                ),
+                            )
+                        }
                     )
                 } else {
                     (if (suppressShadow) Modifier else Modifier.shadow(6.dp, cornerShape, clip = false))
@@ -1844,9 +1886,10 @@ private fun LiquidBottomTabs(
 
         val selectorSizeModifier = if (scrollMotion != null) {
             Modifier.layout { measurable, constraints ->
-                val collapsePhase = if (collapsesToSingleAnchor) dockPhase(scrollMotion.progress, 0f, .60f) else 0f
+                val collapsePhase = if (collapsesToSingleAnchor) dockPhase(scrollMotion.progress, 0f, .68f) else 0f
                 val insetPx = 4.dp.roundToPx()
-                val innerW = (constraints.maxWidth - 2 * insetPx).coerceAtLeast(1)
+                // 外层已施加 padding(horizontal = 4.dp)，此处 constraints.maxWidth 即为真实内宽，避免重复扣减导致紧凑态内圆左偏。
+                val innerW = constraints.maxWidth.coerceAtLeast(1)
                 val multiW = innerW.toFloat() / tabsCount.coerceAtLeast(1)
                 val targetW = (multiW + (innerW - multiW) * collapsePhase).fastRoundToInt().coerceAtLeast(1)
                 val targetH = (constraints.maxHeight - 2 * insetPx).coerceAtLeast(1)
@@ -1864,7 +1907,7 @@ private fun LiquidBottomTabs(
                 .padding(horizontal = 4.dp)
                 .graphicsLayer {
                     val collapsePhase = if (collapsesToSingleAnchor && scrollMotion != null) {
-                        dockPhase(scrollMotion.progress, 0f, .60f)
+                        dockPhase(scrollMotion.progress, 0f, .68f)
                     } else 0f
                     val currentTabWidth = tabWidthRef[0].coerceAtLeast(1f)
                     val rawTx = if (isLtr) {
@@ -1885,8 +1928,8 @@ private fun LiquidBottomTabs(
                             effects = {
                                 val progress = dragAnimation.pressProgress
                                 lens(
-                                    10.dp.toPx() * progress * material.pressBoost / 100f * material.thickness / 100f,
-                                    14.dp.toPx() * progress * material.pressBoost / 100f * material.refraction / 100f,
+                                    safeLiquidLensHeightPx(10.dp.toPx() * progress * material.pressBoost / 100f * material.thickness / 100f, size.minDimension),
+                                    safeLiquidLensAmountPx(14.dp.toPx() * progress * material.pressBoost / 100f * material.refraction / 100f, size.minDimension),
                                     chromaticAberration = material.dispersion ?: true
                                 )
                             },

@@ -7,6 +7,8 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import btm.m.auraplayer.data.normalizeNavigationStyle
+import btm.m.auraplayer.ui.player.safeLiquidLensAmountPx
+import btm.m.auraplayer.ui.player.safeLiquidLensHeightPx
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.yield
 import org.junit.Assert.assertEquals
@@ -172,7 +174,7 @@ class CapsuleScrollMotionTest {
             assertEquals(interrupted + .12f, motion.progress, .001f)
             motion.finishTouch(cancelled = true)
             yield()
-            repeat(80) {
+            repeat(120) {
                 clock.sendFrame((5 + it) * 16_000_000L)
                 yield()
             }
@@ -206,14 +208,14 @@ class CapsuleScrollMotionTest {
             yield()
             assertTrue("expand stays gracefully mid-flight at 128ms", motion.progress in 0.25f..0.92f)
             var minOvershoot = 0f
-            repeat(70) {
+            repeat(120) {
                 clock.sendFrame((9 + it) * 16_000_000L)
                 yield()
                 if (motion.overshoot < minOvershoot) minOvershoot = motion.overshoot
             }
-            assertTrue("expand produces gentle natural rebound overshoot", minOvershoot < -0.005f)
-            assertEquals(0f, motion.progress, .002f)
-            assertEquals(0f, motion.overshoot, .002f)
+            assertTrue("expand produces clearly visible elastic overshoot ($minOvershoot)", minOvershoot < -0.05f)
+            assertEquals(0f, motion.progress, .006f)
+            assertEquals(0f, motion.overshoot, .006f)
         }
     }
 
@@ -221,9 +223,9 @@ class CapsuleScrollMotionTest {
     fun fastFlickCannotTeleportAndSettlesWithGentleBounce() {
         val clock = BroadcastFrameClock()
         runBlocking(clock) {
-            val motion = CapsuleScrollMotion(this, travelPx = 104f, minimumFlingTravelPx = 10f, flingVelocityPx = 700f)
+            val motion = CapsuleScrollMotion(this, travelPx = 164f, minimumFlingTravelPx = 10f, flingVelocityPx = 700f)
             motion.beginTouch()
-            motion.onPostScroll(Offset(0f, -18f), Offset.Zero, NestedScrollSource.UserInput)
+            motion.onPostScroll(Offset(0f, -24f), Offset.Zero, NestedScrollSource.UserInput)
             motion.onPreFling(Velocity(0f, -4500f))
             motion.finishTouch(cancelled = false)
             yield()
@@ -231,17 +233,127 @@ class CapsuleScrollMotionTest {
             yield()
             clock.sendFrame(128_000_000L)
             yield()
-            assertTrue("fast flick remains visibly in motion at 128ms: ${motion.progress}", motion.progress in 0.20f..0.85f)
+            assertTrue("fast flick remains visibly in motion at 128ms: ${motion.progress}", motion.progress in 0.20f..0.78f)
             var maxOvershoot = 0f
-            repeat(70) {
+            repeat(120) {
                 clock.sendFrame((9 + it) * 16_000_000L)
                 yield()
                 if (motion.overshoot > maxOvershoot) maxOvershoot = motion.overshoot
             }
-            assertTrue("collapse settles with subtle natural cushion bounce", maxOvershoot > 0.005f)
-            assertEquals(1f, motion.progress, .002f)
-            assertEquals(0f, motion.overshoot, .002f)
+            assertTrue("collapse settles with clearly visible elastic bounce ($maxOvershoot)", maxOvershoot > 0.05f)
+            assertEquals(1f, motion.progress, .006f)
+            assertEquals(0f, motion.overshoot, .006f)
         }
+    }
+
+    @Test
+    fun bidirectionalElasticVisualContoursStayCollisionFreeAndKeepTouchAnchorsStable() {
+        for (width in listOf(320.dp, 360.dp, 363.dp, 393.dp, 480.dp)) {
+            val dock = ClioDockGeometry(width, 3, null, 0.dp, hasMini = true)
+            // 收起越位：progress=1f, overshoot in 0..0.14
+            for (step in 1..14) {
+                val o = step / 100f
+                val nav = dock.visualNavigation(1f, o)
+                val mini = dock.visualMini(1f, o)
+                val search = dock.visualSearch(1f, o)
+                assertTrue("collapse overshoot shrinks mini width visibly", mini.width < dock.mini(1f).width)
+                assertTrue("collapse overshoot dips mini smoothly", mini.bottom < dock.mini(1f).bottom)
+                assertTrue("collapse overshoot keeps nav-mini gap", nav.start + nav.width < mini.start)
+                assertTrue("collapse overshoot keeps mini-search gap", mini.start + mini.width < search.start)
+            }
+            // 展开越位：progress=0f, overshoot in -0.14..0
+            for (step in 1..14) {
+                val o = -step / 100f
+                val nav = dock.visualNavigation(0f, o)
+                val mini = dock.visualMini(0f, o)
+                val search = dock.visualSearch(0f, o)
+                assertTrue("expand overshoot lifts mini above expanded rest", mini.bottom > dock.mini(0f).bottom)
+                assertTrue("expand overshoot blooms nav width", nav.width >= dock.navigation(0f).width)
+                assertTrue("expand overshoot keeps nav-search gap", nav.start + nav.width <= search.start - 3.9.dp)
+                assertTrue("expand overshoot keeps mini above nav", mini.bottom >= nav.bottom + nav.height)
+            }
+        }
+    }
+
+    @Test
+    fun overlappingLiquidArcMovesHorizontallyAndVerticallyTogetherWithoutCollision() {
+        val dock = ClioDockGeometry(363.dp, 3, null, 0.dp, hasMini = true)
+        val p46 = dock.mini(.46f)
+        val p56 = dock.mini(.56f)
+        val p66 = dock.mini(.66f)
+        // 在 0.46..0.66 重叠弧段内，迷你播放器同时水平收束并斜向下降，告别机械两段折线。
+        assertTrue("mini narrows across overlap band", p56.width < p46.width && p66.width < p56.width)
+        assertTrue("mini drops across overlap band", p56.bottom < p46.bottom && p66.bottom < p56.bottom)
+    }
+
+    @Test
+    fun dragReleaseCarriesContinuousVelocityIntoSpringWithoutSuddenJump() {
+        val vContinue = liquidDockReleaseVelocity(
+            next = 1f,
+            current = 0.62f,
+            dragVelocityPerSec = 1.4f,
+            flingDirection = 0f,
+            travelPx = 164f,
+            cancelled = false,
+        )
+        assertTrue("drag release keeps positive continuous velocity: $vContinue", vContinue in 0.55f..1.15f)
+        val vFastFlick = liquidDockReleaseVelocity(
+            next = 1f,
+            current = 0.22f,
+            dragVelocityPerSec = 5.0f,
+            flingDirection = 6000f,
+            travelPx = 164f,
+            cancelled = false,
+        )
+        assertEquals("fast flick velocity stays capped for calm transition", 1.15f, vFastFlick, 0.001f)
+        assertEquals(0f, liquidDockReleaseVelocity(1f, 0.5f, 1.2f, 800f, 164f, cancelled = true), 0.001f)
+    }
+
+    @Test
+    fun fullTravelCollapseSwipeStillOvershootsAndReboundsSmoothlyOnRelease() {
+        val clock = BroadcastFrameClock()
+        runBlocking(clock) {
+            var now = 1_000_000_000L
+            val motion = CapsuleScrollMotion(
+                this,
+                travelPx = 164f,
+                minimumFlingTravelPx = 10f,
+                flingVelocityPx = 700f,
+                clockNanos = { now },
+            )
+            motion.beginTouch()
+            // 模拟手指一口气划过超过 164dp 的全行程，终点不撞硬墙而是带柔和缓冲与松手回弹。
+            repeat(6) {
+                now += 16_000_000L
+                motion.onPostScroll(Offset(0f, -45f), Offset.Zero, NestedScrollSource.UserInput)
+            }
+            assertTrue("rubber-band overshoot present past 1.0 during drag: ${motion.overshoot}", motion.overshoot > 0.03f)
+            motion.onPreFling(Velocity(0f, -2400f))
+            motion.finishTouch(cancelled = false)
+            var peakOvershoot = motion.overshoot
+            yield()
+            repeat(120) {
+                clock.sendFrame(it * 16_000_000L)
+                yield()
+                if (motion.overshoot > peakOvershoot) peakOvershoot = motion.overshoot
+            }
+            assertTrue("collapse settles via visible overshoot peak ($peakOvershoot)", peakOvershoot > 0.06f)
+            assertEquals(1f, motion.progress, .006f)
+            assertEquals(0f, motion.overshoot, .006f)
+        }
+    }
+
+    @Test
+    fun safeLiquidLensClampAlwaysLeavesCenterFlatRegionEvenAtMaxThickness() {
+        val compactMiniHeightPx = 175f // 50dp @ 3.5x
+        // 200% thickness -> 48dp = 168px，远超半高 87.5px；钳位后必须严格小于半高以绕过赤道 NaN 奇点。
+        val clamped = safeLiquidLensHeightPx(168f, compactMiniHeightPx)
+        assertTrue("clamped refractionHeight ($clamped) must stay strictly below halfHeight (87.5)", clamped < compactMiniHeightPx * 0.45f)
+        assertEquals(73.5f, clamped, 0.01f)
+        val clampedSearch = safeLiquidLensHeightPx(168f, compactMiniHeightPx, maxRatio = 0.40f)
+        assertEquals(70.0f, clampedSearch, 0.01f)
+        val clampedAmount = safeLiquidLensAmountPx(168f, compactMiniHeightPx)
+        assertEquals(77.0f, clampedAmount, 0.01f)
     }
 
     @Test

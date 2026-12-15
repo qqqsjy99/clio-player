@@ -33,6 +33,7 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
@@ -52,6 +53,8 @@ import btm.m.auraplayer.ui.navigation.InteractiveHighlight
 import btm.m.auraplayer.ui.navigation.DampedDragAnimation
 import btm.m.auraplayer.ui.navigation.NavigationMaterial
 import btm.m.auraplayer.ui.navigation.TabPagerSpring
+import btm.m.auraplayer.ui.player.safeLiquidLensAmountPx
+import btm.m.auraplayer.ui.player.safeLiquidLensHeightPx
 import com.kyant.backdrop.Backdrop
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
@@ -458,7 +461,35 @@ private fun Modifier.searchContentMotion(alpha: Float): Modifier =
     graphicsLayer { this.alpha = alpha; translationY = (1f - alpha) * 18.dp.toPx() }
         .contentBlur(((1f - alpha) * 6f).dp)
 
-/** Fixed square measurement and one circular surface for every search/close action. */
+/** 光学严格居中的 Clio 原创搜索图标：外包框 [5.1..18.9]，几何与视觉重心均落于 (12, 12)。 */
+internal val ClioSearchIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "ClioSearch",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f,
+    ).apply {
+        path(
+            fill = null,
+            stroke = SolidColor(Color.Black),
+            strokeLineWidth = 2.15f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round,
+        ) {
+            // 镜圈：圆心 (10.75, 10.75)，半径 5.65 -> 左/上边界 5.10，右/下边界 16.40
+            moveTo(16.40f, 10.75f)
+            arcTo(5.65f, 5.65f, 0f, isMoreThanHalf = true, isPositiveArc = true, 5.10f, 10.75f)
+            arcTo(5.65f, 5.65f, 0f, isMoreThanHalf = true, isPositiveArc = true, 16.40f, 10.75f)
+            close()
+            // 手柄：从镜圈 45° 外缘 (14.82, 14.82) 延伸至 (18.90, 18.90)
+            moveTo(14.82f, 14.82f)
+            lineTo(18.90f, 18.90f)
+        }
+    }.build()
+}
+
+/** Fixed square measurement (or 1:1 container fill) and one circular surface for every search/close action. */
 @Composable
 internal fun SearchRoundButton(
     backdrop: Backdrop,
@@ -472,6 +503,7 @@ internal fun SearchRoundButton(
     enabled: Boolean = true,
     motionAlpha: Float = 1f,
     motionBlur: Dp = 0.dp,
+    fillContainer: Boolean = false,
     onClick: () -> Unit,
 ) {
     val chromeStyle = resolveBottomBarChromeUiStyle(navigationStyle)
@@ -546,9 +578,15 @@ internal fun SearchRoundButton(
             vibrancy()
             blur((if (colorStyle) 16f else if (liquid) 3f * 8f / 18f else 18f * if (harmony) .29f else .24f).dp.toPx() * material.blur / 100f)
             val boost = if (harmony) 1f + .3f * press * material.pressBoost / 100f else 1f
-            lens((if (liquid) 24.dp else 16.dp).toPx() * boost * material.thickness / 100f,
-                if (colorStyle) 0f else (if (liquid) 24.dp else 32.dp).toPx() * boost * material.refraction / 100f,
-                depthEffect = !liquid, chromaticAberration = material.dispersion ?: false)
+            val minDim = this.size.minDimension
+            val rawHeight = (if (liquid) 24.dp else 16.dp).toPx() * boost * material.thickness / 100f
+            val rawAmount = if (colorStyle) 0f else (if (liquid) 24.dp else 32.dp).toPx() * boost * material.refraction / 100f
+            lens(
+                safeLiquidLensHeightPx(rawHeight, minDim, maxRatio = if (liquid) 0.40f else 0.44f),
+                safeLiquidLensAmountPx(rawAmount, minDim, maxRatio = if (liquid) 0.42f else 0.56f),
+                depthEffect = !liquid,
+                chromaticAberration = material.dispersion ?: false,
+            )
         },
         highlight = { Highlight.Default.copy(alpha = highlightAlpha) },
         shadow = { Shadow.Default }, innerShadow = null,
@@ -557,22 +595,47 @@ internal fun SearchRoundButton(
             scaleY = drag.scaleY
             translationX = drag.value * 5.dp.toPx()
         },
-        onDrawSurface = { drawRect(tint) },
+        onDrawSurface = {
+            drawRect(tint)
+            // 液态玻璃圆钮中心径向亮度护底：当浅色主页压在深灰/深色卡片上时稳住图标可读性，
+            // 同时外缘自然淡出，完整保留边缘折射和高光轮廓。
+            if (liquid && !primary) {
+                val coreColor = if (dark) Color(0xFF141518) else Color.White
+                val coreCenterAlpha = (if (dark) 0.36f else 0.44f) * (material.opacity / 100f).coerceIn(0.75f, 1.2f)
+                val coreEdgeAlpha = if (dark) 0.04f else 0.06f
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        0.0f to coreColor.copy(alpha = coreCenterAlpha.coerceIn(0f, 0.58f)),
+                        0.60f to coreColor.copy(alpha = (coreCenterAlpha * 0.80f).coerceIn(0f, 0.48f)),
+                        0.88f to coreColor.copy(alpha = coreEdgeAlpha),
+                        1.0f to Color.Transparent,
+                        center = Offset(this.size.width / 2f, this.size.height / 2f),
+                        radius = this.size.minDimension / 2f,
+                    ),
+                )
+            }
+        },
     ) else Modifier.background(tint, CircleShape)
     val outerShadow = if (floating) Modifier.shadow(
         elevation = 6.dp, shape = CircleShape, clip = false,
         ambientColor = Color.Black.copy(alpha = .35f), spotColor = Color.Black.copy(alpha = .35f),
     ) else Modifier
-    val iconColor = if (primary) MiuixTheme.colorScheme.onPrimary else MiuixTheme.colorScheme.onSurface
+    val iconColor = when {
+        primary -> MiuixTheme.colorScheme.onPrimary
+        liquid -> if (dark) Color(0xFFF5F7FA) else Color(0xFF121316)
+        else -> MiuixTheme.colorScheme.onSurface
+    }
+    val resolvedIcon = icon ?: if (liquid) ClioSearchIcon else MiuixIcons.Regular.Search
+    val iconDrawSize = if (liquid && iconRes == null) 22.dp else 24.dp
     val iconBlur = sin(PI.toFloat() * closeProgress).coerceAtLeast(0f) * 5f
     // Unbounded blur still records its input within the layer's rectangular bounds.
     // Reserve space BEFORE that recording for Shadow.Default (24dp blur, 4dp offset)
     // and the animated blur. Keep the measured anchor and interactive circle unchanged.
     val shadowSpace = 64.dp
-    Box(modifier.requiredSize(size)) {
+    val renderButton: @Composable BoxScope.(Dp) -> Unit = { actualSize ->
         Box(
             Modifier.matchParentSize().wrapContentSize(Alignment.Center, unbounded = true)
-                .requiredSize(size + shadowSpace * 2)
+                .requiredSize(actualSize + shadowSpace * 2)
                 .graphicsLayer { alpha = motionAlpha }
                 .contentBlur(motionBlur, edgeTreatment = BlurredEdgeTreatment.Unbounded)
                 .padding(shadowSpace)
@@ -586,11 +649,20 @@ internal fun SearchRoundButton(
                     Modifier.size(24.dp).graphicsLayer { alpha = 1f - closeProgress }.contentBlur(iconBlur.dp),
                     colorFilter = ColorFilter.tint(iconColor))
             } else {
-                Icon(icon ?: MiuixIcons.Regular.Search, if (closeProgress < .5f) tr("category_search_open", "搜索音乐") else null,
-                    Modifier.size(24.dp).graphicsLayer { alpha = 1f - closeProgress }.contentBlur(iconBlur.dp), tint = iconColor)
+                Icon(resolvedIcon, if (closeProgress < .5f) tr("category_search_open", "搜索音乐") else null,
+                    Modifier.size(iconDrawSize).graphicsLayer { alpha = 1f - closeProgress }.contentBlur(iconBlur.dp), tint = iconColor)
             }
             Icon(MiuixIcons.Regular.Close, if (closeProgress >= .5f) tr("category_search_close", "关闭搜索") else null,
                 Modifier.size(24.dp).graphicsLayer { alpha = closeProgress }.contentBlur(iconBlur.dp), tint = iconColor)
+        }
+    }
+    if (fillContainer) {
+        BoxWithConstraints(modifier.fillMaxSize()) {
+            renderButton(minOf(maxWidth, maxHeight))
+        }
+    } else {
+        Box(modifier.requiredSize(size)) {
+            renderButton(size)
         }
     }
 }

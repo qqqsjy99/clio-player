@@ -11,6 +11,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerDefaults
@@ -1828,16 +1829,13 @@ internal fun AuraBottomBar(selected: MutableIntState, model: AuraViewModel, back
         )
         Layout(
             modifier = Modifier.offset(y = -navOffsetY).then(modifier)
-                .fillMaxWidth().height(100.dp + navInset),
+                .fillMaxWidth().height(112.dp + navInset),
             content = {
                 Box(
                     Modifier.fillMaxSize().graphicsLayer {
-                        val bounce = capsuleMotion.overshoot
                         val exitDistance = (barHeight + bottomPad + 24.dp).toPx()
                         alpha = 1f - navExit
-                        translationY = navExit * exitDistance + bounce * 3.5.dp.toPx()
-                        scaleX = 1f - bounce * .40f
-                        scaleY = 1f - bounce * .30f
+                        translationY = navExit * exitDistance
                     }.then(if (navExit > .001f && navExit < .999f) Modifier.blur((navExit * 10f).dp) else Modifier)
                         .drawWithContent { if (navExit < .999f) drawContent() },
                 ) {
@@ -1871,6 +1869,14 @@ internal fun AuraBottomBar(selected: MutableIntState, model: AuraViewModel, back
                         )
                     }
                 }
+                // 紧凑态越位回弹期间保持左侧外层稳定触控区（仅视觉轮廓弹性收放，触控位置不偏移）。
+                Box(
+                    Modifier.clickable(
+                        enabled = capsuleHasMini && tabsEnabled && navExit < .01f && capsuleMotion.progress >= .88f,
+                        interactionSource = null,
+                        indication = null,
+                    ) { capsuleMotion.expand() },
+                )
                 if (!landscape) {
                     SearchRoundButton(
                         backdrop,
@@ -1878,11 +1884,21 @@ internal fun AuraBottomBar(selected: MutableIntState, model: AuraViewModel, back
                         false,
                         searchPhase(searchProgress, .15f, .85f),
                         navigationStyle,
-                        icon = appleMusicTabIcon(4),
+                        icon = null,
                         motionAlpha = 1f - searchExitProgress,
                         motionBlur = (searchExitProgress * 10f).dp,
                         enabled = capsuleSearchEnabled && searchExitProgress < .01f,
+                        fillContainer = true,
                         onClick = onSearch,
+                    )
+                    // 搜索键外层稳定 [0, 1] 触控兜底，避免收起向内回弹峰值时外缘 1–2dp 失手。
+                    Box(
+                        Modifier.clickable(
+                            enabled = capsuleSearchEnabled && searchExitProgress < .01f,
+                            interactionSource = null,
+                            indication = null,
+                            onClick = onSearch,
+                        ),
                     )
                 }
             },
@@ -1891,31 +1907,46 @@ internal fun AuraBottomBar(selected: MutableIntState, model: AuraViewModel, back
                 constraints.maxWidth.toDp(), tabIds.size, landscapeWidth, landscapeEndInset, capsuleHasMini,
             )
             val compact = capsuleMotion.progress
-            val nav = geometry.navigation(compact)
-            val search = geometry.search(compact)
-            val navPlaceable = measurables.first().measure(
-                Constraints.fixed(nav.width.roundToPx().coerceAtLeast(1), nav.height.roundToPx().coerceAtLeast(1)),
+            val bounce = if (navExit < .01f && searchExitProgress < .01f) capsuleMotion.overshoot else 0f
+            val baseNav = geometry.navigation(compact)
+            val visNav = geometry.visualNavigation(compact, bounce)
+            val baseSearch = geometry.search(compact)
+            val visSearch = geometry.visualSearch(compact, bounce)
+            val navPlaceable = measurables[0].measure(
+                Constraints.fixed(visNav.width.roundToPx().coerceAtLeast(1), visNav.height.roundToPx().coerceAtLeast(1)),
             )
-            val barPx = barHeight.roundToPx().coerceAtLeast(1)
-            val searchPlaceable = measurables.getOrNull(1)?.measure(Constraints.fixed(barPx, barPx))
+            val navAnchorPlaceable = measurables[1].measure(
+                Constraints.fixed(baseNav.width.roundToPx().coerceAtLeast(1), baseNav.height.roundToPx().coerceAtLeast(1)),
+            )
+            val searchW = visSearch.width.roundToPx().coerceAtLeast(1)
+            val searchH = visSearch.height.roundToPx().coerceAtLeast(1)
+            val searchPlaceable = measurables.getOrNull(2)?.measure(Constraints.fixed(searchW, searchH))
+            val searchAnchorPlaceable = measurables.getOrNull(3)?.measure(
+                Constraints.fixed(baseSearch.width.roundToPx().coerceAtLeast(1), baseSearch.height.roundToPx().coerceAtLeast(1)),
+            )
             val searchExitPx = (searchExitProgress * (barHeight + bottomPad + 24.dp).toPx())
             layout(constraints.maxWidth, constraints.maxHeight) {
+                if (compact >= .88f && bounce > .001f) {
+                    navAnchorPlaceable.placeRelative(
+                        baseNav.start.roundToPx(),
+                        constraints.maxHeight - (bottomPad + baseNav.bottom + baseNav.height).roundToPx(),
+                    )
+                }
                 navPlaceable.placeRelative(
-                    nav.start.roundToPx(),
-                    constraints.maxHeight - (bottomPad + nav.bottom + nav.height).roundToPx(),
+                    visNav.start.roundToPx(),
+                    constraints.maxHeight - (bottomPad + visNav.bottom + visNav.height).roundToPx(),
                 )
+                if (bounce > .001f) {
+                    searchAnchorPlaceable?.placeRelative(
+                        baseSearch.start.roundToPx(),
+                        constraints.maxHeight - (bottomPad + baseSearch.bottom + baseSearch.height).roundToPx(),
+                    )
+                }
                 searchPlaceable?.let { placeable ->
-                    val targetCenterX = search.start.toPx() + search.width.toPx() / 2f
-                    val targetCenterY = constraints.maxHeight - (bottomPad + search.bottom).toPx() - search.height.toPx() / 2f
-                    val x = (targetCenterX - barPx / 2f).roundToInt()
-                    val y = (targetCenterY - barPx / 2f).roundToInt()
-                    val sx = (search.width / barHeight).coerceIn(.5f, 1.2f)
-                    val sy = (search.height / barHeight).coerceIn(.5f, 1.2f)
+                    val x = visSearch.start.roundToPx()
+                    val y = constraints.maxHeight - (bottomPad + visSearch.bottom).roundToPx() - searchH
                     placeable.placeRelativeWithLayer(x, y) {
-                        val bounce = capsuleMotion.overshoot
-                        scaleX = sx * (1f - bounce * .36f)
-                        scaleY = sy * (1f - bounce * .30f)
-                        translationY = searchExitPx + bounce * 3.5.dp.toPx()
+                        translationY = searchExitPx
                     }
                 }
             }
