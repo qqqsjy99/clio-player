@@ -528,7 +528,7 @@ struct HomeView: View {
 
             HStack(spacing: 12) {
                 localStatCard(title: "本地歌曲", value: "\(appState.localSongs.count)", icon: "music.note")
-                localStatCard(title: "我的收藏", value: "\(appState.favoriteSongs.count)", icon: "heart.fill")
+                localStatCard(title: "我的收藏", value: "\(appState.localFavoriteSongs.count)", icon: "heart.fill")
                 localStatCard(title: "最近播放", value: "\(appState.recentSongs.count)", icon: "clock.fill")
             }
             .padding(.horizontal, 18)
@@ -1304,6 +1304,7 @@ struct PlaylistDetailSheet: View {
     @EnvironmentObject var appState: AppState
     @Environment(\.dismiss) private var dismiss
     @Environment(\.clioLandscapeWide) private var isLandscapeWide
+    @Environment(\.colorScheme) private var colorScheme
     let playlist: CloudPlaylist
     @State private var tracks: [Song] = []
     @State private var loading = true
@@ -1330,7 +1331,10 @@ struct PlaylistDetailSheet: View {
     }
 
     var body: some View {
-        NavigationStack {
+        let fillColor = appState.effectiveAccentColor
+        let onFill = fillColor.clioOnFilledColor(in: colorScheme)
+        let fillBorder = fillColor.clioFilledBorderColor(in: colorScheme)
+        return NavigationStack {
             List {
                 if !displayTracks.isEmpty {
                     if isLandscapeWide {
@@ -1355,9 +1359,10 @@ struct PlaylistDetailSheet: View {
                                 } label: {
                                     Image(systemName: "play.fill")
                                         .font(.system(size: 16, weight: .semibold))
-                                        .foregroundStyle(.white)
+                                        .foregroundStyle(onFill)
                                         .frame(width: 42, height: 42)
-                                        .background(Circle().fill(appState.effectiveAccentColor))
+                                        .background(Circle().fill(fillColor))
+                                        .overlay(Circle().strokeBorder(fillBorder, lineWidth: 0.8))
                                 }
                                 .buttonStyle(ClioPressScaleButtonStyle(scale: 0.90))
                                 .accessibilityLabel("播放全部")
@@ -1380,25 +1385,18 @@ struct PlaylistDetailSheet: View {
                         }
                     } else {
                         Section {
-                            HStack(spacing: 12) {
-                                Button {
+                            ClioCollectionActionBar(
+                                playTitle: "播放全部",
+                                count: filteredTracks.count,
+                                onPlayAll: {
                                     appState.play(songs: filteredTracks, startIndex: 0)
                                     dismiss()
-                                } label: {
-                                    Label("播放全部 (\(filteredTracks.count))", systemImage: "play.fill")
-                                        .frame(maxWidth: .infinity)
-                                }
-                                .buttonStyle(.borderedProminent)
-
-                                Button {
+                                },
+                                onShuffle: {
                                     appState.play(songs: filteredTracks.shuffled(), startIndex: 0)
                                     dismiss()
-                                } label: {
-                                    Label("随机播放", systemImage: "shuffle")
-                                        .frame(maxWidth: .infinity)
                                 }
-                                .buttonStyle(.bordered)
-                            }
+                            )
                             .listRowBackground(Color.clear)
                             .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
                         }

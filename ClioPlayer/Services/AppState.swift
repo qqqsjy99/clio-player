@@ -49,6 +49,12 @@ final class AppState: ObservableObject {
         return settings.accentColor.color
     }
 
+    /// 按当前配色模式推导可读前景色（保留用户自定义主题色本身；
+    /// 仅当与背景对比度不足 4.5:1 时沿亮度方向自适应提升/压暗）。
+    func readableAccentColor(for colorScheme: ColorScheme) -> Color {
+        effectiveAccentColor.clioReadableForeground(in: colorScheme)
+    }
+
     func allKnownSongs() -> [Song] {
         var seen = Set<String>()
         var out: [Song] = []
@@ -116,6 +122,11 @@ final class AppState: ObservableObject {
     @Published var neteaseLikedCount: Int = 0
     @Published var neteaseSubscribedAlbums: [CloudAlbum] = []
     @Published var neteaseFollowedArtists: [CloudArtist] = []
+    /// 网易云官方听歌排行（/api/v1/play/record），独立于本地最近播放记录。
+    @Published var neteaseListeningRank: [ListeningRankItem] = []
+    @Published var neteaseListeningRankWeek: Bool = false
+    @Published var neteaseListeningRankLoading: Bool = false
+    @Published var neteaseListeningRankError: String?
     @Published var userPlaylists: [UserPlaylist] = []
     @Published var blockedSongIds: Set<String> = []
     @Published var cloudCharts: [CloudPlaylist] = [
@@ -168,8 +179,18 @@ final class AppState: ObservableObject {
     }
 
     init() {
-        neteaseCookie = UserDefaults.standard.string(forKey: "clio.netease.cookie") ?? ""
-        qqCookie = UserDefaults.standard.string(forKey: "clio.qq.cookie") ?? ""
+        let savedNeteaseCookie = UserDefaults.standard.string(forKey: "clio.netease.cookie") ?? ""
+        let cleanNeteaseCookie = ClioCookieUtil.deduplicated(savedNeteaseCookie)
+        neteaseCookie = cleanNeteaseCookie
+        if cleanNeteaseCookie != savedNeteaseCookie {
+            UserDefaults.standard.set(cleanNeteaseCookie, forKey: "clio.netease.cookie")
+        }
+        let savedQqCookie = UserDefaults.standard.string(forKey: "clio.qq.cookie") ?? ""
+        let cleanQqCookie = ClioCookieUtil.deduplicated(savedQqCookie)
+        qqCookie = cleanQqCookie
+        if cleanQqCookie != savedQqCookie {
+            UserDefaults.standard.set(cleanQqCookie, forKey: "clio.qq.cookie")
+        }
         if let rawQ = UserDefaults.standard.string(forKey: "clio.preferredQuality"),
            let q = StreamQuality(rawValue: rawQ) {
             preferredQuality = q
@@ -397,6 +418,11 @@ final class AppState: ObservableObject {
             applyNeteaseLibrary(library)
         }
         isLoadingHome = false
+        if !neteaseCookie.isEmpty, !(neteaseProfile?.userId.isEmpty ?? true) {
+            Task { [weak self] in
+                await self?.refreshNeteaseListeningRank()
+            }
+        }
         if !recommendedPlaylists.isEmpty || !recommendedSongs.isEmpty {
             let snap = HomeSnapshot(playlists: recommendedPlaylists, songs: recommendedSongs)
             let url = snapshotURL()
@@ -917,6 +943,11 @@ final class AppState: ObservableObject {
 
     // MARK: - Favorites & Local
 
+    /// 本地「歌单 -> 我的喜欢」：只包含本地音频文件收藏，不混入历史点击过的在线/云端曲目。
+    var localFavoriteSongs: [Song] {
+        favoriteSongs.filter(\.isLocal)
+    }
+
     /// 云端「通用 -> 喜欢的歌曲」合并列表（对齐 Android AuraViewModel.cloudLibraryFavorites）：
     /// 本机收藏的在线歌曲 + 已登录网易云服务端的红心曲目（按 song.id 去重，最新点喜欢的排在最前）。
     var cloudFavoriteSongs: [Song] {
@@ -938,28 +969,21 @@ final class AppState: ObservableObject {
         return out
     }
 
-    /// 云端「通用 -> 喜欢的歌曲」展示总数（兼顾服务端红心数超过单页上限与非网易云本地收藏）。
+    /// 云端「通用 -> 喜欢的歌曲」展示总数（兼顾服务端红心数超过单页上限与非网易云在线收藏）。
     var cloudFavoriteCount: Int {
         let merged = cloudFavoriteSongs
         guard !neteaseCookie.isEmpty else { return merged.count }
-        let extraLocalCount = favoriteSongs.filter { song in
-            guard !song.isLocal else { return false }
-            if song.provider == .netease && neteaseLikedIds.contains(song.id) {
-                return false
-            }
-            return true
-        }.count
+        let localOtherProviders = favoriteSongs.filter { !$0.isLocal && $0.provider != .netease }.count
         let remoteTotal = max(
             neteaseLikedCount,
             neteaseLikedIdsReady ? neteaseLikedIds.count : neteaseLikedSongs.count
         )
-        return max(merged.count, remoteTotal + extraLocalCount)
+        return max(merged.count, remoteTotal + localOtherProviders)
     }
 
     /// 全量收藏统计（本地歌曲收藏 + 云端喜欢总数）。
     var totalFavoriteCount: Int {
-        let localOnlyCount = favoriteSongs.filter(\.isLocal).count
-        return localOnlyCount + cloudFavoriteCount
+        localFavoriteSongs.count + cloudFavoriteCount
     }
 
     /// 判断歌单是否为当前已登录网易云账号的「我喜欢的音乐」。
@@ -977,13 +1001,15 @@ final class AppState: ObservableObject {
         if let pending = pendingNeteaseLikeTargets[song.id] {
             return pending
         }
-        if favoriteIds.contains(song.id) {
-            return true
+        if !neteaseCookie.isEmpty && song.provider == .netease {
+            if neteaseLikedIdsReady {
+                return neteaseLikedIds.contains(song.id)
+            }
+            if neteaseLikedIds.contains(song.id) {
+                return true
+            }
         }
-        if !neteaseCookie.isEmpty && song.provider == .netease && neteaseLikedIds.contains(song.id) {
-            return true
-        }
-        return false
+        return favoriteIds.contains(song.id)
     }
 
     func toggleFavorite(_ song: Song) {
@@ -1213,10 +1239,14 @@ final class AppState: ObservableObject {
     }
 
     func saveNeteaseCookie(_ cookie: String) {
-        let changed = (neteaseCookie != cookie)
-        neteaseCookie = cookie
-        UserDefaults.standard.set(cookie, forKey: "clio.netease.cookie")
-        if cookie.isEmpty || changed {
+        // 按 Cookie 键去重合并，避免多域同名 Cookie 重复拼接导致 plist 膨胀。
+        let normalized = ClioCookieUtil.deduplicated(cookie)
+        let previousCookie = neteaseCookie
+        let changed = (previousCookie != normalized)
+        let shouldClearResidual = normalized.isEmpty || (!previousCookie.isEmpty && changed)
+        neteaseCookie = normalized
+        UserDefaults.standard.set(normalized, forKey: "clio.netease.cookie")
+        if normalized.isEmpty || changed {
             neteaseSyncGeneration += 1
             neteaseProfile = nil
             neteaseUserPlaylists = []
@@ -1226,15 +1256,101 @@ final class AppState: ObservableObject {
             neteaseLikedCount = 0
             neteaseSubscribedAlbums = []
             neteaseFollowedArtists = []
+            neteaseListeningRank = []
+            neteaseListeningRankError = nil
+            neteaseListeningRankLoading = false
             pendingNeteaseLikeTargets.removeAll()
             pendingNeteaseLikeSongs.removeAll()
+        }
+        if shouldClearResidual {
+            // 账号登出/切换后清除云端通用里残留在前账号的网易云在线收藏；
+            // 本地音频文件收藏（isLocal）与其他平台在线收藏保留。
+            clearProviderResidualCloudData(provider: .netease)
         }
         Task { await refreshHome() }
     }
 
+    /// 清除本机收藏中属于前账号的在线曲目，防止登出/切换账号后云端「通用 -> 喜欢的歌曲」残留。
+    private func clearProviderResidualCloudData(provider: MusicProviderKind) {
+        let before = favoriteSongs
+        favoriteSongs.removeAll { $0.provider == provider && !$0.isLocal }
+        preBootstrapAddedFavorites.removeAll { $0.provider == provider && !$0.isLocal }
+        if favoriteSongs.count != before.count {
+            favoriteIds = Set(favoriteSongs.map(\.id))
+            persistFavoritesSnapshot()
+        }
+    }
+
     func saveQqCookie(_ cookie: String) {
-        qqCookie = cookie
-        UserDefaults.standard.set(cookie, forKey: "clio.qq.cookie")
+        let normalized = ClioCookieUtil.deduplicated(cookie)
+        let previousCookie = qqCookie
+        let changed = (previousCookie != normalized)
+        let shouldClearResidual = normalized.isEmpty || (!previousCookie.isEmpty && changed)
+        qqCookie = normalized
+        UserDefaults.standard.set(normalized, forKey: "clio.qq.cookie")
+        if normalized.isEmpty || changed {
+            qqUserPlaylists = []
+            qqRecommendedPlaylists = []
+            qqHotPlaylists = []
+            qqNewSongs = []
+            qqNewAlbums = []
+            qqCharts = []
+            qqBanners = []
+            if shouldClearResidual {
+                clearProviderResidualCloudData(provider: .qq)
+            }
+        }
+    }
+
+    func logoutNetease() {
+        saveNeteaseCookie("")
+        ClioWebCookieCleaner.clear(platform: .netease)
+    }
+
+    func logoutQq() {
+        saveQqCookie("")
+        ClioWebCookieCleaner.clear(platform: .qq)
+    }
+
+    /// 刷新网易云官方听歌排行（type: 0 累计 / 1 最近一周）。
+    func refreshNeteaseListeningRank(week: Bool? = nil) async {
+        if let week { neteaseListeningRankWeek = week }
+        let cookie = neteaseCookie
+        guard !cookie.isEmpty else {
+            neteaseListeningRank = []
+            neteaseListeningRankError = nil
+            neteaseListeningRankLoading = false
+            return
+        }
+        if neteaseProfile?.userId.isEmpty ?? true,
+           let profile = await CloudMusicService.shared.fetchNeteaseUserProfile(cookie: cookie),
+           neteaseCookie == cookie {
+            neteaseProfile = profile
+        }
+        guard let uid = neteaseProfile?.userId, !uid.isEmpty, neteaseCookie == cookie else {
+            neteaseListeningRank = []
+            neteaseListeningRankError = "登录状态已失效，请重新登录网易云音乐"
+            neteaseListeningRankLoading = false
+            return
+        }
+        let weekFlag = neteaseListeningRankWeek
+        neteaseListeningRankLoading = true
+        neteaseListeningRankError = nil
+        let result = await CloudMusicService.shared.fetchNeteaseListeningRank(
+            uid: uid,
+            week: weekFlag,
+            cookie: cookie
+        )
+        guard neteaseCookie == cookie,
+              neteaseProfile?.userId == uid,
+              neteaseListeningRankWeek == weekFlag else { return }
+        neteaseListeningRankLoading = false
+        if let result {
+            neteaseListeningRank = result
+        } else {
+            neteaseListeningRank = []
+            neteaseListeningRankError = "拉取网易云听歌排行失败，请稍后重试"
+        }
     }
 
     func importLxScript(from url: URL) -> Bool {

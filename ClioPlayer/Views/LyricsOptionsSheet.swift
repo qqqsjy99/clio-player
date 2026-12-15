@@ -15,6 +15,9 @@ struct LyricsOptionsSheet: View {
 
     private var settings: AuraSettings { appState.settings }
 
+    /// 歌词设置面板固定深色磨砂，前景强调色按深色背景自适应对比度。
+    private var readableAccent: Color { appState.readableAccentColor(for: .dark) }
+
     private let fontSizes: [(Double, String)] = [
         (16, "极小"), (19, "小"), (22, "常规"), (26, "大"), (30, "极大")
     ]
@@ -145,18 +148,20 @@ struct LyricsOptionsSheet: View {
                 HStack(spacing: 7) {
                     ForEach(fontSizes, id: \.0) { size, label in
                         let selected = abs(settings.lyricFontSize - size) < 1
+                        let fill = appState.effectiveAccentColor
+                        let onFill = fill.clioOnFilledColor(in: .dark)
                         Button {
                             appState.updateSettings { $0.lyricFontSize = size }
                             ClioHaptics.selection()
                         } label: {
                             Text(label)
                                 .font(.system(size: 11.5, weight: .semibold))
-                                .foregroundStyle(selected ? Color.black : Color.primary.opacity(0.82))
+                                .foregroundStyle(selected ? onFill : Color.primary.opacity(0.82))
                                 .frame(maxWidth: .infinity)
                                 .frame(height: 32)
                                 .background(
                                     Capsule().fill(selected
-                                        ? appState.effectiveAccentColor
+                                        ? fill
                                         : Color.white.opacity(0.08))
                                 )
                         }
@@ -179,7 +184,7 @@ struct LyricsOptionsSheet: View {
         HStack(spacing: 10) {
             Image(systemName: icon)
                 .font(.system(size: 15, weight: .medium))
-                .foregroundStyle(appState.effectiveAccentColor)
+                .foregroundStyle(readableAccent)
                 .frame(width: 24)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).font(.system(size: 14, weight: .semibold))
@@ -188,7 +193,7 @@ struct LyricsOptionsSheet: View {
             Spacer(minLength: 8)
             Toggle("", isOn: isOn)
                 .labelsHidden()
-                .tint(appState.effectiveAccentColor)
+                .tint(readableAccent)
         }
         .padding(.vertical, 11)
     }
@@ -276,13 +281,13 @@ struct LyricsOptionsSheet: View {
     private func actionRow(title: String, subtitle: String, icon: String, busy: Bool) -> some View {
         HStack(spacing: 11) {
             ZStack {
-                Circle().fill(appState.effectiveAccentColor.opacity(0.16))
+                Circle().fill(readableAccent.opacity(0.16))
                 if busy {
                     ProgressView().scaleEffect(0.72)
                 } else {
                     Image(systemName: icon)
                         .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(appState.effectiveAccentColor)
+                        .foregroundStyle(readableAccent)
                 }
             }
             .frame(width: 34, height: 34)

@@ -417,12 +417,13 @@ struct FluidArtworkBackground: View {
 /// Miuix / Material / One UI 自适应分组卡片
 struct ClioSettingsGroup<Content: View>: View {
     @EnvironmentObject private var appState: AppState
+    @Environment(\.colorScheme) private var colorScheme
     let title: String
     @ViewBuilder let content: Content
 
     var body: some View {
         let metrics = ClioStyleMetrics.forStyle(appState.settings.interfaceStyle)
-        let accent = appState.effectiveAccentColor
+        let accent = appState.readableAccentColor(for: colorScheme)
 
         VStack(alignment: .leading, spacing: 6) {
             Text(title)
@@ -528,5 +529,204 @@ extension Color {
         var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
         ui.getRed(&r, green: &g, blue: &b, alpha: &a)
         return String(format: "#%02X%02X%02X", Int(r * 255), Int(g * 255), Int(b * 255))
+    }
+
+    /// 在指定配色模式下解析 sRGB 分量（范围 0...1）。
+    func clioResolvedRGB(in colorScheme: ColorScheme) -> (r: Double, g: Double, b: Double) {
+        let style: UIUserInterfaceStyle = colorScheme == .dark ? .dark : .light
+        let trait = UITraitCollection(userInterfaceStyle: style)
+        let resolved = UIColor(self).resolvedColor(with: trait)
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        if resolved.getRed(&r, green: &g, blue: &b, alpha: &a) {
+            return (
+                max(0, min(1, Double(r))),
+                max(0, min(1, Double(g))),
+                max(0, min(1, Double(b)))
+            )
+        }
+        var white: CGFloat = 0
+        if resolved.getWhite(&white, alpha: &a) {
+            let w = max(0, min(1, Double(white)))
+            return (w, w, w)
+        }
+        return (0.16, 0.47, 0.98)
+    }
+
+    /// WCAG 2.1 相对亮度（0 = 纯黑，1 = 纯白）。
+    func clioRelativeLuminance(in colorScheme: ColorScheme) -> Double {
+        let rgb = clioResolvedRGB(in: colorScheme)
+        return ClioContrast.relativeLuminance(r: rgb.r, g: rgb.g, b: rgb.b)
+    }
+
+    /// 实心填充背景（如主按钮、色板圆点）上的高对比前景色（纯白或纯黑，保证最高对比度 ≥ 4.5:1）。
+    func clioOnFilledColor(in colorScheme: ColorScheme = .light) -> Color {
+        let lum = clioRelativeLuminance(in: colorScheme)
+        let contrastWithWhite = ClioContrast.contrastRatio(1.0, lum)
+        let contrastWithBlack = ClioContrast.contrastRatio(lum, 0.0)
+        return contrastWithWhite >= contrastWithBlack ? .white : .black
+    }
+
+    /// 当实心主题色按钮与当前容器背景过于接近时，补充极细轮廓描边以保持清晰边界。
+    func clioFilledBorderColor(in colorScheme: ColorScheme) -> Color {
+        let bg = ClioContrast.defaultSurfaceLuminance(for: colorScheme)
+        let fill = clioRelativeLuminance(in: colorScheme)
+        let ratio = ClioContrast.contrastRatio(fill, bg)
+        if ratio < 1.65 {
+            return colorScheme == .dark ? Color.white.opacity(0.24) : Color.black.opacity(0.16)
+        }
+        return .clear
+    }
+
+    /// 按 WCAG 2.1 对比度规则推导在指定背景上的可读前景色（默认 ≥ 4.5:1）。
+    /// - 保留用户自定义主题色本身：若对比度已达标则原样返回；
+    /// - 若对比度不足（如纯黑 `#000000` 处于深色背景或纯白 `#FFFFFF` 处于浅色背景），
+    ///   沿目标方向平滑提升或压暗亮度直至达到目标对比度，尽量保留原色相。
+    func clioReadableForeground(
+        on background: Color? = nil,
+        in colorScheme: ColorScheme,
+        minContrast: Double = 4.5
+    ) -> Color {
+        let bgLum = background?.clioRelativeLuminance(in: colorScheme)
+            ?? ClioContrast.defaultSurfaceLuminance(for: colorScheme)
+        let rgb = clioResolvedRGB(in: colorScheme)
+        let fgLum = ClioContrast.relativeLuminance(r: rgb.r, g: rgb.g, b: rgb.b)
+        if ClioContrast.contrastRatio(fgLum, bgLum) >= minContrast {
+            return self
+        }
+
+        // 决定调整方向：背景较暗则向白色提亮，背景较亮则向黑色压暗。
+        let lighten = ClioContrast.contrastRatio(1.0, bgLum) >= ClioContrast.contrastRatio(0.0, bgLum)
+        let target: (Double, Double, Double) = lighten ? (1.0, 1.0, 1.0) : (0.0, 0.0, 0.0)
+
+        var lo = 0.0
+        var hi = 1.0
+        for _ in 0..<18 {
+            let mid = (lo + hi) * 0.5
+            let r = rgb.r + (target.0 - rgb.r) * mid
+            let g = rgb.g + (target.1 - rgb.g) * mid
+            let b = rgb.b + (target.2 - rgb.b) * mid
+            let lum = ClioContrast.relativeLuminance(r: r, g: g, b: b)
+            if ClioContrast.contrastRatio(lum, bgLum) >= minContrast {
+                hi = mid
+            } else {
+                lo = mid
+            }
+        }
+
+        // 略微增加一点余量，确保在半透明毛玻璃或次级卡片底色上依然清晰。
+        let t = min(1.0, hi + 0.04)
+        let outR = rgb.r + (target.0 - rgb.r) * t
+        let outG = rgb.g + (target.1 - rgb.g) * t
+        let outB = rgb.b + (target.2 - rgb.b) * t
+        return Color(red: outR, green: outG, blue: outB)
+    }
+
+    /// 用于深/浅色背景上的标签胶囊、当前高亮行底色，避免纯黑叠加在深灰底上不可见。
+    func clioReadableTintBackground(in colorScheme: ColorScheme, opacity: Double = 0.16) -> Color {
+        clioReadableForeground(in: colorScheme).opacity(opacity)
+    }
+}
+
+/// WCAG 2.1 对比度计算工具
+enum ClioContrast {
+    static func linearize(_ channel: Double) -> Double {
+        channel <= 0.03928 ? channel / 12.92 : pow((channel + 0.055) / 1.055, 2.4)
+    }
+
+    static func relativeLuminance(r: Double, g: Double, b: Double) -> Double {
+        0.2126 * linearize(r) + 0.7152 * linearize(g) + 0.0722 * linearize(b)
+    }
+
+    static func contrastRatio(_ l1: Double, _ l2: Double) -> Double {
+        let hi = max(l1, l2)
+        let lo = min(l1, l2)
+        return (hi + 0.05) / (lo + 0.05)
+    }
+
+    /// 常见卡片底色亮度：深色模式使用 secondarySystemGroupedBackground (~#1C1C1E)，浅色模式使用纯白。
+    static func defaultSurfaceLuminance(for colorScheme: ColorScheme) -> Double {
+        if colorScheme == .dark {
+            return relativeLuminance(r: 0.11, g: 0.11, b: 0.12)
+        }
+        return 1.0
+    }
+}
+
+/// 在 `.preferredColorScheme` 内层读取生效的 `colorScheme`，自动提供对比度 ≥ 4.5:1 的全局 `.tint`。
+struct ClioAdaptiveTintModifier: ViewModifier {
+    @EnvironmentObject private var appState: AppState
+    @Environment(\.colorScheme) private var colorScheme
+
+    func body(content: Content) -> some View {
+        content.tint(appState.readableAccentColor(for: colorScheme))
+    }
+}
+
+extension View {
+    func clioAdaptiveTint() -> some View {
+        modifier(ClioAdaptiveTintModifier())
+    }
+}
+
+/// 歌单 / 榜单 / 喜欢列表统一双按钮操作栏：
+/// 1) 保留用户自定义主题色作为主按钮填充，同时自动推导高对比前景色（文字与 play.fill 图标均清晰可读）；
+/// 2) 固定等高 44pt、单行自动缩放，3 位数及以上曲目数（如 `播放全部 (100)`）永不折行错位。
+struct ClioCollectionActionBar: View {
+    @EnvironmentObject private var appState: AppState
+    @Environment(\.colorScheme) private var colorScheme
+
+    let playTitle: String
+    let count: Int
+    let onPlayAll: () -> Void
+    let onShuffle: () -> Void
+
+    var body: some View {
+        let fillColor = appState.effectiveAccentColor
+        let onFill = fillColor.clioOnFilledColor(in: colorScheme)
+        let fillBorder = fillColor.clioFilledBorderColor(in: colorScheme)
+        let secondaryBg = colorScheme == .dark ? Color.white.opacity(0.12) : Color.black.opacity(0.08)
+
+        HStack(spacing: 12) {
+            Button {
+                ClioHaptics.light()
+                onPlayAll()
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "play.fill")
+                        .font(.system(size: 13, weight: .semibold))
+                    Text("\(playTitle) (\(count))")
+                        .font(.subheadline.weight(.semibold))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                }
+                .foregroundStyle(onFill)
+                .frame(maxWidth: .infinity)
+                .frame(height: 44)
+                .padding(.horizontal, 12)
+                .background(Capsule().fill(fillColor))
+                .overlay(Capsule().strokeBorder(fillBorder, lineWidth: 0.8))
+            }
+            .buttonStyle(ClioPressScaleButtonStyle(scale: 0.96))
+
+            Button {
+                ClioHaptics.light()
+                onShuffle()
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "shuffle")
+                        .font(.system(size: 13, weight: .semibold))
+                    Text("随机播放")
+                        .font(.subheadline.weight(.semibold))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
+                }
+                .foregroundStyle(.primary)
+                .frame(maxWidth: .infinity)
+                .frame(height: 44)
+                .padding(.horizontal, 12)
+                .background(Capsule().fill(secondaryBg))
+            }
+            .buttonStyle(ClioPressScaleButtonStyle(scale: 0.96))
+        }
     }
 }

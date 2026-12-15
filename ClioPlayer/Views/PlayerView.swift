@@ -1016,7 +1016,7 @@ private struct PlayerContentStage: View {
                                     appState.switchQuality(q)
                                 } label: {
                                     HStack {
-                                        Text("\(q.displayName) (\(q.badgeText))")
+                                        Text(q.parenthesizedTitle)
                                         if q == audio.activeQuality {
                                             Image(systemName: "checkmark")
                                         }
@@ -1242,6 +1242,7 @@ private struct PlayerContentStage: View {
                     LazyVStack(spacing: 8) {
                         ForEach(Array(appState.queue.enumerated()), id: \.offset) { idx, item in
                             let isCurrent = idx == appState.currentIndex
+                            let queueAccent = appState.readableAccentColor(for: .dark)
                             HStack(spacing: 12) {
                                 Button {
                                     ClioHaptics.light()
@@ -1253,7 +1254,7 @@ private struct PlayerContentStage: View {
                                         VStack(alignment: .leading, spacing: 3) {
                                             Text(item.title)
                                                 .font(.system(size: 15, weight: isCurrent ? .bold : .medium))
-                                                .foregroundStyle(isCurrent ? appState.effectiveAccentColor : .primary)
+                                                .foregroundStyle(isCurrent ? queueAccent : .primary)
                                                 .lineLimit(1)
                                             Text([item.artist, item.album].filter { !$0.isEmpty }.joined(separator: " · "))
                                                 .font(.system(size: 12))
@@ -1264,7 +1265,7 @@ private struct PlayerContentStage: View {
                                         if isCurrent {
                                             Image(systemName: "waveform")
                                                 .font(.system(size: 14, weight: .semibold))
-                                                .foregroundStyle(appState.effectiveAccentColor)
+                                                .foregroundStyle(queueAccent)
                                         }
                                     }
                                     .contentShape(Rectangle())
@@ -1287,11 +1288,11 @@ private struct PlayerContentStage: View {
                             .padding(.vertical, 10)
                             .background(
                                 RoundedRectangle(cornerRadius: 18, style: .continuous)
-                                    .fill(isCurrent ? appState.effectiveAccentColor.opacity(0.16) : Color.white.opacity(0.06))
+                                    .fill(isCurrent ? queueAccent.opacity(0.16) : Color.white.opacity(0.06))
                             )
                             .overlay(
                                 RoundedRectangle(cornerRadius: 18, style: .continuous)
-                                    .strokeBorder(isCurrent ? appState.effectiveAccentColor.opacity(0.35) : Color.white.opacity(0.08), lineWidth: 0.6)
+                                    .strokeBorder(isCurrent ? queueAccent.opacity(0.35) : Color.white.opacity(0.08), lineWidth: 0.6)
                             )
                         }
                     }
@@ -1585,7 +1586,9 @@ struct LyricShareSheet: View {
     @State private var copiedTip = false
 
     var body: some View {
-        ClioSheetContainer(
+        let readableAccent = accent.clioReadableForeground(in: .dark)
+        let onAccent = accent.clioOnFilledColor(in: .dark)
+        return ClioSheetContainer(
             title: "歌词分享卡片",
             subtitle: selectedIds.isEmpty ? "选择最多 6 行歌词生成卡片" : "已选择 \(selectedIds.count) / 6 行",
             headerTrailing: {
@@ -1600,11 +1603,17 @@ struct LyricShareSheet: View {
                 } label: {
                     Text(copiedTip ? "已复制" : "复制文案")
                         .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(selectedIds.isEmpty ? Color.white.opacity(0.9) : onAccent)
                         .padding(.horizontal, 12)
                         .padding(.vertical, 6)
                         .background(
                             Capsule().fill(selectedIds.isEmpty ? Color.white.opacity(0.14) : accent)
+                        )
+                        .overlay(
+                            Capsule().strokeBorder(
+                                selectedIds.isEmpty ? Color.clear : accent.clioFilledBorderColor(in: .dark),
+                                lineWidth: 0.8
+                            )
                         )
                 }
                 .disabled(selectedIds.isEmpty)
@@ -1667,7 +1676,7 @@ struct LyricShareSheet: View {
                                         .frame(maxWidth: .infinity, alignment: .leading)
                                     Image(systemName: checked ? "checkmark.circle.fill" : "circle")
                                         .font(.system(size: 18))
-                                        .foregroundStyle(checked ? accent : .secondary)
+                                        .foregroundStyle(checked ? readableAccent : .secondary)
                                 }
                                 .padding(.horizontal, 16)
                                 .padding(.vertical, 12)
@@ -1731,7 +1740,8 @@ struct PlayerActionsSheet: View {
     }
 
     var body: some View {
-        let accent = appState.effectiveAccentColor
+        // 更多菜单固定深色磨砂弹窗：按深色背景推导可读主题前景色，保留用户主题色作为按钮填充。
+        let accent = appState.readableAccentColor(for: .dark)
 
         ClioSheetContainer(title: nil, showCloseButton: true) {
             ScrollView {
@@ -1914,7 +1924,7 @@ struct PlayerActionsSheet: View {
             ClioSheetCardGroup(title: "音源与下载") {
                 Menu {
                     ForEach([StreamQuality.standard, .higher, .exhigh, .lossless, .hires]) { q in
-                        Button("\(q.displayName) · \(q.badgeText)") {
+                        Button(q.menuTitle) {
                             ClioHaptics.medium()
                             showToast("开始下载（\(q.displayName)）…")
                             Task {
@@ -1952,9 +1962,9 @@ struct PlayerActionsSheet: View {
                             showToast("已切换音质：\(q.displayName)")
                         } label: {
                             if appState.preferredQuality == q {
-                                Label("\(q.displayName) · \(q.badgeText)", systemImage: "checkmark")
+                                Label(q.menuTitle, systemImage: "checkmark")
                             } else {
-                                Text("\(q.displayName) · \(q.badgeText)")
+                                Text(q.menuTitle)
                             }
                         }
                     }

@@ -32,7 +32,7 @@ struct ContentView: View {
                         portraitLayout
                     }
                 }
-                .tint(appState.effectiveAccentColor)
+                .clioAdaptiveTint()
                 .preferredColorScheme(appState.settings.themeMode.colorScheme)
 
                 // 零 Transition 僵尸层独立形变宿主：
@@ -42,7 +42,7 @@ struct ContentView: View {
                 if showFullPlayer {
                     PlayerSurfaceHost(isPresented: $showFullPlayer, morph: morph)
                         .environmentObject(appState)
-                        .tint(appState.effectiveAccentColor)
+                        .clioAdaptiveTint()
                         .preferredColorScheme(appState.settings.themeMode.colorScheme)
                         .zIndex(100)
                 }
@@ -70,7 +70,7 @@ struct ContentView: View {
             .sheet(isPresented: $showSettings) {
                 SettingsView()
                     .environmentObject(appState)
-                    .tint(appState.effectiveAccentColor)
+                    .clioAdaptiveTint()
                     .preferredColorScheme(appState.settings.themeMode.colorScheme)
             }
             .alert("播放提示", isPresented: Binding(

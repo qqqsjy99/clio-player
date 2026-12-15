@@ -148,12 +148,13 @@ struct ClioSheetSongHeader: View {
                     .lineLimit(1)
 
                 HStack(spacing: 6) {
+                    let readableAccent = appState.readableAccentColor(for: colorScheme)
                     Text(song.provider.displayName)
                         .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(appState.effectiveAccentColor)
+                        .foregroundStyle(readableAccent)
                         .padding(.horizontal, 7)
                         .padding(.vertical, 2.5)
-                        .background(appState.effectiveAccentColor.opacity(0.14), in: Capsule())
+                        .background(readableAccent.opacity(colorScheme == .dark ? 0.18 : 0.14), in: Capsule())
 
                     if let badge = badgeText, !badge.isEmpty {
                         Text(badge)
@@ -357,21 +358,22 @@ struct ClioQuickActionTile: View {
     let action: () -> Void
 
     var body: some View {
+        let resolvedActive = activeColor.clioReadableForeground(in: colorScheme)
         let cardBg = isActive
-            ? activeColor.opacity(colorScheme == .dark ? 0.24 : 0.15)
+            ? resolvedActive.opacity(colorScheme == .dark ? 0.24 : 0.15)
             : (colorScheme == .dark ? Color.white.opacity(0.08) : Color.white.opacity(0.88))
         let border = isActive
-            ? activeColor.opacity(0.42)
+            ? resolvedActive.opacity(0.42)
             : (colorScheme == .dark ? Color.white.opacity(0.12) : Color.black.opacity(0.06))
 
         Button(action: action) {
             VStack(spacing: 6) {
                 Image(systemName: icon)
                     .font(.system(size: 17, weight: .regular))
-                    .foregroundStyle(isActive ? activeColor : .primary.opacity(0.88))
+                    .foregroundStyle(isActive ? resolvedActive : .primary.opacity(0.88))
                 Text(title)
                     .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(isActive ? activeColor : .secondary)
+                    .foregroundStyle(isActive ? resolvedActive : .secondary)
                     .lineLimit(1)
             }
             .frame(maxWidth: .infinity)
@@ -397,9 +399,12 @@ struct ClioValuePill: View {
     var tint: Color = .secondary
 
     var body: some View {
+        let fg: Color = tint == .secondary
+            ? .secondary
+            : tint.clioReadableForeground(in: colorScheme)
         Text(text)
             .font(.system(size: 12, weight: .semibold))
-            .foregroundStyle(tint)
+            .foregroundStyle(fg)
             .padding(.horizontal, 10)
             .padding(.vertical, 5)
             .background(
@@ -425,7 +430,7 @@ struct AudioInfoSheet: View {
         let isPlayingThis = appState.currentSong?.id == song.id
         let sourceText: String = {
             if isPlayingThis && !appState.activeSourceLabel.isEmpty {
-                return "\(appState.activeSourceLabel) · \(audio.activeQuality.displayName) (\(audio.activeQuality.badgeText))"
+                return "\(appState.activeSourceLabel) · \(audio.activeQuality.parenthesizedTitle)"
             }
             return "\(song.provider.displayName) · 默认 \(appState.preferredQuality.displayName)"
         }()
@@ -482,12 +487,13 @@ struct AudioInfoSheet: View {
                     }
 
                     if let copiedBanner {
+                        let readableAccent = appState.readableAccentColor(for: colorScheme)
                         Text(copiedBanner)
                             .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(appState.effectiveAccentColor)
+                            .foregroundStyle(readableAccent)
                             .padding(.horizontal, 14)
                             .padding(.vertical, 6)
-                            .background(appState.effectiveAccentColor.opacity(0.14), in: Capsule())
+                            .background(readableAccent.opacity(colorScheme == .dark ? 0.18 : 0.14), in: Capsule())
                             .transition(.opacity.combined(with: .scale(scale: 0.92)))
                     }
 
@@ -516,14 +522,19 @@ struct AudioInfoSheet: View {
                         Button {
                             dismiss()
                         } label: {
+                            let fill = appState.effectiveAccentColor
                             Text("确定")
                                 .font(.system(size: 15, weight: .semibold))
-                                .foregroundStyle(.white)
+                                .foregroundStyle(fill.clioOnFilledColor(in: colorScheme))
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 14)
                                 .background(
                                     RoundedRectangle(cornerRadius: 18, style: .continuous)
-                                        .fill(appState.effectiveAccentColor)
+                                        .fill(fill)
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                        .strokeBorder(fill.clioFilledBorderColor(in: colorScheme), lineWidth: 0.8)
                                 )
                         }
                         .buttonStyle(ClioPressScaleButtonStyle(scale: 0.96))

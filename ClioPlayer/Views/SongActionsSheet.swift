@@ -12,6 +12,7 @@ private struct SongCollectionTarget: Identifiable {
 struct SongActionsSheet: View {
     @EnvironmentObject var appState: AppState
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
     let song: Song
 
     @State private var showPlaylistPicker = false
@@ -30,7 +31,7 @@ struct SongActionsSheet: View {
     }
 
     var body: some View {
-        let accent = appState.effectiveAccentColor
+        let accent = appState.readableAccentColor(for: colorScheme)
         let isFav = appState.isFavorite(song)
         let isBlocked = appState.blockedSongIds.contains(song.id)
 
@@ -98,7 +99,7 @@ struct SongActionsSheet: View {
                         ClioSheetCardGroup(title: "音源与下载") {
                             Menu {
                                 ForEach([StreamQuality.standard, .higher, .exhigh, .lossless, .hires]) { q in
-                                    Button("\(q.displayName) · \(q.badgeText)") {
+                                    Button(q.menuTitle) {
                                         ClioHaptics.medium()
                                         showToast("开始下载（\(q.displayName)）…")
                                         Task {
@@ -397,14 +398,21 @@ struct TagEditorSheet: View {
                             appState.updateLocalSongMetadata(song: song, title: title, artist: artist, album: album)
                             dismiss()
                         } label: {
+                            let fill = appState.effectiveAccentColor
+                            let onFill = fill.clioOnFilledColor(in: colorScheme)
+                            let border = fill.clioFilledBorderColor(in: colorScheme)
                             Text("保存修改")
                                 .font(.system(size: 15, weight: .semibold))
-                                .foregroundStyle(.white)
+                                .foregroundStyle(onFill)
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 14)
                                 .background(
                                     RoundedRectangle(cornerRadius: 18, style: .continuous)
-                                        .fill(appState.effectiveAccentColor)
+                                        .fill(fill)
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                        .strokeBorder(border, lineWidth: 0.8)
                                 )
                         }
                         .buttonStyle(ClioPressScaleButtonStyle(scale: 0.96))
@@ -442,7 +450,7 @@ struct AddToPlaylistSheet: View {
     @State private var newPlaylistName = ""
 
     var body: some View {
-        let accent = appState.effectiveAccentColor
+        let accent = appState.readableAccentColor(for: colorScheme)
 
         ClioSheetContainer(title: "收藏到歌单", subtitle: song.title) {
             ScrollView {
@@ -469,14 +477,21 @@ struct AddToPlaylistSheet: View {
                                 newPlaylistName = ""
                                 dismiss()
                             } label: {
+                                let fill = trimmed.isEmpty ? Color.secondary.opacity(0.35) : appState.effectiveAccentColor
+                                let onFill = trimmed.isEmpty ? Color.white : fill.clioOnFilledColor(in: colorScheme)
+                                let border = trimmed.isEmpty ? Color.clear : fill.clioFilledBorderColor(in: colorScheme)
                                 Text("创建")
                                     .font(.system(size: 14, weight: .semibold))
-                                    .foregroundStyle(.white)
+                                    .foregroundStyle(onFill)
                                     .padding(.horizontal, 16)
                                     .padding(.vertical, 10)
                                     .background(
                                         RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                            .fill(trimmed.isEmpty ? Color.secondary.opacity(0.35) : accent)
+                                            .fill(fill)
+                                    )
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                            .strokeBorder(border, lineWidth: 0.8)
                                     )
                             }
                             .disabled(trimmed.isEmpty)
