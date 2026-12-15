@@ -77,6 +77,7 @@ private struct PlayerContentStage: View {
     @State private var hasDismissed = false
     @State private var coverDragX: CGFloat = 0
     @State private var copiedLyricTip: String?
+    @State private var optionsTapCount = 0
     @State private var controlsHiddenByImmerse = false
     @State private var autoImmerseTask: Task<Void, Never>?
     @State private var lyricOffsetMs: Int64 = 0
@@ -219,7 +220,7 @@ private struct PlayerContentStage: View {
                             backgroundPaused: activeSheet != nil
                         )
                         if settings.playerEffect != .none {
-                            WeatherParticleOverlay(effect: settings.playerEffect)
+                            WeatherParticleOverlay(effect: settings.playerEffect, isPaused: activeSheet != nil)
                                 .allowsHitTesting(false)
                         }
                     }
@@ -649,7 +650,8 @@ private struct PlayerContentStage: View {
                 // 歌词态封面被 scaleEffect 缩到左上角 52pt，但 SwiftUI 的手势命中区域
                 // 仍按未缩放的原始 336pt 方框计算，会盖住上半屏歌词、把点击定位吞成「退出歌词」。
                 // 歌词态禁用这块大热区，改由下方独立的小缩略图热区承接退出 / 下滑手势。
-                .allowsHitTesting(showHeroCover && !showLyrics)
+                // 注意：.allowsHitTesting 必须挂在手势链最外层（.contentShape/.onTapGesture/.gesture 之后），
+                // 否则外层手势仍会参与命中测试，继续拦截歌词区点击（P1-2）。
                 .contentShape(Rectangle())
                 .animation(springAnim, value: showLyrics)
                 .onTapGesture {
@@ -663,6 +665,8 @@ private struct PlayerContentStage: View {
                     settings: settings,
                     springAnim: springAnim
                 ))
+                .allowsHitTesting(showHeroCover && !showLyrics)
+                .accessibilityHidden(showLyrics)
             }
 
             // 3b. 歌词态左上角缩略封面的独立小热区：只占 52pt，点击退出歌词、
@@ -752,17 +756,18 @@ private struct PlayerContentStage: View {
                 .modifier(SurfaceContentRevealModifier(morph: morph))
             }
 
-            // 6. 歌词设置按钮独立置顶热区（与歌词舞台右下角同位置，但不再被任何叠层遮挡）。
+        }
+        .frame(width: colW, height: stageH)
+        // 6. 歌词设置按钮：挂到整个舞台最外层的 overlay（位于所有叠层与滚动手势之上），
+        // 避免被歌词 ScrollView / 底部控制区吞掉点击（P1-3）。
+        .overlay(alignment: .topTrailing) {
             if showLyrics && !controlsHiddenByImmerse {
                 lyricsOptionsButton
+                    .padding(.top, lyricsTop + lyricsH - 48)
                     .padding(.trailing, 20)
-                    .padding(.bottom, 10)
-                    .frame(width: colW, height: lyricsH, alignment: .bottomTrailing)
-                    .offset(y: lyricsTop)
                     .transition(.opacity)
             }
         }
-        .frame(width: colW, height: stageH)
         .surfaceRestingAnchor(
             spaceName: ClioPlayerSurfaceSpace.name,
             frame: $stageOriginInSurface,
@@ -1003,6 +1008,7 @@ private struct PlayerContentStage: View {
     /// 避免被 Hero 封面 / 底部控制区等上层叠层吞掉点击（P1-3）。
     private var lyricsOptionsButton: some View {
         Button {
+            optionsTapCount += 1
             activeSheet = .lyricsOptions
         } label: {
             Image(systemName: "slider.horizontal.3")
@@ -1011,9 +1017,11 @@ private struct PlayerContentStage: View {
                 .frame(width: 38, height: 38)
                 .background(Color.white.opacity(0.16), in: Circle())
                 .overlay(Circle().strokeBorder(Color.white.opacity(0.38), lineWidth: 0.7))
+                .contentShape(Circle())
         }
         .buttonStyle(ClioPressScaleButtonStyle(scale: 0.92))
         .accessibilityLabel("歌词设置")
+        .accessibilityValue("\(optionsTapCount)")
     }
 
     // MARK: - 标题 + 歌手 + 红心
@@ -1518,7 +1526,7 @@ private struct PlayerContentStage: View {
             }
 
             if showLyrics && lyricTheme != .blur {
-                ClioLyricThemeBackdrop(theme: lyricTheme, isPlaying: audio.isPlaying)
+                ClioLyricThemeBackdrop(theme: lyricTheme, isPlaying: audio.isPlaying && !backgroundPaused)
                     .allowsHitTesting(false)
             }
         }
@@ -1642,9 +1650,10 @@ struct AirPlayRoutePickerButton: UIViewRepresentable {
 /// 30fps 降雪 / 降雨粒子特效层（降低 ProMotion 设备全屏 Canvas 过绘开销）
 struct WeatherParticleOverlay: View {
     let effect: PlayerEffectStyle
+    var isPaused: Bool = false
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { timeline in
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: isPaused)) { timeline in
             Canvas { context, size in
                 let t = timeline.date.timeIntervalSinceReferenceDate
                 let count = effect == .snow ? 42 : 55
