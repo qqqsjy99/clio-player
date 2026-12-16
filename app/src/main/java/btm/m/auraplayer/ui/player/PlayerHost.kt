@@ -106,6 +106,16 @@ private const val PlayerPaddingScale = 1.15f
 private const val PlayerChromeRevealStart = .12f
 internal const val PlayerIconScale = .85f
 
+/** Boolean reveal gate for player chrome; flips once per morph instead of every frame. */
+internal fun playerChromeRevealVisible(expansion: Float): Boolean = expansion > PlayerChromeRevealStart
+
+/** Fullscreen chrome alpha ramp matching the shared player expansion motion. */
+internal fun playerChromeRevealAlpha(expansion: Float): Float =
+    ((expansion - PlayerChromeRevealStart) / (1f - PlayerChromeRevealStart)).coerceIn(0f, 1f)
+
+/** Background layer mounts only once the morph leaves the collapsed anchor. */
+internal fun playerMorphBackgroundVisible(expansion: Float): Boolean = expansion > 0f
+
 @Immutable
 internal data class PlayerSurfaceStyle(
     val isDark: Boolean = true,
@@ -185,6 +195,70 @@ internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, song: Song?,
     val onLyricsToggle = remember { { lyricsOpen = !lyricsOpen; queueOpen = false } }
     val onQueueToggle = remember { { queueOpen = !queueOpen; lyricsOpen = false } }
     val onMoreActions = remember { { actionsOpen = true } }
+    val currentOnOpenChange = rememberUpdatedState(onOpenChange)
+    val currentOpenPage = rememberUpdatedState(openPage)
+    val currentLyricShareTransition = rememberUpdatedState(lyricShareTransition)
+    val onExpandStable = remember { { currentOnOpenChange.value(true) } }
+    val onCloseStable = remember { { currentOnOpenChange.value(false) } }
+    val onLyricMenuExpandedStable = remember { { expanded: Boolean -> lyricMenuOpen = expanded } }
+    val fullPlayerModifier = remember(expansion) {
+        Modifier.drawWithContent {
+            val rebound = playerOvershoot(expansion.position - 1f)
+            if (rebound == 0f) drawContent()
+            else withTransform({ scale(1f + .026f * rebound, 1f + .026f * rebound, center) }) {
+                this@drawWithContent.drawContent()
+            }
+        }
+    }
+    val openSharePageStable: (Int, Rect?, Rect?) -> Unit = remember(model, scope, expansion, lyricProgress) {
+        { index, rowBounds, viewportBounds ->
+            if (!shareOpening) {
+                shareOpening = true
+                model.prepareLyricShare(index)
+                val transition = currentLyricShareTransition.value
+                transition?.sourceRowBounds = rowBounds
+                transition?.sourceViewportBounds = viewportBounds
+                transition?.targetCardBounds = null
+                transition?.targetRowBounds = null
+                transition?.targetReady = false
+                transition?.progress = 0f
+                transition?.active = true
+                currentOpenPage.value("lyricShare")
+                scope.launch {
+                    try {
+                        if (transition != null) {
+                            withTimeoutOrNull(180L) {
+                                snapshotFlow { transition.targetReady }.first { it }
+                            }
+                            val anim = Animatable(0f)
+                            anim.animateTo(
+                                targetValue = 1f,
+                                animationSpec = tween(420, easing = FastOutSlowInEasing),
+                            ) {
+                                transition.progress = value
+                            }
+                            transition.progress = 1f
+                        } else {
+                            lyricProgress.animateTo(0f, tween(190, easing = FastOutSlowInEasing))
+                            withFrameNanos { }
+                        }
+                        expansion.snapTo(0f)
+                        lyricProgress.snapTo(0f)
+                        lyricsOpen = false
+                        queueOpen = false
+                        currentOnOpenChange.value(false)
+                    } finally {
+                        transition?.active = false
+                        transition?.sourceRowBounds = null
+                        transition?.sourceViewportBounds = null
+                        transition?.targetCardBounds = null
+                        transition?.targetRowBounds = null
+                        shareOpening = false
+                    }
+                }
+            }
+        }
+    }
     LaunchedEffect(open) {
         if (shouldSettleForOpenChange(open, expansion.position, expansion.destination)) {
             expansion.settle(open, spring(.88f, 300f, visibilityThreshold = .0005f))
@@ -402,8 +476,12 @@ internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, song: Song?,
     )
     val selectedDepthModel = SpatialDepthModel.byId(appearance.spatialCoverDepthModel)
     val selectedMattingModel = SpatialMattingModel.byId(appearance.spatialCoverMattingModel)
-    var spatialCoverRequested by remember(song.key, spatialCoverEligible, selectedDepthModel, selectedMattingModel) {
+    val spatialCoverRequestedState = remember(song.key, spatialCoverEligible, selectedDepthModel, selectedMattingModel) {
         mutableStateOf(false)
+    }
+    var spatialCoverRequested by spatialCoverRequestedState
+    val onToggleSpatialCoverStable = remember(spatialCoverRequestedState) {
+        { spatialCoverRequestedState.value = !spatialCoverRequestedState.value }
     }
     var spatialCoverState by remember(song.key, spatialCoverEligible, selectedDepthModel, selectedMattingModel) {
         mutableStateOf<SpatialCoverResolveState>(SpatialCoverResolveState.Idle)
@@ -546,28 +624,34 @@ internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, song: Song?,
         // 上滑展开手势行程绑定稳定 [0, 1] 锚点，避免弹性越位期间手势阈值漂移。
         val swipeRange = with(LocalDensity.current) { baseMiniY.toPx().coerceAtLeast(1f) }
         val morphProgress = remember(expansion) { derivedStateOf { expansion.progress } }
-        val e = morphProgress.value
-        val backgroundVisible = e > 0f
         val backgroundModifier = remember(morphProgress, shareBgAlpha, shareBgBlur, playerBackdrop, miuixBackdrop) {
             Modifier.fillMaxSize().graphicsLayer { alpha = smoothstep01(0f, .85f, morphProgress.value) * shareBgAlpha }
                 .blur(shareBgBlur).layerBackdrop(playerBackdrop).miuixLayerBackdrop(miuixBackdrop)
         }
         // Publish the actual morph, including drag/predictive back and cancelled gestures.
         // The shell blurs its own page layers so shared artwork/metadata stay sharp.
-        SideEffect { onExpansionProgress(e * (1f - shareProgress)) }
+        // snapshotFlow keeps this bridge out of composition reads; it emits the initial
+        // value and every subsequent morph/share frame, matching SideEffect timing.
+        val currentOnExpansionProgress = rememberUpdatedState(onExpansionProgress)
+        LaunchedEffect(morphProgress, shareProgress) {
+            snapshotFlow { morphProgress.value * (1f - shareProgress) }
+                .collect { currentOnExpansionProgress.value(it) }
+        }
         val playerBaseColor = when {
             isMaterialTheme && appearance.materialBackground == MaterialPlayerBackground.MATERIAL && activeExpressive != null -> activeExpressive.surface
             isOneTheme && activeOneUi != null -> activeOneUi.background
             oklabAmbient != null -> oklabAmbient.surface
             else -> Color(coverPalette.a2.tone(if (effectivePlayerDark) 14 else 93))
         }
+        val miniStartX = miniInset + (if (capsuleMini != null) lerp(capsuleMini.start, metrics.outerInset, dock) else metrics.outerInset)
+        val canDrag = !predictiveBack && !settlingMiniTrack && !shareOpening && !lyricMenuOpen && !actionsBusy
+        val bodyStatus = playerStatusInset((context as? android.app.Activity)?.isInMultiWindowMode == true)
+        PlayerMorphContent(morphProgress) { e ->
+        val backgroundVisible = playerMorphBackgroundVisible(e)
         val morphRadius = playerMorphCornerRadius(e, miniHeight / 2, screenCorner)
         val radius = morphRadius * (1f - smoothstep01(.86f, 1f, e))
         val shape = if (radius <= 0.dp) RectangleShape else RoundedCornerShape(radius)
-        val miniStartX = miniInset + (if (capsuleMini != null) lerp(capsuleMini.start, metrics.outerInset, dock) else metrics.outerInset)
-        val canDrag = !predictiveBack && !settlingMiniTrack && !shareOpening && !lyricMenuOpen && !actionsBusy
         val canRegrab = expansion.destination != null
-        val bodyStatus = playerStatusInset((context as? android.app.Activity)?.isInMultiWindowMode == true)
         val dragHeader = if (open && lyricProgress.value > .5f) {
             with(density) { (bodyStatus + 48.dp * PlayerPaddingScale + 84.dp).toPx() }
         } else null
@@ -670,13 +754,7 @@ internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, song: Song?,
                         seed = coverSeed)
                     CompositionLocalProvider(LocalPlayerSurfaceStyle provides surfaceStyle) {
                     FullPlayer(model, lyricProgress.value, expansion = morphProgress, miniColor = miniColor, miniTrackMotion = miniTrackMotion,
-                        modifier = Modifier.drawWithContent {
-                            val rebound = playerOvershoot(expansion.position - 1f)
-                            if (rebound == 0f) drawContent()
-                            else withTransform({ scale(1f + .026f * rebound, 1f + .026f * rebound, center) }) {
-                                this@drawWithContent.drawContent()
-                            }
-                        },
+                        modifier = fullPlayerModifier,
                         miniTrackPreview = miniTrackPreview.takeIf { e == 0f },
                         miniWidth = miniWidth, miniHeight = miniHeight,
                         miniControlClearance = miniControlClearance,
@@ -688,68 +766,22 @@ internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, song: Song?,
                         spatialTilt = spatialTilt,
                         mixVisual = mixVisual,
                         shareTransition = lyricShareTransition,
-                        onExpand = { onOpenChange(true) }, onClose = { onOpenChange(false) },
+                        onExpand = onExpandStable, onClose = onCloseStable,
                         onLyrics = onLyricsToggle, queueOpen = queueOpen,
                         lyricsOpen = lyricsOpen, queueBlend = queueBlend.value, backdrop = playerBackdrop, menuTint = resolvedMenuTint,
                         coverPalette = coverPalette,
                         expressive = activeExpressive,
                         oneUi = activeOneUi,
-                        onLyricMenuExpanded = { lyricMenuOpen = it },
+                        onLyricMenuExpanded = onLyricMenuExpandedStable,
                         miuixBackdrop = miuixBackdrop, onMore = onMoreActions,
                         spatialCoverRequested = spatialCoverRequested,
                         spatialCoverState = spatialCoverState,
-                        onToggleSpatialCover = { spatialCoverRequested = !spatialCoverRequested },
+                        onToggleSpatialCover = onToggleSpatialCoverStable,
                         motionVideoPath = amMotionPath,
                         motionVideoAllowed = foreground && !shareActive,
                         prepareStage = prepareBackground && foreground,
                         onQueue = onQueueToggle,
-                        openSharePage = { index, rowBounds, viewportBounds ->
-                            if (!shareOpening) {
-                                shareOpening = true
-                                model.prepareLyricShare(index)
-                                val transition = lyricShareTransition
-                                transition?.sourceRowBounds = rowBounds
-                                transition?.sourceViewportBounds = viewportBounds
-                                transition?.targetCardBounds = null
-                                transition?.targetRowBounds = null
-                                transition?.targetReady = false
-                                transition?.progress = 0f
-                                transition?.active = true
-                                openPage("lyricShare")
-                                scope.launch {
-                                    try {
-                                        if (transition != null) {
-                                            withTimeoutOrNull(180L) {
-                                                snapshotFlow { transition.targetReady }.first { it }
-                                            }
-                                            val anim = Animatable(0f)
-                                            anim.animateTo(
-                                                targetValue = 1f,
-                                                animationSpec = tween(420, easing = FastOutSlowInEasing),
-                                            ) {
-                                                transition.progress = value
-                                            }
-                                            transition.progress = 1f
-                                        } else {
-                                            lyricProgress.animateTo(0f, tween(190, easing = FastOutSlowInEasing))
-                                            withFrameNanos { }
-                                        }
-                                        expansion.snapTo(0f)
-                                        lyricProgress.snapTo(0f)
-                                        lyricsOpen = false
-                                        queueOpen = false
-                                        onOpenChange(false)
-                                    } finally {
-                                        transition?.active = false
-                                        transition?.sourceRowBounds = null
-                                        transition?.sourceViewportBounds = null
-                                        transition?.targetCardBounds = null
-                                        transition?.targetRowBounds = null
-                                        shareOpening = false
-                                    }
-                                }
-                            }
-                        })
+                        openSharePage = openSharePageStable)
                     }
                 }
             }
@@ -792,6 +824,7 @@ internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, song: Song?,
                 }
             }
         }
+        }
     }
     if (activeOneUi != null) {
         val oneSheetPalette = if (colorStyle.isOklab) {
@@ -829,6 +862,15 @@ private fun playerStatusInset(isMultiWindow: Boolean): Dp = maxOf(
     if (isMultiWindow) 24.dp else 0.dp,
 )
 
+/**
+ * Reads the expansion progress in its own restartable scope so only the morphing
+ * container and children whose parameters actually change recompose each frame.
+ */
+@Composable
+private fun PlayerMorphContent(progress: State<Float>, content: @Composable (Float) -> Unit) {
+    content(progress.value)
+}
+
 @Composable
 private fun FullPlayer(model: AuraViewModel, progress: Float, expansion: State<Float>, modifier: Modifier,
                        appearance: NowPlayingConfig, active: Boolean, controlsUnobscured: Boolean,
@@ -863,7 +905,7 @@ private fun FullPlayer(model: AuraViewModel, progress: Float, expansion: State<F
     val layoutDirection = LocalLayoutDirection.current
     val p = progress.coerceIn(0f, 1f)
     val collapsed by remember(expansion) { derivedStateOf { expansion.value == 0f } }
-    val chromeVisible by remember(expansion) { derivedStateOf { expansion.value > PlayerChromeRevealStart } }
+    val chromeVisible by remember(expansion) { derivedStateOf { playerChromeRevealVisible(expansion.value) } }
     val stageVisible by remember(expansion) { derivedStateOf { expansion.value > .05f } }
     val safeDrawing = WindowInsets.safeDrawing.asPaddingValues()
     val nav = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -1188,7 +1230,7 @@ private class FullPlayerMetrics(
     val sharedClick: () -> Unit,
 ) {
     val e: Float get() = expansion.value
-    val alpha: Float get() = ((e - PlayerChromeRevealStart) / (1f - PlayerChromeRevealStart)).coerceIn(0f, 1f)
+    val alpha: Float get() = playerChromeRevealAlpha(e)
     val coverflowReveal: Float get() = if (coverflowActive) alpha * (1f - p) else 0f
     val stageRevealAlpha: Float get() = if (coverflowActive) smoothstep01(.16f, .90f, coverflowReveal) else 0f
     val stageHeroContentAlpha: Float get() = if (stageRevealAlpha > 0f) (coverHeroHandoff / stageRevealAlpha).coerceIn(0f, 1f) else 0f
@@ -1616,6 +1658,77 @@ private fun FullPlayerArtworkLayer(
         }
         val landscapeLeftTopCorner = if (m.compactWindow) topLeftDisplayCorner.coerceAtLeast(18.dp) else topLeftDisplayCorner
         val landscapeLeftBottomCorner = if (m.compactWindow) bottomLeftDisplayCorner.coerceAtLeast(18.dp) else bottomLeftDisplayCorner
+        FullPlayerImmersiveArtworkMorph(
+            m = m,
+            immGeom = immGeom,
+            song = song,
+            appearance = appearance,
+            coverPalette = coverPalette,
+            expressive = expressive,
+            oneUi = oneUi,
+            active = active,
+            mixVisual = mixVisual,
+            spatialCoverState = spatialCoverState,
+            motionVideoPath = motionVideoPath,
+            motionVideoAllowed = motionVideoAllowed,
+            model = model,
+            topLeftDisplayCorner = topLeftDisplayCorner,
+            topRightDisplayCorner = topRightDisplayCorner,
+            bottomLeftDisplayCorner = bottomLeftDisplayCorner,
+            bottomRightDisplayCorner = bottomRightDisplayCorner,
+            portraitTopCorner = portraitTopCorner,
+            landscapeLeftTopCorner = landscapeLeftTopCorner,
+            landscapeLeftBottomCorner = landscapeLeftBottomCorner,
+        )
+    } else {
+        FullPlayerDefaultArtworkMorph(
+            m = m,
+            song = song,
+            appearance = appearance,
+            active = active,
+            mixVisual = mixVisual,
+            spatialCoverState = spatialCoverState,
+            motionVideoPath = motionVideoPath,
+            motionVideoAllowed = motionVideoAllowed,
+            model = model,
+        )
+    }
+
+    m.miniTrackPreview?.let { preview ->
+        Cover(
+            uri = preview.song.artwork,
+            modifier = Modifier.offset(m.miniCoverX, m.miniCoverY).size(m.miniCoverSize)
+                .miniTrackIncomingLayer(m, preview),
+            radius = 13.dp * m.miniScale,
+            placeholderTint = m.activeInk.copy(alpha = .3f),
+            transitionKey = preview.song.key,
+        )
+    }
+}
+
+@Composable
+private fun FullPlayerImmersiveArtworkMorph(
+    m: FullPlayerMetrics,
+    immGeom: ImmersiveCoverGeometry,
+    song: btm.m.auraplayer.data.Song,
+    appearance: NowPlayingConfig,
+    coverPalette: com.materialkolor.palettes.CorePalette,
+    expressive: PlayerExpressiveColors?,
+    oneUi: PlayerOneUiColors?,
+    active: Boolean,
+    mixVisual: btm.m.auraplayer.auramix.AuraMixVisualTransition?,
+    spatialCoverState: SpatialCoverResolveState,
+    motionVideoPath: String?,
+    motionVideoAllowed: Boolean,
+    model: AuraViewModel,
+    topLeftDisplayCorner: Dp,
+    topRightDisplayCorner: Dp,
+    bottomLeftDisplayCorner: Dp,
+    bottomRightDisplayCorner: Dp,
+    portraitTopCorner: Dp,
+    landscapeLeftTopCorner: Dp,
+    landscapeLeftBottomCorner: Dp,
+) {
         val landscapeGeom = m.landscapeGeom
         val immCompactX = landscapeGeom?.lyricsCompactCoverX ?: m.smallX
         val immCompactY = landscapeGeom?.lyricsCompactCoverY ?: m.smallY
@@ -1728,7 +1841,20 @@ private fun FullPlayerArtworkLayer(
                 )
             }
         }
-    } else {
+}
+
+@Composable
+private fun FullPlayerDefaultArtworkMorph(
+    m: FullPlayerMetrics,
+    song: btm.m.auraplayer.data.Song,
+    appearance: NowPlayingConfig,
+    active: Boolean,
+    mixVisual: btm.m.auraplayer.auramix.AuraMixVisualTransition?,
+    spatialCoverState: SpatialCoverResolveState,
+    motionVideoPath: String?,
+    motionVideoAllowed: Boolean,
+    model: AuraViewModel,
+) {
         val sharedSize = lerp(m.miniCoverSize, m.fullCoverSize, m.e)
         val sharedX = lerp(m.miniCoverX, m.targetCoverX, m.e)
         val sharedY = lerp(m.miniCoverY, m.targetCoverY, m.e)
@@ -1776,17 +1902,6 @@ private fun FullPlayerArtworkLayer(
             motionPlaying = motionVideoAllowed && m.motionOverlayAlpha > 0.01f && m.coverflowSharedVis > 0.05f && mixVisual == null,
             motionOverlayAlpha = m.motionOverlayAlpha * m.coverflowSharedVis,
         )
-    }
-    m.miniTrackPreview?.let { preview ->
-        Cover(
-            uri = preview.song.artwork,
-            modifier = Modifier.offset(m.miniCoverX, m.miniCoverY).size(m.miniCoverSize)
-                .miniTrackIncomingLayer(m, preview),
-            radius = 13.dp * m.miniScale,
-            placeholderTint = m.activeInk.copy(alpha = .3f),
-            transitionKey = preview.song.key,
-        )
-    }
 }
 
 private fun Modifier.miniTrackIncomingLayer(m: FullPlayerMetrics, preview: MiniTrackPreview): Modifier =
@@ -2340,8 +2455,110 @@ private fun FullPlayerMetadataAndActionsLayer(
     onLyricMenuExpanded: (Boolean) -> Unit,
 ) {
     val landscapeGeom = m.landscapeGeom
-    val immGeom = m.immGeom
     var lyricOffsetPanelOpen by remember { mutableStateOf(false) }
+    // Boolean derived gate: only flips once when chrome becomes visible (.12), so actions
+    // never recompose on every expansion frame.
+    val actionsVisible by remember(m) { derivedStateOf { playerChromeRevealVisible(m.e) } }
+    val onOpenLyricOffset = remember { { lyricOffsetPanelOpen = true } }
+
+    FullPlayerMetadataTextMorph(
+        m = m,
+        model = model,
+        song = song,
+        appearance = appearance,
+        expressive = expressive,
+        oneUi = oneUi,
+        miniColor = miniColor,
+        mixVisual = mixVisual,
+        tiledWallDragging = tiledWallDragging,
+        tiledChromeAlpha = tiledChromeAlpha,
+        textHeight = textHeight,
+        onTextHeightChange = onTextHeightChange,
+    )
+    if (actionsVisible) {
+        FullPlayerMetadataActions(
+            m = m,
+            model = model,
+            appearance = appearance,
+            landscapeGeom = landscapeGeom,
+            expressive = expressive,
+            oneUi = oneUi,
+            miuixBackdrop = miuixBackdrop,
+            menuTint = menuTint,
+            spatialCoverRequested = spatialCoverRequested,
+            spatialCoverState = spatialCoverState,
+            tiledChromeAlpha = tiledChromeAlpha,
+            tiledWallDragging = tiledWallDragging,
+            textHeight = textHeight,
+            onToggleSpatialCover = onToggleSpatialCover,
+            onMore = onMore,
+        )
+    }
+    if (actionsVisible && m.p > 0f && queueBlend < .01f && m.controlsVisibility > .001f) {
+        val menuAnchorX = if (landscapeGeom != null) {
+            landscapeGeom.rightPaneX
+        } else if (m.squareCardFullscreen) {
+            m.margin
+        } else {
+            m.coverX
+        }
+        val menuAnchorY = if (landscapeGeom != null) {
+            landscapeGeom.usableBottom - 46.dp
+        } else {
+            m.seekY - 50.dp
+        }
+        val menuMaxTop = if (landscapeGeom != null) landscapeGeom.usableTop else m.effectiveStatus + 8.dp
+        LyricOptionsMenu(
+            model,
+            miuixBackdrop,
+            menuTint,
+            menuAnchorX,
+            menuAnchorY,
+            m.w,
+            menuMaxTop,
+            Modifier
+                .graphicsLayer { this.alpha = m.alpha * m.p * m.controlsVisibility * m.shareChromeAlpha }
+                .blur(((1f - m.p + 1f - m.controlsVisibility) * 14f).dp + m.shareChromeBlur),
+            onLyricMenuExpanded,
+            onOpenLyricOffset = onOpenLyricOffset,
+        )
+        val singAnchorX = if (landscapeGeom != null) {
+            landscapeGeom.rightPaneX + landscapeGeom.rightPaneWidth - 44.dp
+        } else {
+            m.w - m.margin - 44.dp
+        }
+        AuraSingControl(
+            backdrop = miuixBackdrop,
+            monetTint = menuTint,
+            anchorX = singAnchorX,
+            anchorY = menuAnchorY,
+            topInset = menuMaxTop,
+            paneLeftX = menuAnchorX,
+            modifier = Modifier
+                .graphicsLayer { this.alpha = m.alpha * m.p * m.controlsVisibility * m.shareChromeAlpha }
+                .blur(((1f - m.p + 1f - m.controlsVisibility) * 14f).dp + m.shareChromeBlur),
+        )
+    }
+    LyricOffsetPanel(model, lyricOffsetPanelOpen) { lyricOffsetPanelOpen = false }
+}
+
+@Composable
+private fun FullPlayerMetadataTextMorph(
+    m: FullPlayerMetrics,
+    model: AuraViewModel,
+    song: btm.m.auraplayer.data.Song,
+    appearance: NowPlayingConfig,
+    expressive: PlayerExpressiveColors?,
+    oneUi: PlayerOneUiColors?,
+    miniColor: Color,
+    mixVisual: btm.m.auraplayer.auramix.AuraMixVisualTransition?,
+    tiledWallDragging: Boolean,
+    tiledChromeAlpha: Float,
+    textHeight: Int,
+    onTextHeightChange: (Int) -> Unit,
+) {
+    val landscapeGeom = m.landscapeGeom
+    val immGeom = m.immGeom
     val metadataSize = if (m.squareCardFullscreen && !m.landscape) 1f - .12f * m.e * (1f - m.p) else 1f
     val measuredTextHeight = with(m.density) { if (textHeight > 0) textHeight.toDp() else (50.sp * metadataSize).toDp() }
     val miniTextX = if (m.capsuleMini) {
@@ -2577,7 +2794,101 @@ private fun FullPlayerMetadataAndActionsLayer(
         )
     }
 
-    if (m.alpha > 0f) {
+    m.miniTrackPreview?.let { preview ->
+        Box(Modifier.offset(miniTextX, miniTextY).width(textWidth).wrapContentHeight(Alignment.Top, unbounded = true)
+            .miniTrackIncomingLayer(m, preview)) {
+            Column(Modifier.fillMaxWidth().graphicsLayer {
+                transformOrigin = TransformOrigin(0f, 0f)
+                scaleX = textScale
+                scaleY = textScale
+            }) {
+                Text(preview.song.title, color = textColor, fontSize = 20.sp * metadataSize,
+                    lineHeight = 25.sp * metadataSize, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(preview.song.artist, color = artistColor, fontSize = 16.sp * metadataSize,
+                    lineHeight = 21.sp * metadataSize, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+
+}
+
+@Composable
+private fun FullPlayerMetadataActions(
+    m: FullPlayerMetrics,
+    model: AuraViewModel,
+    appearance: NowPlayingConfig,
+    landscapeGeom: LandscapePlayerGeometry?,
+    expressive: PlayerExpressiveColors?,
+    oneUi: PlayerOneUiColors?,
+    miuixBackdrop: top.yukonga.miuix.kmp.blur.Backdrop,
+    menuTint: Color,
+    spatialCoverRequested: Boolean,
+    spatialCoverState: SpatialCoverResolveState,
+    tiledChromeAlpha: Float,
+    tiledWallDragging: Boolean,
+    textHeight: Int,
+    onToggleSpatialCover: () -> Unit,
+    onMore: () -> Unit,
+) {
+    val immGeom = m.immGeom
+    val metadataSize = if (m.squareCardFullscreen && !m.landscape) 1f - .12f * m.e * (1f - m.p) else 1f
+    val measuredTextHeight = with(m.density) { if (textHeight > 0) textHeight.toDp() else (50.sp * metadataSize).toDp() }
+    val coverThemeDockLayout = if (m.usesStageDock) {
+        resolveCoverThemeDockLayout(
+            isLandscape = landscapeGeom != null,
+            dockCompact = m.coverflowMetrics?.dockCompact ?: m.tiledWallMetrics?.dockCompact ?: false,
+            showCardContainer = false,
+            glowProgress = appearance.glowProgress,
+            hasExpressive = expressive != null,
+            hasOneUi = oneUi != null,
+            playing = model.playbackRequested,
+        )
+    } else {
+        null
+    }
+    val dockMetaScale = coverThemeDockLayout?.let { it.titleSizeSp / 20f }
+    val dockHorizontalMargin = m.coverflowMetrics?.dockHorizontalMargin ?: m.tiledWallMetrics?.dockHorizontalMargin ?: 0.dp
+    val dockBottomPadding = m.coverflowMetrics?.dockBottomPadding ?: m.tiledWallMetrics?.dockBottomPadding ?: 0.dp
+    val dockIncludeVolume = m.coverflowMetrics?.includeVolumeInDock ?: m.tiledWallMetrics?.includeVolumeInDock ?: false
+    val dockMetaX = if (coverThemeDockLayout != null) {
+        m.effectiveLeftInset + dockHorizontalMargin + coverThemeDockLayout.horizontalPad
+    } else {
+        0.dp
+    }
+    val dockMetaH = if (coverThemeDockLayout != null) measuredTextHeight * (dockMetaScale ?: 1f) else 0.dp
+    val dockMetaY = if (coverThemeDockLayout != null) {
+        val dockBottom = m.h - m.effectiveBottomInset - dockBottomPadding
+        if (landscapeGeom != null) {
+            val row2H = maxOf(dockMetaH, coverThemeDockLayout.transportHeight)
+            dockBottom - coverThemeDockLayout.verticalPad - row2H + (row2H - dockMetaH) / 2f
+        } else {
+            val progressH = coverThemeDockLayout.sliderHeight + maxOf(coverThemeDockLayout.footerHeight, 24.dp)
+            val volumeHAndGap = if (dockIncludeVolume) coverThemeDockLayout.itemGap + coverThemeDockLayout.volumeHeight else 0.dp
+            dockBottom -
+                coverThemeDockLayout.verticalPad -
+                coverThemeDockLayout.actionHeight -
+                coverThemeDockLayout.itemGap -
+                volumeHAndGap -
+                coverThemeDockLayout.transportHeight -
+                coverThemeDockLayout.itemGap -
+                progressH -
+                coverThemeDockLayout.itemGap -
+                dockMetaH
+        }
+    } else {
+        0.dp
+    }
+    val dockMetaRowW = if (coverThemeDockLayout != null) {
+        val dockInnerW = (m.w - m.effectiveLeftInset - m.effectiveRightInset - dockHorizontalMargin * 2 - coverThemeDockLayout.horizontalPad * 2)
+            .coerceAtLeast(24.dp)
+        if (landscapeGeom != null) {
+            (dockInnerW - coverThemeDockLayout.transportWidth - coverThemeDockLayout.landscapeMetaRowGap).coerceAtLeast(24.dp)
+        } else {
+            dockInnerW
+        }
+    } else {
+        0.dp
+    }
         val compactX = m.w - (if (m.compactWindow) m.normalMargin + m.buttonSize else 68.dp)
         val compactY = m.smallY + (m.small - m.buttonSize) / 2
         val moreX: Dp
@@ -2686,69 +2997,6 @@ private fun FullPlayerMetadataAndActionsLayer(
                     .blur(m.shareChromeBlur + if (landscapeGeom != null) ((1f - moreVis) * 14f).dp else 0.dp),
             )
         }
-    }
-    m.miniTrackPreview?.let { preview ->
-        Box(Modifier.offset(miniTextX, miniTextY).width(textWidth).wrapContentHeight(Alignment.Top, unbounded = true)
-            .miniTrackIncomingLayer(m, preview)) {
-            Column(Modifier.fillMaxWidth().graphicsLayer {
-                transformOrigin = TransformOrigin(0f, 0f)
-                scaleX = textScale
-                scaleY = textScale
-            }) {
-                Text(preview.song.title, color = textColor, fontSize = 20.sp * metadataSize,
-                    lineHeight = 25.sp * metadataSize, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(preview.song.artist, color = artistColor, fontSize = 16.sp * metadataSize,
-                    lineHeight = 21.sp * metadataSize, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-        }
-    }
-
-    if (m.alpha > 0f && m.p > 0f && queueBlend < .01f && m.controlsVisibility > .001f) {
-        val menuAnchorX = if (landscapeGeom != null) {
-            landscapeGeom.rightPaneX
-        } else if (m.squareCardFullscreen) {
-            m.margin
-        } else {
-            m.coverX
-        }
-        val menuAnchorY = if (landscapeGeom != null) {
-            landscapeGeom.usableBottom - 46.dp
-        } else {
-            m.seekY - 50.dp
-        }
-        val menuMaxTop = if (landscapeGeom != null) landscapeGeom.usableTop else m.effectiveStatus + 8.dp
-        LyricOptionsMenu(
-            model,
-            miuixBackdrop,
-            menuTint,
-            menuAnchorX,
-            menuAnchorY,
-            m.w,
-            menuMaxTop,
-            Modifier
-                .graphicsLayer { this.alpha = m.alpha * m.p * m.controlsVisibility * m.shareChromeAlpha }
-                .blur(((1f - m.p + 1f - m.controlsVisibility) * 14f).dp + m.shareChromeBlur),
-            onLyricMenuExpanded,
-            onOpenLyricOffset = { lyricOffsetPanelOpen = true },
-        )
-        val singAnchorX = if (landscapeGeom != null) {
-            landscapeGeom.rightPaneX + landscapeGeom.rightPaneWidth - 44.dp
-        } else {
-            m.w - m.margin - 44.dp
-        }
-        AuraSingControl(
-            backdrop = miuixBackdrop,
-            monetTint = menuTint,
-            anchorX = singAnchorX,
-            anchorY = menuAnchorY,
-            topInset = menuMaxTop,
-            paneLeftX = menuAnchorX,
-            modifier = Modifier
-                .graphicsLayer { this.alpha = m.alpha * m.p * m.controlsVisibility * m.shareChromeAlpha }
-                .blur(((1f - m.p + 1f - m.controlsVisibility) * 14f).dp + m.shareChromeBlur),
-        )
-    }
-    LyricOffsetPanel(model, lyricOffsetPanelOpen) { lyricOffsetPanelOpen = false }
 }
 
 @Composable

@@ -162,4 +162,26 @@ class PlayerLayoutGeometryTest {
         // including the left edge; stopping at the right pane left a flat strip behind it.
         assertEquals(860f, landscapeImm.coverWidth.value, 0.001f)
     }
+    @Test fun chromeRevealGateMatchesAlphaBoundaryAndStaysStableBetweenFrames() {
+        for (e in listOf(-.1f, 0f, .05f, .12f)) {
+            assertFalse(playerChromeRevealVisible(e))
+            assertEquals(0f, playerChromeRevealAlpha(e), 0f)
+        }
+        assertTrue(playerChromeRevealVisible(.1201f))
+        assertTrue(playerChromeRevealVisible(.5f))
+        assertTrue(playerChromeRevealVisible(1f))
+        for (e in listOf(.12f, .34f, .5f, .75f, 1f)) {
+            assertEquals(playerChromeRevealAlpha(e) > 0f, playerChromeRevealVisible(e))
+        }
+        assertEquals((.5f - .12f) / .88f, playerChromeRevealAlpha(.5f), 1e-6f)
+        assertEquals(1f, playerChromeRevealAlpha(1f), 1e-6f)
+        assertEquals(1f, playerChromeRevealAlpha(1.2f), 0f)
+    }
+
+    @Test fun morphBackgroundVisibilityOnlySwitchesAtCollapsedAnchor() {
+        assertFalse(playerMorphBackgroundVisible(0f))
+        assertFalse(playerMorphBackgroundVisible(-.2f))
+        for (e in listOf(.001f, .12f, .34f, 1f)) assertTrue(playerMorphBackgroundVisible(e))
+    }
+
 }
