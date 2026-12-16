@@ -11,6 +11,7 @@ import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.text.SpannableString
 import android.text.Spanned
 import android.text.style.ForegroundColorSpan
@@ -39,10 +40,12 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 internal object WidgetUpdateCoordinator {
+    private const val STARTUP_LYRIC_SETTLE_MS = 2000L
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val updateSignals = Channel<Context>(Channel.CONFLATED)
     private val lyricUpdateSignals = Channel<Context>(Channel.CONFLATED)
@@ -54,6 +57,9 @@ internal object WidgetUpdateCoordinator {
     private val lyricBackgroundCache = object : LruCache<String, Bitmap>(3) {}
     private val lyricSignatures = HashMap<Int, String>()
     @Volatile private var lyricColors: WidgetThemeColors? = null
+    @Volatile private var lyricWidgetsPresent: Boolean? = null
+    /** 冷启动首帧阶段先不重建歌词组件整块背景，等启动稳定后再刷新，避免与启动动画争抢资源。 */
+    @Volatile private var lyricStartupDeferUntilMs: Long = 0L
 
     private data class PlayerProviderSpec(
         val cls: Class<*>,
@@ -76,6 +82,8 @@ internal object WidgetUpdateCoordinator {
         }
         scope.launch {
             for (ctx in lyricUpdateSignals) {
+                val waitMs = lyricStartupDeferUntilMs - SystemClock.elapsedRealtime()
+                if (waitMs > 0L) delay(waitMs)
                 val full = lyricFullPending.getAndSet(false)
                 runCatching { performLyricUpdate(ctx.applicationContext, full) }
             }
@@ -86,8 +94,21 @@ internal object WidgetUpdateCoordinator {
         ComponentName(context, AuraLyricWidgetProvider::class.java)
 
     fun hasLyricWidgets(context: Context): Boolean {
-        val manager = AppWidgetManager.getInstance(context) ?: return false
-        return manager.getAppWidgetIds(lyricComponent(context)).isNotEmpty()
+        val manager = AppWidgetManager.getInstance(context) ?: run {
+            lyricWidgetsPresent = false
+            return false
+        }
+        val present = manager.getAppWidgetIds(lyricComponent(context)).isNotEmpty()
+        lyricWidgetsPresent = present
+        return present
+    }
+
+    /** 最近一次组件存在性查询结果；null 表示尚未查询或刚发生组件增删。 */
+    fun cachedLyricWidgets(): Boolean? = lyricWidgetsPresent
+
+    /** 组件新增/删除广播后让缓存失效，下次同步会重新在后台查询。 */
+    fun invalidateLyricWidgets() {
+        lyricWidgetsPresent = null
     }
 
     fun hasActiveWidgets(context: Context): Boolean {
@@ -98,6 +119,32 @@ internal object WidgetUpdateCoordinator {
         }
         return playerProviderSpecs.any { spec ->
             manager.getAppWidgetIds(ComponentName(context, spec.cls)).isNotEmpty()
+        }
+    }
+
+    /**
+     * 由冷启动的前台 Activity 在首帧前调用：把歌词组件整块刷新挪到启动帧之后。
+     * 只在真正展示界面时延后；桌面组件添加/操作广播不调用它，因此组件即时刷新不受影响。
+     */
+    fun deferLyricUpdateForStartup() {
+        lyricStartupDeferUntilMs = SystemClock.elapsedRealtime() + STARTUP_LYRIC_SETTLE_MS
+    }
+
+    /**
+     * 冷启动/配置变化时在 IO 线程检测组件是否存在并触发刷新，避免应用启动主线程上连续调用
+     * AppWidgetManager.getAppWidgetIds binder 阻塞首帧。
+     *
+     * 冷启动时 [includeLyric] 默认为 false：歌词组件由 PlaybackService 的
+     * LyricWidgetController 在服务启动后统一驱动，这里不再抢先做一次无播放态的整块
+     * full 更新，避免与首帧争抢资源并产生重复渲染。配置变化仍保留完整刷新。
+     */
+    fun requestStartupUpdate(context: Context, includeLyric: Boolean = false) {
+        val appContext = context.applicationContext
+        scope.launch {
+            if (runCatching { hasActiveWidgets(appContext) }.getOrDefault(false)) {
+                requestUpdate(appContext)
+                if (includeLyric) requestLyricUpdate(appContext, full = true)
+            }
         }
     }
 

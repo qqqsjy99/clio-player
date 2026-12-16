@@ -24,7 +24,10 @@ class MainActivity : ComponentActivity() {
             layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
         }
         mediaPlayerRequest = savedInstanceState?.getInt("mediaPlayerRequest", 0) ?: 0
-        if (savedInstanceState == null) acceptMediaIntent(intent)
+        if (savedInstanceState == null) {
+            btm.m.auraplayer.widget.WidgetUpdateCoordinator.deferLyricUpdateForStartup()
+            acceptMediaIntent(intent)
+        }
         setContent { AuraRoot(model) }
     }
     override fun onNewIntent(intent: Intent) {

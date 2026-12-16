@@ -83,18 +83,12 @@ class AuraApplication : Application(), SingletonImageLoader.Factory {
         statusLyric = btm.m.auraplayer.playback.StatusBarLyricSettings(this)
         cutoutRingController = btm.m.auraplayer.ui.CutoutRingOverlayController(this, cutoutRing)
         btm.m.auraplayer.download.MusicDownloads.resume(this)
-        if (btm.m.auraplayer.widget.WidgetUpdateCoordinator.hasActiveWidgets(this)) {
-            btm.m.auraplayer.widget.WidgetUpdateCoordinator.requestUpdate(this)
-            btm.m.auraplayer.widget.WidgetUpdateCoordinator.requestLyricUpdate(this, full = true)
-        }
+        btm.m.auraplayer.widget.WidgetUpdateCoordinator.requestStartupUpdate(this)
     }
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         cutoutRingController.onConfigurationChanged()
-        if (btm.m.auraplayer.widget.WidgetUpdateCoordinator.hasActiveWidgets(this)) {
-            btm.m.auraplayer.widget.WidgetUpdateCoordinator.requestUpdate(this)
-            btm.m.auraplayer.widget.WidgetUpdateCoordinator.requestLyricUpdate(this, full = true)
-        }
+        btm.m.auraplayer.widget.WidgetUpdateCoordinator.requestStartupUpdate(this, includeLyric = true)
     }
     override fun newImageLoader(context: Context): ImageLoader = ImageLoader.Builder(context)
         .components {

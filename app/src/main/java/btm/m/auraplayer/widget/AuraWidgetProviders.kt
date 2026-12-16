@@ -28,6 +28,7 @@ open class BaseAuraWidgetProvider : AppWidgetProvider() {
 
     override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
         super.onUpdate(context, appWidgetManager, appWidgetIds)
+        WidgetUpdateCoordinator.invalidateLyricWidgets()
         WidgetUpdateCoordinator.requestUpdate(context)
         WidgetUpdateCoordinator.requestLyricUpdate(context, full = true)
         PlaybackService.activeInstance?.onLyricWidgetsChanged()
@@ -35,6 +36,7 @@ open class BaseAuraWidgetProvider : AppWidgetProvider() {
 
     override fun onDeleted(context: Context, appWidgetIds: IntArray) {
         super.onDeleted(context, appWidgetIds)
+        WidgetUpdateCoordinator.invalidateLyricWidgets()
         WidgetUpdateCoordinator.requestLyricUpdate(context, full = true)
         PlaybackService.activeInstance?.onLyricWidgetsChanged()
     }
@@ -42,7 +44,8 @@ open class BaseAuraWidgetProvider : AppWidgetProvider() {
     override fun onDisabled(context: Context) {
         super.onDisabled(context)
         // 只有最后一个歌词组件也没了才释放歌词大图缓存；其它类型组件被删不影响。
-        if (!WidgetUpdateCoordinator.hasLyricWidgets(context)) {
+        val hasLyricWidgets = WidgetUpdateCoordinator.hasLyricWidgets(context)
+        if (!hasLyricWidgets) {
             WidgetUpdateCoordinator.releaseLyricResources()
         }
         PlaybackService.activeInstance?.onLyricWidgetsChanged()

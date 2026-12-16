@@ -13,10 +13,22 @@ import btm.m.auraplayer.lyrics.lyricClockMs
 import btm.m.auraplayer.playback.toPlaybackSong
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/**
+ * 组件存在性只在首次同步、组件增删广播或兜底复核时查询；
+ * 普通播放事件命中已确认的缓存值，不再在主线程发起 AppWidgetManager binder。
+ */
+internal fun shouldReuseCachedLyricWidgetPresence(
+    forceFull: Boolean,
+    presenceQueried: Boolean,
+    cachedPresent: Boolean?,
+): Boolean = !forceFull && presenceQueried && cachedPresent != null
 
 /**
  * 桌面逐字歌词小组件的播放侧驱动：
@@ -52,8 +64,11 @@ internal class LyricWidgetController(
     private var generation = 0L
     private var lookupJob: Job? = null
     private var tickerJob: Job? = null
-    /** 组件存在性在主线程只低频复核，字词推进不反复走 AppWidgetManager binder。 */
+    /** 组件存在性缓存；播放事件只读缓存，首次/宿组件增删时才回到 IO 线程查询 binder。 */
     @Volatile private var widgetsPresent = false
+    private var presenceQueried = false
+    private var presenceJob: Job? = null
+    private var pendingForceFull = false
 
     private val offsetListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         val song = currentSong ?: return@OnSharedPreferenceChangeListener
@@ -86,8 +101,34 @@ internal class LyricWidgetController(
     }
 
     fun sync(forceFull: Boolean = false) {
-        widgetsPresent = WidgetUpdateCoordinator.hasLyricWidgets(context)
-        if (!widgetsPresent) {
+        val cached = WidgetUpdateCoordinator.cachedLyricWidgets()
+        if (shouldReuseCachedLyricWidgetPresence(forceFull, presenceQueried, cached)) {
+            applyPresence(cached!!, forceFull = false)
+            return
+        }
+        if (forceFull) pendingForceFull = true
+        if (presenceJob?.isActive == true) return
+        presenceJob = scope.launch {
+            try {
+                val present = withContext(Dispatchers.IO) {
+                    // 歌词偏移 prefs 首次加载也可能读磁盘，放到 IO 后再回到主线程应用。
+                    offsetPreferences.effectiveMs(null)
+                    runCatching { WidgetUpdateCoordinator.hasLyricWidgets(context) }.getOrDefault(false)
+                }
+                val full = pendingForceFull
+                pendingForceFull = false
+                presenceJob = null
+                presenceQueried = true
+                applyPresence(present, full)
+            } finally {
+                if (presenceJob === coroutineContext[Job]) presenceJob = null
+            }
+        }
+    }
+
+    private fun applyPresence(present: Boolean, forceFull: Boolean) {
+        widgetsPresent = present
+        if (!present) {
             stopAll()
             return
         }
@@ -116,6 +157,9 @@ internal class LyricWidgetController(
 
     fun release() {
         offsetPreferences.unobserve(offsetListener)
+        presenceJob?.cancel()
+        presenceJob = null
+        pendingForceFull = false
         stopAll()
     }
 
@@ -177,7 +221,9 @@ internal class LyricWidgetController(
                 // 10 秒兜底复核一次；新增/删除组件本来就会经广播立即触发 onWidgetsChanged。
                 val now = SystemClock.elapsedRealtime()
                 if (now - lastPresenceCheck >= 10_000L) {
-                    widgetsPresent = WidgetUpdateCoordinator.hasLyricWidgets(context)
+                    widgetsPresent = withContext(Dispatchers.IO) {
+                        runCatching { WidgetUpdateCoordinator.hasLyricWidgets(context) }.getOrDefault(false)
+                    }
                     lastPresenceCheck = now
                 }
                 if (!widgetsPresent) {
