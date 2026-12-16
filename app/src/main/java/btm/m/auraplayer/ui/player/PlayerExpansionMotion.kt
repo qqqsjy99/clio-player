@@ -91,8 +91,59 @@ internal fun playerCollapseSpring(start: Float, releaseVelocity: Float): FloatAn
     }
 }
 
+internal enum class PlayerBackAction {
+    /** 播放器未处于需要拦截返回的状态，放行给底层页面或系统。 */
+    PASS_THROUGH,
+    /** 仅收起歌词/队列二级视图，保持播放页展开。 */
+    CLOSE_COMPACT,
+    /** 播放页正在收起途中，消费本次返回以防穿透退出且不打断当前收起动画。 */
+    CONSUME_COLLAPSING,
+    /** 打断当前展开/拖拽状态并平滑收起播放页。 */
+    COLLAPSE_PLAYER,
+}
+
+internal fun shouldPlayerInterceptBack(
+    open: Boolean,
+    dragging: Boolean,
+    destination: Boolean?,
+    lyricMenuOpen: Boolean,
+    actionsBusy: Boolean,
+    shareOpening: Boolean,
+): Boolean = (open || dragging || destination == true) && !lyricMenuOpen && !actionsBusy && !shareOpening
+
+internal fun resolvePlayerBackAction(
+    open: Boolean,
+    dragging: Boolean,
+    destination: Boolean?,
+    compactOpen: Boolean,
+    lyricMenuOpen: Boolean,
+    actionsBusy: Boolean,
+    shareOpening: Boolean,
+): PlayerBackAction {
+    if (!shouldPlayerInterceptBack(open, dragging, destination, lyricMenuOpen, actionsBusy, shareOpening)) {
+        return PlayerBackAction.PASS_THROUGH
+    }
+    if (compactOpen && open && !dragging && destination == null) {
+        return PlayerBackAction.CLOSE_COMPACT
+    }
+    if (!dragging && destination == false) {
+        return PlayerBackAction.CONSUME_COLLAPSING
+    }
+    return PlayerBackAction.COLLAPSE_PLAYER
+}
+
+internal fun shouldSettleForOpenChange(
+    open: Boolean,
+    position: Float,
+    destination: Boolean?,
+): Boolean = destination != open && position != (if (open) 1f else 0f)
+
 @Stable
-internal class PlayerExpansionMotion(private val scope: CoroutineScope, open: Boolean) {
+internal class PlayerExpansionMotion(
+    private val scope: CoroutineScope,
+    open: Boolean,
+    private val animatorsEnabled: () -> Boolean = { ValueAnimator.areAnimatorsEnabled() },
+) {
     var position by mutableFloatStateOf(if (open) 1f else 0f)
         private set
     val progress by derivedStateOf { position.coerceIn(0f, 1f) }
@@ -116,7 +167,15 @@ internal class PlayerExpansionMotion(private val scope: CoroutineScope, open: Bo
         position = playerDragProgress(position, deltaY, travel)
     }
 
-    fun endDrag(velocityY: Float, distanceY: Float, density: Float, height: Float, released: Boolean, onFinish: (Boolean) -> Unit) {
+    fun endDrag(
+        velocityY: Float,
+        distanceY: Float,
+        density: Float,
+        height: Float,
+        released: Boolean,
+        onTarget: (Boolean) -> Unit = {},
+        onFinish: (Boolean) -> Unit,
+    ) {
         if (!dragging) return
         val target = if (released) {
             playerDragOpens(anchorOpen, progress, travel / density, height, velocityY / density, distanceY / density)
@@ -125,6 +184,7 @@ internal class PlayerExpansionMotion(private val scope: CoroutineScope, open: Bo
         val spec = if (released && !target) playerCollapseSpring(position, releaseVelocity)
         else playerSwipeSpring()
         settle(target, spec, releaseVelocity) { onFinish(target) }
+        onTarget(target)
     }
 
     fun snapTo(progress: Float) {
@@ -143,7 +203,7 @@ internal class PlayerExpansionMotion(private val scope: CoroutineScope, open: Bo
         val target = if (open) 1f else 0f
         destination = open
         return scope.launch(start = CoroutineStart.LAZY) {
-            if (ValueAnimator.areAnimatorsEnabled() && (position != target || initialVelocity != 0f)) {
+            if (animatorsEnabled() && (position != target || initialVelocity != 0f)) {
                 animate(position, target, initialVelocity, spec) { value, speed ->
                     position = value
                     velocity = speed

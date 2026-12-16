@@ -170,7 +170,9 @@ internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, song: Song?,
     val compactOpen = lyricsOpen || queueOpen
     val lyricProgress = remember { Animatable(if (compactOpen) 1f else 0f) }
     val queueBlend = remember { Animatable(if (queueOpen) 1f else 0f) }
-    var predictiveBack by remember { mutableStateOf(false) }
+    var predictiveBackDepth by remember { mutableIntStateOf(0) }
+    val predictiveBack = predictiveBackDepth > 0
+    val latestOpen by rememberUpdatedState(open)
     var lyricMenuOpen by remember { mutableStateOf(false) }
     var actionsOpen by remember { mutableStateOf(false) }
     var actionsBusy by remember { mutableStateOf(false) }
@@ -184,7 +186,7 @@ internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, song: Song?,
     val onQueueToggle = remember { { queueOpen = !queueOpen; lyricsOpen = false } }
     val onMoreActions = remember { { actionsOpen = true } }
     LaunchedEffect(open) {
-        if (expansion.position != (if (open) 1f else 0f)) {
+        if (shouldSettleForOpenChange(open, expansion.position, expansion.destination)) {
             expansion.settle(open, spring(.88f, 300f, visibilityThreshold = .0005f))
         }
     }
@@ -200,32 +202,108 @@ internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, song: Song?,
             queueOpen = false
         }
     }
-    fun back() {
-        if (compactOpen) { lyricsOpen = false; queueOpen = false }
-        else onOpenChange(false)
+    val playerBackEnabled = shouldPlayerInterceptBack(
+        open = open,
+        dragging = expansion.dragging,
+        destination = expansion.destination,
+        lyricMenuOpen = lyricMenuOpen,
+        actionsBusy = actionsBusy,
+        shareOpening = shareOpening,
+    )
+    fun collapseFromBack() {
+        val needsImmediateSettle = !open || expansion.dragging || expansion.destination == true
+        onOpenChange(false)
+        if (needsImmediateSettle) {
+            if (expansion.position != 0f || expansion.dragging || expansion.destination != null) {
+                expansion.settle(false, spring(.88f, 300f, visibilityThreshold = .0005f)) {
+                    capsuleMotion?.holdForPlayer(false)
+                }
+            } else {
+                capsuleMotion?.holdForPlayer(false)
+            }
+        }
     }
-    BackHandler(open && !model.settings.value.predictive && !lyricMenuOpen && !actionsBusy && !shareOpening) { back() }
-    PredictiveBackHandler(enabled = open && model.settings.value.predictive && !lyricMenuOpen && !actionsBusy && !shareOpening && !expansion.dragging && expansion.destination == null) { events ->
-        val secondary = compactOpen
-        val start = if (secondary) lyricProgress.value else expansion.progress
-        predictiveBack = true
+    fun back() {
+        when (
+            resolvePlayerBackAction(
+                open = open,
+                dragging = expansion.dragging,
+                destination = expansion.destination,
+                compactOpen = compactOpen,
+                lyricMenuOpen = lyricMenuOpen,
+                actionsBusy = actionsBusy,
+                shareOpening = shareOpening,
+            )
+        ) {
+            PlayerBackAction.CLOSE_COMPACT -> {
+                lyricsOpen = false
+                queueOpen = false
+            }
+            PlayerBackAction.COLLAPSE_PLAYER -> collapseFromBack()
+            PlayerBackAction.CONSUME_COLLAPSING, PlayerBackAction.PASS_THROUGH -> Unit
+        }
+    }
+    BackHandler(playerBackEnabled && !model.settings.value.predictive) { back() }
+    PredictiveBackHandler(enabled = playerBackEnabled && model.settings.value.predictive) { events ->
+        val action = resolvePlayerBackAction(
+            open = open,
+            dragging = expansion.dragging,
+            destination = expansion.destination,
+            compactOpen = compactOpen,
+            lyricMenuOpen = lyricMenuOpen,
+            actionsBusy = actionsBusy,
+            shareOpening = shareOpening,
+        )
+        if (action == PlayerBackAction.PASS_THROUGH || action == PlayerBackAction.CONSUME_COLLAPSING) {
+            try {
+                events.collect { }
+            } catch (_: CancellationException) {
+            }
+            return@PredictiveBackHandler
+        }
+        val secondary = action == PlayerBackAction.CLOSE_COMPACT
+        val restoreOpenOnCancel = open || expansion.destination == true
+        var gestureStart: Float? = null
+        var committed = false
+        predictiveBackDepth++
         try {
             events.collect { event ->
+                val start = gestureStart ?: (if (secondary) lyricProgress.value else expansion.progress).also {
+                    gestureStart = it
+                }
                 val progress = start * (1f - event.progress.coerceIn(0f, model.settings.value.maxBackProgress))
                 if (secondary) lyricProgress.snapTo(progress) else expansion.snapTo(progress)
             }
+            committed = true
             val exitSpec = tween<Float>(220, easing = FastOutSlowInEasing)
             if (secondary) {
                 lyricProgress.animateTo(0f, exitSpec)
                 lyricsOpen = false
                 queueOpen = false
             } else {
-                expansion.settle(false, exitSpec, onFinish = { onOpenChange(false) }).join()
+                expansion.settle(false, exitSpec) {
+                    onOpenChange(false)
+                    capsuleMotion?.holdForPlayer(false)
+                }.join()
             }
-        } catch (cancel: CancellationException) {
-            if (secondary) scope.launch { lyricProgress.animateTo(1f, spring(.88f, 320f)) }
-            else expansion.settle(true, spring(.88f, 320f))
-        } finally { predictiveBack = false }
+        } catch (_: CancellationException) {
+            if (!committed) {
+                if (secondary) {
+                    scope.launch { lyricProgress.animateTo(1f, spring(.88f, 320f)) }
+                } else if (restoreOpenOnCancel) {
+                    expansion.settle(true, spring(.88f, 320f)) {
+                        onOpenChange(true)
+                    }
+                } else {
+                    expansion.settle(false, spring(.88f, 320f)) {
+                        onOpenChange(false)
+                        capsuleMotion?.holdForPlayer(false)
+                    }
+                }
+            }
+        } finally {
+            predictiveBackDepth = (predictiveBackDepth - 1).coerceAtLeast(0)
+        }
     }
     val dark = MiuixTheme.colorScheme.surface.luminance() < .5f
     val miniColor = if (dark) Color.White else Color.Black
@@ -521,8 +599,15 @@ internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, song: Song?,
                 },
                 onEnd = { axis, released, velocityY, distanceY ->
                     if (axis == PlayerDragAxis.EXPANSION) {
-                        expansion.endDrag(velocityY, distanceY, densityScale, screenHeight.value, released) { opened ->
-                            if (opened != open) onOpenChange(opened)
+                        expansion.endDrag(
+                            velocityY, distanceY, densityScale, screenHeight.value, released,
+                            onTarget = { opened ->
+                                // 上滑松手判定为展开时立即同步 open，消除回弹归位期 (~800ms) 的返回拦截真空；
+                                // 此时 destination 已为 true，LaunchedEffect(open) 不会打断 playerSwipeSpring。
+                                if (opened && !latestOpen) onOpenChange(true)
+                            },
+                        ) { opened ->
+                            if (!opened || opened != latestOpen) onOpenChange(opened)
                             if (!opened) capsuleMotion?.holdForPlayer(false)
                         }
                     } else {

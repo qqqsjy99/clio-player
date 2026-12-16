@@ -1,9 +1,27 @@
 package btm.m.auraplayer.ui.player
 
+import androidx.compose.animation.core.spring
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Runnable
 import org.junit.Assert.*
 import org.junit.Test
+import kotlin.coroutines.CoroutineContext
 
 class PlayerExpansionMotionTest {
+    private class ManualDispatcher : CoroutineDispatcher() {
+        private val queue = ArrayDeque<Runnable>()
+
+        override fun dispatch(context: CoroutineContext, block: Runnable) {
+            queue.addLast(block)
+        }
+
+        fun runPending() {
+            while (queue.isNotEmpty()) {
+                queue.removeFirst().run()
+            }
+        }
+    }
     private fun opens(anchorOpen: Boolean, distance: Float, velocity: Float, height: Float = 800f): Boolean {
         val travel = height - 100f
         val progress = distance / travel
@@ -105,5 +123,151 @@ class PlayerExpansionMotionTest {
             assertTrue(candidate[newSecond] < baseline[oldSecond])
             assertTrue(adjusted.getDurationNanos(start, 0f, releaseVelocity) < original.getDurationNanos(start, 0f, releaseVelocity))
         }
+    }
+
+    @Test fun backInterceptionCoversEveryOpenAndOpeningWindowWithoutBlockingRestingMiniPlayer() {
+        // 静止迷你播放器及短上滑取消回弹期必须放行，不能拦截正常返回/退出。
+        assertFalse(shouldPlayerInterceptBack(open = false, dragging = false, destination = null, lyricMenuOpen = false, actionsBusy = false, shareOpening = false))
+        assertFalse(shouldPlayerInterceptBack(open = false, dragging = false, destination = false, lyricMenuOpen = false, actionsBusy = false, shareOpening = false))
+
+        // 点击展开瞬间、展开动画中、上滑拖拽中、上滑松手向展开态归位途中、完全展开、以及 open 仍为 true 的收起途中都必须拦截。
+        assertTrue(shouldPlayerInterceptBack(open = true, dragging = false, destination = null, lyricMenuOpen = false, actionsBusy = false, shareOpening = false))
+        assertTrue(shouldPlayerInterceptBack(open = true, dragging = false, destination = true, lyricMenuOpen = false, actionsBusy = false, shareOpening = false))
+        assertTrue(shouldPlayerInterceptBack(open = false, dragging = true, destination = null, lyricMenuOpen = false, actionsBusy = false, shareOpening = false))
+        assertTrue(shouldPlayerInterceptBack(open = false, dragging = false, destination = true, lyricMenuOpen = false, actionsBusy = false, shareOpening = false))
+        assertTrue(shouldPlayerInterceptBack(open = true, dragging = false, destination = false, lyricMenuOpen = false, actionsBusy = false, shareOpening = false))
+
+        // 浮层菜单/更多面板/分享过渡期间放行给对应浮层处理器。
+        assertFalse(shouldPlayerInterceptBack(open = true, dragging = false, destination = null, lyricMenuOpen = true, actionsBusy = false, shareOpening = false))
+        assertFalse(shouldPlayerInterceptBack(open = true, dragging = false, destination = null, lyricMenuOpen = false, actionsBusy = true, shareOpening = false))
+        assertFalse(shouldPlayerInterceptBack(open = true, dragging = false, destination = null, lyricMenuOpen = false, actionsBusy = false, shareOpening = true))
+    }
+
+    @Test fun resolveBackActionMatchesOpeningCompactAndCollapsingStates() {
+        assertEquals(
+            PlayerBackAction.PASS_THROUGH,
+            resolvePlayerBackAction(open = false, dragging = false, destination = null, compactOpen = false, lyricMenuOpen = false, actionsBusy = false, shareOpening = false),
+        )
+        // 展开动画途中或拖拽途中按返回直接收起播放页，不滞留在展开态。
+        assertEquals(
+            PlayerBackAction.COLLAPSE_PLAYER,
+            resolvePlayerBackAction(open = true, dragging = false, destination = true, compactOpen = false, lyricMenuOpen = false, actionsBusy = false, shareOpening = false),
+        )
+        assertEquals(
+            PlayerBackAction.COLLAPSE_PLAYER,
+            resolvePlayerBackAction(open = true, dragging = false, destination = true, compactOpen = true, lyricMenuOpen = false, actionsBusy = false, shareOpening = false),
+        )
+        assertEquals(
+            PlayerBackAction.COLLAPSE_PLAYER,
+            resolvePlayerBackAction(open = false, dragging = true, destination = null, compactOpen = true, lyricMenuOpen = false, actionsBusy = false, shareOpening = false),
+        )
+        assertEquals(
+            PlayerBackAction.COLLAPSE_PLAYER,
+            resolvePlayerBackAction(open = false, dragging = false, destination = true, compactOpen = false, lyricMenuOpen = false, actionsBusy = false, shareOpening = false),
+        )
+        // 完全展开在歌词/队列页时，优先关闭二级视图。
+        assertEquals(
+            PlayerBackAction.CLOSE_COMPACT,
+            resolvePlayerBackAction(open = true, dragging = false, destination = null, compactOpen = true, lyricMenuOpen = false, actionsBusy = false, shareOpening = false),
+        )
+        // 正在收起动画途中且 open 尚未归零时，消费返回防穿透退出且不反弹。
+        assertEquals(
+            PlayerBackAction.CONSUME_COLLAPSING,
+            resolvePlayerBackAction(open = true, dragging = false, destination = false, compactOpen = false, lyricMenuOpen = false, actionsBusy = false, shareOpening = false),
+        )
+    }
+
+    @Test fun openChangeSettleDoesNotClobberActiveSwipeExpandSpring() {
+        // 点击迷你播放器展开：尚无目标动画，需要启动展开动画。
+        assertTrue(shouldSettleForOpenChange(open = true, position = 0f, destination = null))
+        // 上滑松手已以 playerSwipeSpring 启动 destination=true，随后同步 open=true 时绝不能覆盖原弹簧。
+        assertFalse(shouldSettleForOpenChange(open = true, position = 0.45f, destination = true))
+        // 展开途中按返回触发 open=false：destination 与 open 相反，必须打断展开并收起。
+        assertTrue(shouldSettleForOpenChange(open = false, position = 0.45f, destination = true))
+        // 已归位到目标端点时无需重启动画。
+        assertFalse(shouldSettleForOpenChange(open = true, position = 1f, destination = null))
+        assertFalse(shouldSettleForOpenChange(open = false, position = 0f, destination = null))
+    }
+
+    @Test fun swipeUpCommitReportsTargetSynchronouslyAndImmediateBackCancelsPendingOpen() {
+        val dispatcher = ManualDispatcher()
+        val motion = PlayerExpansionMotion(CoroutineScope(dispatcher), open = false, animatorsEnabled = { false })
+        var openState = false
+        val finishedTargets = mutableListOf<Boolean>()
+
+        // 模拟上滑展开达到阈值并松手。
+        motion.beginDrag(open = false, travelPx = 700f)
+        assertTrue(motion.dragging)
+        assertTrue(shouldPlayerInterceptBack(openState, motion.dragging, motion.destination, false, false, false))
+        motion.dragBy(-240f)
+        motion.endDrag(
+            velocityY = -1600f,
+            distanceY = -240f,
+            density = 1f,
+            height = 800f,
+            released = true,
+            onTarget = { opened ->
+                if (opened && !openState) openState = true
+            },
+            onFinish = { opened ->
+                finishedTargets += opened
+                openState = opened
+            },
+        )
+
+        // 松手瞬间即同步 open=true 且 destination=true，LaunchedEffect 不会覆盖 playerSwipeSpring。
+        assertTrue(openState)
+        assertFalse(motion.dragging)
+        assertEquals(true, motion.destination)
+        assertFalse(shouldSettleForOpenChange(openState, motion.position, motion.destination))
+        assertTrue(shouldPlayerInterceptBack(openState, motion.dragging, motion.destination, false, false, false))
+
+        // 模拟在弹簧归位结束前立刻按返回：立即反向收起，且原本的 onFinish(true) 被取消。
+        var collapseFinished = false
+        openState = false
+        motion.settle(false, spring(.88f, 300f, visibilityThreshold = .0005f)) {
+            collapseFinished = true
+        }
+        assertEquals(false, motion.destination)
+        dispatcher.runPending()
+
+        assertTrue(collapseFinished)
+        assertTrue(finishedTargets.isEmpty())
+        assertFalse(openState)
+        assertEquals(0f, motion.position, 0f)
+        assertNull(motion.destination)
+    }
+
+    @Test fun backDuringActiveUpwardDragPreventsReleaseFromReopeningPlayer() {
+        val dispatcher = ManualDispatcher()
+        val motion = PlayerExpansionMotion(CoroutineScope(dispatcher), open = false, animatorsEnabled = { false })
+        var openState = false
+        var endDragCalled = false
+
+        motion.beginDrag(open = false, travelPx = 700f)
+        motion.dragBy(-260f)
+        assertTrue(motion.dragging)
+
+        // 拖拽未松手时触发系统返回：打断拖拽并收起。
+        motion.settle(false, spring(.88f, 300f, visibilityThreshold = .0005f))
+        assertFalse(motion.dragging)
+        assertEquals(false, motion.destination)
+
+        // 手指随后抬起调用 endDrag，必须被安全忽略，不能重新打开播放页。
+        motion.endDrag(
+            velocityY = -1800f,
+            distanceY = -260f,
+            density = 1f,
+            height = 800f,
+            released = true,
+            onTarget = { endDragCalled = true; openState = it },
+            onFinish = { endDragCalled = true; openState = it },
+        )
+        dispatcher.runPending()
+
+        assertFalse(endDragCalled)
+        assertFalse(openState)
+        assertEquals(0f, motion.position, 0f)
+        assertNull(motion.destination)
     }
 }
