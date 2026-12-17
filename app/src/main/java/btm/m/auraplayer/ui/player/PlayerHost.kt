@@ -116,6 +116,10 @@ internal fun playerChromeRevealAlpha(expansion: Float): Float =
 /** Background layer mounts only once the morph leaves the collapsed anchor. */
 internal fun playerMorphBackgroundVisible(expansion: Float): Boolean = expansion > 0f
 
+/** Starts the hidden background prewarm exactly once while the player is still mini. */
+internal fun shouldPreparePlayerBackground(canPrepare: Boolean, prepared: Boolean): Boolean =
+    canPrepare && !prepared
+
 @Immutable
 internal data class PlayerSurfaceStyle(
     val isDark: Boolean = true,
@@ -540,8 +544,13 @@ internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, song: Song?,
     val canPrepareBackground = foreground && !open
     var prepareBackground by remember { mutableStateOf(false) }
     LaunchedEffect(canPrepareBackground) {
-        if (canPrepareBackground && !prepareBackground) {
-            delay(300)
+        if (shouldPreparePlayerBackground(canPrepareBackground, prepareBackground)) {
+            // Build the hidden artwork/shader tree after the first settled home frame.
+            // A fixed 300 ms delay could overlap a cold-start tap on the mini player,
+            // making the first expansion frame pay RuntimeShader/RenderEffect setup.
+            // Keeping this to one frame preserves the initial home frame while moving
+            // that one-time work out of the interactive morph.
+            withFrameNanos { }
             prepareBackground = true
         }
     }
