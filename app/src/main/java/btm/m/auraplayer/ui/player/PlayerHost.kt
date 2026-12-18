@@ -543,6 +543,12 @@ internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, song: Song?,
     val spatialTilt = rememberSpatialGyroTilt(enabled = spatialActive)
     val canPrepareBackground = foreground && !open
     var prepareBackground by remember { mutableStateOf(false) }
+    // A resumed activity can keep this composition alive while the system purges its
+    // GPU textures and shader caches. Drop the hidden tree on pause so the next resume
+    // gets one fresh prewarm before the player can be expanded.
+    LaunchedEffect(foreground) {
+        if (!foreground) prepareBackground = false
+    }
     LaunchedEffect(canPrepareBackground) {
         if (shouldPreparePlayerBackground(canPrepareBackground, prepareBackground)) {
             // Build the hidden artwork/shader tree after the first settled home frame.
