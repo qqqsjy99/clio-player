@@ -1,8 +1,85 @@
 # perf-p1-1039 复现证据
 
-> 最新一轮（`4a392b3`，针对 Owner 覆盖安装 d2b8c14 后“第一次还会卡一下”）见下方「最新一轮：4a392b3」；其后为 d2b8c14、b81bf35、7291182 与 06044cf 的历史记录。
+> 最新一轮（`ce4459a`，item 72 快速上滑 fling 展开过渡动画丢失修复）见下方「最新一轮：ce4459a」；其后为 4a392b3、d2b8c14、b81bf35、7291182 与 06044cf 的历史记录。
 
-## 最新一轮：4a392b3（装后首开 RenderThread shader 根因确认 + 补齐展开场景 Baseline Profile）
+## 最新一轮：ce4459a（快速上滑 fling 展开过渡动画丢失修复，item 72）
+
+> Owner 反馈原话：「上滑小播放底栏回归上位时滑动过快会导致这个过渡动画丢失的问题，会直接闪上来，慢滑就不会」。仅使用 Orca 模拟器 `clio_plk110`（`emulator-5554`）；未 push 仓库、未创建 Release。修复提交 `ce4459a`（分支 `perf/p1-queue-search-scan-lyrics`）。
+
+### 1. 复现与根因确认（先取证后改代码）
+
+在 4a392b3 源码上临时加入 `Clio72` logcat 探针（仅本地验证，未提交，最终源码已还原并从 APK dex 确认无 `Clio72` 字符串）确认快滑/慢滑路径：
+
+- 点击展开、慢滑、快滑、冷/热启动、短滑取消、下滑收起均未出现 `anim SKIPPED`、动画被取消或重复 `settle`；`endDrag` 目标判定与既有测试一致。快滑 fling 命中 `playerDragOpens` 的 `velocity >= 1000f` 分支，`releaseVelocity = (-velocityY / travel).coerceIn(-3.4f, 3.4f)` 取到接近上限 `3.4/s`，`playerSwipeSpring()`（`.61/255`）把剩余展开在 ~140–160ms 内跑完。
+- 热滑 25ms 快 flick（`adb shell input swipe 636 2300 636 1900 25`）：`pos=0.06`、`target=true`、`relVel=3.376/s`；动画帧 24ms `0.133` → 47ms `0.243` → 71ms `0.490` → 91ms `0.615` → 109ms `0.729` → 133ms `0.905` → 167ms `1.016`，其中 47→71ms 一帧跨了 ~25% morph。
+- 冷启动（force-stop 后启动 2.5s 再发同一 25ms flick）：`settle open=true pos=0.19680586 initVel=3.4`；`LaunchedEffect(open=true)` 在 +70ms 才执行（open 状态翻转触发重组合/FullPlayer 首帧组合造成 70ms 帧间隔）；下一帧 `anim t=70ms value=0.5803338`，随后 95ms `.783`、120ms `.861`、139ms `.983`、165ms `1.021`。**首帧直接从 0.197 跳到 0.580（一帧跨过 38% 形变）**，只看到 ~4 帧就全屏——即 Owner 看到的「直接闪上来」。
+- 慢滑（Orca 12 点 0.84→0.30）：拖拽阶段 `pos=0.6497` 持续 ~580ms，松手 `relVel=1.415/s` 后 ~160ms 归位到 1.0，全程 ~650ms 平滑，因此慢滑正常。
+
+根因：`PlayerExpansionMotion.settle` 使用 Compose `animate()`，它按墙钟帧时间差推进弹簧。快滑释放后起始进度浅（冷启动约 0.2）且初始速度接近上限，恰好又撞上 open 状态变化引发的首帧卡顿（冷启动实测 70ms），单帧把弹簧推进整个卡顿间隔，跳过一大段形变轨迹，视觉上等同于动画丢失/闪上去。慢滑拖拽本身已把形变推进大半且帧间隔正常，所以不受影响。
+
+### 2. 最小修复（提交 `ce4459a`）
+
+- `app/src/main/java/btm/m/auraplayer/ui/player/PlayerExpansionMotion.kt`：
+  - 新增 `PlayerSettleMaxFrameNanos = 20_000_000L` 与 `playerPacedFrameNanos(frameDeltaNanos, durationScale)`。
+  - `settle` 的动画改走 `animatePaced`：用 `spec.vectorize(Float.VectorConverter)` 与 `withFrameNanos` 按渲染帧采样弹簧；每帧动画时间推进 `min(实际帧间隔, 20ms) × MotionDurationScale`，并保留 `MotionDurationScale`（含 0x 立即到位）、infinite spec 回退、`animatorsEnabled()`、初始速度、`position/velocity/destination/animation/onFinish` 状态语义。
+  - 20ms 上限高于 50–120Hz 正常帧间隔（20/16.7/8.3ms），正常帧采样值与原有 `animate()` 完全一致；只有卡顿帧被拉伸，不再跳过整段形变。弹簧参数（`.61/255`、collapse 尾段 `.68/560`）、释放速度、拖拽跟手、过冲回弹、布局与视觉终态均未改动。
+- `app/src/test/java/btm/m/auraplayer/ui/player/PlayerExpansionMotionTest.kt`：新增 4 项单测——帧间隔上限与 durationScale 换算、冷启动 70ms 卡顿帧只推进 20ms 弹簧且后续每帧有界并播放完整中间帧、正常 16.67ms 帧与未节流弹簧逐帧采样一致、durationScale 0.5x/0x 行为。
+
+### 3. 修复前后逐帧证据（R8 最终包，`screenrecord --size 636x1386` 30fps 模拟器录屏 + 逐帧 diff）
+
+完整指标与逐帧明细见 [transition_metrics.json](file:///Users/Zhuanz/Documents/ChatGPT/产品线/clio/快速上滑动画丢失修复/证据/本次-ce4459a/transition_metrics.json)；录屏抽帧拼图见 `证据/本次-ce4459a/` 下 `before-*.png` / `after-*.png`。`max_progress_step_pct` 为单帧相对完整过渡的最大进度增量（以展开终态与首页基线帧的平均像素差归一）。
+
+| 场景（同机同法录屏） | 包 | 过渡时长 | 过渡帧数 | 单帧最大进度增量 | 现象 |
+| --- | --- | ---: | ---: | ---: | --- |
+| 热启动 25ms 快 flick（adb，诊断用） | 4a392b3 修复前 | 203ms | 9 | 23.9% | 7 帧即全屏，存在大跨帧 |
+| 热启动 25ms 快 flick（adb） | ce4459a 修复后 | 301ms | 12 | 16.7% | 连续 10 帧形变 |
+| 冷启动 25ms 快 flick（adb） | 4a392b3 修复前 | 203ms | 9 | 23.9%（探针实测首帧 0.197→0.580=38%） | 首帧闪过，~4 帧 |
+| 冷启动 25ms 快 flick（adb） | ce4459a 修复后 | 399ms | 13 | 15.5% | 连续 11 帧形变，无首帧跳跃 |
+| Orca 快速上滑 #1（4 点 0.85→0.34） | ce4459a 修复后 | 685ms | 22 | 9.8% | 拖拽+松手全过程平滑 |
+| Orca 快速上滑 #2 | ce4459a 修复后 | 669ms | 23 | 9.4% | 平滑 |
+| Orca 冷启动快速上滑 | ce4459a 修复后 | 648ms | 19 | 16.4% | 平滑，无闪跳 |
+| Orca 中速上滑 (6 点) | ce4459a 修复后 | 649ms | 21 | 14.9% | 平滑 |
+| Orca 慢速上滑 (12 点) | 4a392b3 修复前 | 621ms | 21 | 14.0% | 基线平滑 |
+| Orca 慢速上滑 (12 点) | ce4459a 修复后 | 765ms | 22 | 14.1% | 与修复前同量级平滑 |
+
+> 说明：Orca 固定手势最短 2–4 点（命令 0.5s，实际点间隔 ~30ms），无法产生 25ms 级瞬时 flick，故超短快 flick 用 adb `input swipe ... 25` 作诊断对比（修复前后同命令同录屏参数）；Orca 固定坐标快速/中速/慢速上滑均另行验证。模拟器录屏 30fps 与同步 `screenrecord` 负载使绝对毫秒数略高于真机，但同机同法可对比。
+
+### 4. 回归与界面
+
+- Orca 交互回归 19 项全部通过（`证据/本次-ce4459a/regress-summary.json` 与 `logcat_all.txt`）：热启动快滑×3、慢滑×2、中速滑、展开后立刻返回、点击展开、返回收起、短滑取消回弹、下滑收起、下一首、冷启动快滑×2；每次以截图/像素特征判定收起/展开终态。`logcat` 无 `FATAL EXCEPTION`、`AndroidRuntime`、`ANR in btm.m.auraplayer.craft`。
+- 展开终态截图与 4a392b3 基线 `new-expanded.png` 对比（`regress-warm-fast-1-expanded.png`、`regress-cold-fast-1-expanded.png`、`regress-tap-expand.png`）：顶部封面区 y=150..900 平均差 `0.000`、最大差 `0`；中部 y=900..1400 平均差 `0.25–0.30`、最大差 `18`（进度时间/背景粒子）。冷启动快滑后的封面羽化/路径遮罩无回归。
+- 下一首：当前持久化队列仅 1 首（`aura.playback.queue.xml` count=1），点击迷你栏下一首无可见切歌且无异常，未能在本轮验证多曲队列切歌（本次改动不涉及 track 逻辑）。
+- 相关单测：`./gradlew :app:testDebugUnitTest --tests 'btm.m.auraplayer.ui.player.*' -PclioGithubRepository=qqqsjy99/clio-player --offline` → `BUILD SUCCESSFUL`；`btm.m.auraplayer.ui.player.*` 8 个测试类共 56 项全通过（`PlayerExpansionMotionTest` 17/17，含新增 4 项）。
+
+### 5. 构建产物与交付
+
+- 构建命令（R8、不可调试、同 Android Debug 签名）：
+  `JAVA_HOME=/Users/Zhuanz/.local/jdk-21/jdk-21.0.13.1+2/Contents/Home ANDROID_HOME=/Users/Zhuanz/Documents/ChatGPT/产品线/共用/android-sdk-37 ./gradlew :app:assembleCraft -PclioOptimizeCraft=true -PclioCraftDebuggable=false -PclioAllowDebugSigning=true -PclioGithubRepository=qqqsjy99/clio-player --offline`
+- 交付目录：`/Users/Zhuanz/Documents/ChatGPT/产品线/clio/快速上滑动画丢失修复/`
+  - APK：`Clio-craft-ce4459a-fastfling-anim.apk`
+  - 大小：13,756,519 bytes
+  - SHA-256：`2623c354c34421d51b001b31614c4f7e65fd966e74b705b1b104790a655dd205`
+  - 版本：`1.0.39 Clio-craft`（versionCode `1010081`）
+  - dex：1 个 `classes.dex`（10,259,408 bytes，stored）
+  - 签名：V2 Android Debug 证书，SHA-256 `052e2150d4afa968c2f9d33fa95c0a27b5581acb9dbd0aabb62423e1beb032ea`
+  - `AndroidManifest.xml` `debuggable` 属性计数：0（不可调试）
+  - 校验文件：`SHA-256-ce4459a.txt`、`证书核验-ce4459a.txt`
+
+### 6. 遗留风险与未验证项
+
+- 仅在 Orca 模拟器 `clio_plk110`（API 37）验证；真机不同刷新率（60/120Hz 正常帧 <20ms 不触发节流，理论行为与原动画一致）及长时间/真实卡顿下观感未在真机实测。
+- 帧节流方案保留原弹簧参数，只防止卡顿帧跳过形变；极快 fling 在真机无卡顿时仍会在 ~150ms 内完成（与既有手感一致），主观「够不够慢/够不够顺」未做真人验收。
+- 下一首多曲队列切歌未验证（当前模拟器队列仅 1 首）。
+- 冷启动首帧 shader 编译/重组合掉帧的根因仍由前几轮（4a392b3/b81bf35/d2b8c14/7291182）处理；本修复只保证已产生的卡顿不再吞掉过渡轨迹，不承诺首帧耗时下降。
+- 未重新运行完整测试套件（存在 8 项既有网络/音频环境相关失败）；仅运行 `btm.m.auraplayer.ui.player.*` 56 项。
+- 横屏/旋转、桌面小组件路径未改动也未重测。
+
+### 7. 提交记录
+
+- 修复提交：`ce4459a perf(player): pace expansion settle frames to keep fast-fling morph`（分支 `perf/p1-queue-search-scan-lyrics`，未 push，未创建 Release）。
+- 前序 `b8b06f9`/`4a392b3`/`d2b8c14`/`b81bf35`/`7291182` 等提交未改写。
+
+## 上一轮：4a392b3（装后首开 RenderThread shader 根因确认 + 补齐展开场景 Baseline Profile）
 
 ### 反馈与新根因证据
 
