@@ -3,8 +3,10 @@ package btm.m.auraplayer.ui.player
 
 import android.animation.ValueAnimator
 import androidx.compose.animation.core.AnimationSpec
+import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.FloatAnimationSpec
 import androidx.compose.animation.core.FloatSpringSpec
+import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.animate
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
@@ -12,10 +14,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.MotionDurationScale
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlin.coroutines.coroutineContext
 import kotlin.math.PI
 import kotlin.math.atan2
 import kotlin.math.ceil
@@ -52,6 +57,16 @@ private const val SwipeDamping = .61f
 private const val SwipeStiffness = 255f
 private const val SwipeVisibilityThreshold = .0005f
 private const val NanosPerMillisecond = 1_000_000L
+
+/**
+ * Settle animations advance on rendered frames, but never by more than 20 ms of spring time per
+ * frame. A normal 50–120 Hz frame is unaffected; a stalled frame (for example the first frame
+ * after open flips state) stretches the motion instead of skipping a large chunk of the morph.
+ */
+internal const val PlayerSettleMaxFrameNanos = 20_000_000L
+
+internal fun playerPacedFrameNanos(frameDeltaNanos: Long, durationScale: Float): Long =
+    (frameDeltaNanos.coerceIn(0L, PlayerSettleMaxFrameNanos) * durationScale.coerceAtLeast(0f).toDouble()).toLong()
 
 internal fun playerSwipeSpring(): FloatAnimationSpec =
     FloatSpringSpec(SwipeDamping, SwipeStiffness, SwipeVisibilityThreshold)
@@ -204,7 +219,7 @@ internal class PlayerExpansionMotion(
         destination = open
         return scope.launch(start = CoroutineStart.LAZY) {
             if (animatorsEnabled() && (position != target || initialVelocity != 0f)) {
-                animate(position, target, initialVelocity, spec) { value, speed ->
+                animatePaced(position, target, initialVelocity, spec) { value, speed ->
                     position = value
                     velocity = speed
                 }
@@ -217,6 +232,38 @@ internal class PlayerExpansionMotion(
         }.also { job ->
             animation = job
             job.start()
+        }
+    }
+
+    private suspend fun animatePaced(
+        initialValue: Float,
+        target: Float,
+        initialVelocity: Float,
+        spec: AnimationSpec<Float>,
+        onFrame: (value: Float, speed: Float) -> Unit,
+    ) {
+        val vectorSpec = spec.vectorize(Float.VectorConverter)
+        if (vectorSpec.isInfinite) {
+            animate(initialValue, target, initialVelocity, spec) { value, speed -> onFrame(value, speed) }
+            return
+        }
+        val startVector = AnimationVector1D(initialValue)
+        val targetVector = AnimationVector1D(target)
+        val velocityVector = AnimationVector1D(initialVelocity)
+        val durationNanos = vectorSpec.getDurationNanos(startVector, targetVector, velocityVector)
+        var playTimeNanos = 0L
+        var frameTimeNanos = withFrameNanos { it }
+        onFrame(initialValue, initialVelocity)
+        while (playTimeNanos < durationNanos) {
+            val nextFrameTimeNanos = withFrameNanos { it }
+            val scale = coroutineContext[MotionDurationScale]?.scaleFactor ?: 1f
+            val stepNanos = playerPacedFrameNanos(nextFrameTimeNanos - frameTimeNanos, scale)
+            frameTimeNanos = nextFrameTimeNanos
+            playTimeNanos = if (scale <= 0f) durationNanos else (playTimeNanos + stepNanos).coerceAtMost(durationNanos)
+            onFrame(
+                vectorSpec.getValueFromNanos(playTimeNanos, startVector, targetVector, velocityVector).value,
+                vectorSpec.getVelocityFromNanos(playTimeNanos, startVector, targetVector, velocityVector).value,
+            )
         }
     }
 

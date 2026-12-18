@@ -1,12 +1,16 @@
 package btm.m.auraplayer.ui.player
 
 import androidx.compose.animation.core.spring
+import androidx.compose.runtime.MonotonicFrameClock
+import androidx.compose.ui.MotionDurationScale
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Runnable
 import org.junit.Assert.*
 import org.junit.Test
+import kotlin.coroutines.Continuation
 import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.suspendCoroutine
 
 class PlayerExpansionMotionTest {
     private class ManualDispatcher : CoroutineDispatcher() {
@@ -21,6 +25,29 @@ class PlayerExpansionMotionTest {
                 queue.removeFirst().run()
             }
         }
+    }
+
+    private class TestFrameClock : MonotonicFrameClock {
+        private val awaiting = ArrayDeque<Pair<(Long) -> Any?, Continuation<Any?>>>()
+
+        @Suppress("UNCHECKED_CAST")
+        override suspend fun <R> withFrameNanos(onFrame: (frameTimeNanos: Long) -> R): R =
+            suspendCoroutine { continuation ->
+                awaiting.addLast((onFrame as (Long) -> Any?) to (continuation as Continuation<Any?>))
+            }
+
+        fun deliver(frameTimeNanos: Long) {
+            val batch = awaiting.toList()
+            awaiting.clear()
+            for ((onFrame, continuation) in batch) {
+                continuation.resumeWith(Result.success(onFrame(frameTimeNanos)))
+            }
+        }
+    }
+
+    private fun frameAt(dispatcher: ManualDispatcher, clock: TestFrameClock, timeNanos: Long) {
+        clock.deliver(timeNanos)
+        dispatcher.runPending()
     }
     private fun opens(anchorOpen: Boolean, distance: Float, velocity: Float, height: Float = 800f): Boolean {
         val travel = height - 100f
@@ -269,5 +296,126 @@ class PlayerExpansionMotionTest {
         assertFalse(openState)
         assertEquals(0f, motion.position, 0f)
         assertNull(motion.destination)
+    }
+
+    @Test fun pacedFrameDeltaCapsStallsAndFollowsDurationScale() {
+        assertEquals(0L, playerPacedFrameNanos(-5_000_000L, 1f))
+        assertEquals(16_666_667L, playerPacedFrameNanos(16_666_667L, 1f))
+        assertEquals(PlayerSettleMaxFrameNanos, playerPacedFrameNanos(70_000_000L, 1f))
+        assertEquals(10_000_000L, playerPacedFrameNanos(70_000_000L, .5f))
+        assertEquals(0L, playerPacedFrameNanos(70_000_000L, 0f))
+    }
+
+    @Test fun settleStretchesStalledFirstFrameInsteadOfSkippingTheMorph() {
+        val dispatcher = ManualDispatcher()
+        val clock = TestFrameClock()
+        val motion = PlayerExpansionMotion(CoroutineScope(dispatcher + clock), open = false, animatorsEnabled = { true })
+        val spec = playerSwipeSpring()
+        val velocity = 3.4f
+        var finished = false
+        motion.settle(true, spec, velocity) { finished = true }
+        dispatcher.runPending()
+
+        val start = 1_000_000_000L
+        frameAt(dispatcher, clock, start)
+        assertEquals(0f, motion.position, 0f)
+        assertEquals(true, motion.destination)
+
+        // 冷启动首帧卡顿 70ms：只能推进 20ms 弹簧，不能直接跳到 70ms 处的位置。
+        frameAt(dispatcher, clock, start + 70_000_000L)
+        val paced = spec.getValueFromNanos(20_000_000L, 0f, 1f, velocity)
+        val skipped = spec.getValueFromNanos(70_000_000L, 0f, 1f, velocity)
+        assertEquals(paced, motion.position, .001f)
+        assertTrue("stalled frame must not skip the morph", motion.position < skipped - .1f)
+
+        var time = start + 70_000_000L
+        var last = motion.position
+        var frames = 0
+        while (!finished && frames < 400) {
+            time += 25_000_000L
+            frameAt(dispatcher, clock, time)
+            frames++
+            assertTrue("each frame advances a bounded amount", motion.position - last <= .2f)
+            last = motion.position
+        }
+        assertTrue(finished)
+        assertEquals(1f, motion.position, 0f)
+        assertNull(motion.destination)
+        assertTrue("fast fling still plays many intermediate frames", frames > 15)
+    }
+
+    @Test fun settleKeepsExactSpringSamplesOnNormalFrameCadence() {
+        val dispatcher = ManualDispatcher()
+        val clock = TestFrameClock()
+        val motion = PlayerExpansionMotion(CoroutineScope(dispatcher + clock), open = false, animatorsEnabled = { true })
+        val spec = playerSwipeSpring()
+        val velocity = 3.4f
+        var finished = false
+        motion.settle(true, spec, velocity) { finished = true }
+        dispatcher.runPending()
+
+        val start = 5_000_000_000L
+        val step = 16_666_667L
+        frameAt(dispatcher, clock, start)
+        var time = start
+        var frames = 0
+        while (!finished && frames < 200) {
+            time += step
+            frameAt(dispatcher, clock, time)
+            frames++
+            if (!finished) {
+                val playTime = time - start
+                assertEquals(
+                    spec.getValueFromNanos(playTime, 0f, 1f, velocity),
+                    motion.position,
+                    .0005f,
+                )
+            }
+        }
+        assertTrue(finished)
+        assertTrue(frames > 5)
+        assertEquals(1f, motion.position, 0f)
+        assertNull(motion.destination)
+    }
+
+    @Test fun settleHonorsMotionDurationScaleIncludingZero() {
+        val dispatcher = ManualDispatcher()
+        val clock = TestFrameClock()
+        val halfScale = object : MotionDurationScale {
+            override val scaleFactor: Float = .5f
+        }
+        val motion = PlayerExpansionMotion(
+            CoroutineScope(dispatcher + clock + halfScale),
+            open = false,
+            animatorsEnabled = { true },
+        )
+        val spec = playerSwipeSpring()
+        var finished = false
+        motion.settle(true, spec, 3.4f) { finished = true }
+        dispatcher.runPending()
+        val start = 2_000_000_000L
+        frameAt(dispatcher, clock, start)
+        frameAt(dispatcher, clock, start + 40_000_000L)
+        // 40ms 墙钟在 0.5x 下只推进 10ms 动画时间。
+        assertEquals(spec.getValueFromNanos(10_000_000L, 0f, 1f, 3.4f), motion.position, .001f)
+
+        val zeroDispatcher = ManualDispatcher()
+        val zeroClock = TestFrameClock()
+        val zeroScale = object : MotionDurationScale {
+            override val scaleFactor: Float = 0f
+        }
+        val immediate = PlayerExpansionMotion(
+            CoroutineScope(zeroDispatcher + zeroClock + zeroScale),
+            open = false,
+            animatorsEnabled = { true },
+        )
+        var zeroFinished = false
+        immediate.settle(true, spec, 3.4f) { zeroFinished = true }
+        zeroDispatcher.runPending()
+        frameAt(zeroDispatcher, zeroClock, 0L)
+        frameAt(zeroDispatcher, zeroClock, 16_000_000L)
+        assertTrue(zeroFinished)
+        assertEquals(1f, immediate.position, 0f)
+        assertNull(immediate.destination)
     }
 }
