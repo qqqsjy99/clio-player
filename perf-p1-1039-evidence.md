@@ -1,8 +1,59 @@
 # perf-p1-1039 复现证据
 
-> 最新一轮（`d2b8c14`，针对 b81bf35 真机反馈“覆盖安装后第一次快速打开播放界面卡一下，后续冷启动正常”）见下方「最新一轮：d2b8c14」；其后为 b81bf35、7291182 与 06044cf 的历史记录。
+> 最新一轮（`4a392b3`，针对 Owner 覆盖安装 d2b8c14 后“第一次还会卡一下”）见下方「最新一轮：4a392b3」；其后为 d2b8c14、b81bf35、7291182 与 06044cf 的历史记录。
 
-## 最新一轮：d2b8c14（覆盖安装后首次展开预热 + 补齐 Baseline Profile）
+## 最新一轮：4a392b3（装后首开 RenderThread shader 根因确认 + 补齐展开场景 Baseline Profile）
+
+### 反馈与新根因证据
+
+Owner 在一加 15 覆盖安装 `Clio-craft-d2b8c14-expand-prewarm.apk` 后反馈：「第一次还会卡一下」，之后冷启动不再卡。在 `clio_plk110` 用覆盖安装后首开/第二冷启动 atrace 验证：
+
+- 覆盖安装清除 ART profile/app image，安装期 dexopt回退 `verify`（`Merge skipped ... no existing profiles` → `Adjusting ... from 'speed-profile' to 'verify'`，`dex2oat took 169.9ms`，`actualCompilerFilter=verify`）；APK 内 `baseline.prof` 安装期不被使用。装后首开 `Displayed +545ms`，`ProfileInstaller: Installing profile` 于启动后约 +5.1s；第二冷启动不再写 profile 并加载 app image。模拟器无 app 磁盘 shader cache（每次冷启动 shader-cold）。
+- d2b8c14 展开窗口 0–0.5s RenderThread：首开 `DrawFrames 8/486ms`、`shader_compile 31/268ms`（driver 62/63ms）；第二 `15/468ms`、`31/140ms`（driver 62/39ms）；旧 b81bf35 首开 `9/442ms`、`31/158ms`；第二 `14/463ms`、`37/181ms`。**d2b8c14 没有减少展开 shader 编译次数/耗时**。首帧主线程 `postAndWait` 72.4/68.3/32.2ms 主要在等 RenderThread shader 编译 fence。
+- 展开 op 细分（new_c3_second）：`FillRectOp` 28/141.6ms、`TextureOp` 7/24.3ms、`FillRRectOp` 4/27.4ms、`CircularRRectOp` 2/14.2ms、`CircleOp` 2/9.8ms；`driver_link_program` 13/43.6ms；展开动画存在 `alpha caused saveLayer 1272x1148` 等中间态离屏层。
+- 主线程：d2b8c14 在 pre-swipe 多出隐藏组合（new_c3_second pre-swipe recompose 30/102ms、JIT 24/155ms；old 25/69、23/83），但 swipe 窗口主线程无明显下降（new second recompose 194/62ms、JIT 87/190ms；old 197/65、89/159ms）。mapping 显示 swipe 仍 JIT `PlayerHostKt.d`（FullPlayerChromeAndLyricsLayer，12.7ms）、`PlayerHostKt.a`（Cover composable，6.2ms）及 SyntheticLambda10/26/145（12.6/8.1/8.0ms）；预热只执行一次未过 baseline JIT 阈值，且 `clearAndSetSemantics` + 只 measure 不 place/draw 使 draw/RenderThread 路径完全未执行。
+- 预热时序：prewarm 组合 0.96–1.03s、draw 1.13s，swipe 1.889s，间隔约 0.8s；最快上滑可能撞上。
+
+### 隐藏真实绘制实验（未交付，源码已回退）
+
+临时把 prewarm 分支改为真实 place/draw：root `graphicsLayer alpha=1f; scaleX=scaleY=0.01f; TopLeft; translationX=40.dp; translationY=30.dp`，`drawWithContent` 内 `saveLayer(fullRect, Paint().apply { colorFilter = ColorFilter.colorMatrix(ColorMatrix().setToScale(0,0,0,0)) })` 输出透明，并保留 `clearAndSetSemantics{}`。R8 构建 `exp1.apk`：
+
+- 确实触发 RenderThread shader 编译（例如第二冷启动 prewarm `shader_compile` 13/585ms、RT `DrawFrames` 10/848ms；第三 pre-swipe 58/383ms），但 swipe 0–0.5s 仍 17–28 次 / 153–271ms（与基线 31–37 次/140–268ms 同量级）——chrome 层只贡献约 3 个 pipeline，theme background/cover feather/stage/metadata/动画中间 `saveLayer` 等未预热。
+- 预热成本前移到主页：首页显示期出现 249–585ms RenderThread 编译与 69–209ms traversal/postAndWait，造成明显主页卡顿（gfxinfo p50 150/65ms，Displayed 2.1/1.6s），违反不影响主页/动画约束；多帧重复预热过 JIT 阈值代价更大且不解决 shader 主因。
+- 结论：隐藏 draw 技术可行但无法安全覆盖所有展开层/中间态且会卡主页，不交付；`git checkout -- PlayerHost.kt` 回退，最终代码仅 baseline profile 改动。
+
+### 可消除 vs 系统固有成本
+
+- 系统固有（app 不可消除）：覆盖安装删除 profile/app image → 安装期 verify；baseline.prof 安装期不使用；首开解释+首次 JIT；ProfileInstaller 约 +5s 写 profile、后台 dexopt 才编译；runtime image 约 +5s 首次生成；覆盖安装后 GPU shader 缓存冷。
+- app 可安全改进：仅 baseline profile 对展开热类的覆盖，使后续 ProfileInstaller/后台 dexopt/speed-profile 覆盖更完整；不能改变安装期 verify 与首次 shader 编译。
+
+### 修复（提交 `4a392b3`）
+
+- `app/src/main/baseline-prof.txt` 新增 78 行（39 类各 `Class;->**` + `Class$**;->**`）：`AmbientAuroraShaderRenderer`、`LyricThemeShaderRenderer`、`LyricThemeSpec`、`PlayerLyricThemeShadersKt`、`AnimatedMotionCoverVideoKt`、`AuraSingControlKt`、`ComposableSingletons`、`BackdropParticle`、`Camera3D`、`CityWalkBillboardStyle`、`PosterPalette`、`PosterRenderProps`、`TokyoBuildingStyle`、`TokyoCityBlueprint`、`TokyoFarTowerSpec`、`TokyoLightingKeyframe`、`TokyoLightingState`、`TokyoRenderScratch`、`TokyoWalkBlend`、`WeatherParticle`、`CoverThemeDockLayout`、`CoverThemeStageParams`、`CoverflowCardTransform`、`CoverflowMetrics`、`TiledGridCell`、`TiledWallMetrics`、`ImmersiveCoverGeometry`、`LandscapePlayerGeometry`、`PlayerSurfaceStyle`、`PlayerExpressiveColors`、`PlayerOneUiColors`、`CatalogPlayerThemeTokens`、`FullscreenPlayerCard`、`MiniTrackPreview`、`PlayerDragAxis`、`PlayerBackAction`、`LyricShareTransitionState`、`QueueDisplayItem`、`PlayerMiniGestureKt`。
+- R8 expanded profile 12,870 行/2,915 类（d2b8c14 12,629/2,869，+46）；39 类中 30 类落入（`LyricThemeSpec`、`BackdropParticle`、`Camera3D`、`CityWalkBillboardStyle`、`PosterPalette`、`PosterRenderProps`、`TokyoBuildingStyle`、`TokyoFarTowerSpec`、`TokyoLightingKeyframe`、`TokyoLightingState`、`TokyoWalkBlend`、`WeatherParticle`、`CoverThemeDockLayout`、`CoverThemeStageParams`、`CoverflowCardTransform`、`CoverflowMetrics`、`TiledGridCell`、`TiledWallMetrics`、`ImmersiveCoverGeometry`、`LandscapePlayerGeometry`、`PlayerSurfaceStyle`、`PlayerExpressiveColors`、`PlayerOneUiColors`、`CatalogPlayerThemeTokens`、`FullscreenPlayerCard`、`MiniTrackPreview`、`PlayerDragAxis`、`PlayerBackAction`、`LyricShareTransitionState`、`QueueDisplayItem`），其余字段类/被裁剪无害忽略。APK `baseline.prof` 13,387→13,513B，`baseline.profm` 1,652→1,660B。无 Kotlin/UI/动画/交互改动。
+
+### 复测（交错 A/B 2 轮 + 3 次后续冷启动）
+
+| 轮次/场景 | 包 | Displayed (s) | framestats p50/p90/p95 (ms) | >33ms 帧数 |
+| --- | --- | ---: | --- | ---: |
+| c1 first | d2b8c14 | 1.821 | 21.4/34.2/48.9 | 12 |
+| c1 first | 4a392b3 | 0.827 | 21.7/31.4/33.9 | 7 |
+| c1 second | d2b8c14 | 0.860 | 37.1/76.7/92.7 | 92 |
+| c1 second | 4a392b3 | 0.947 | 29.5/79.7/105.7 | 56 |
+| c2 first | d2b8c14 | 0.859 | 20.8/48.3/60.3 | 37 |
+| c2 first | 4a392b3 | 0.774 | 27.0/56.9/68.9 | 47 |
+| c2 second | d2b8c14 | 0.804 | 31.8/56.1/62.7 | 57 |
+| c2 second | 4a392b3 | 1.097 | 23.2/95.3/137.8 | 38 |
+
+- new_extra3/4/5 冷启动：Displayed 0.783/0.786/0.791s；framestats p50/p90/p95 38.9/100.4/134.2、28.7/104.1/119.0、37.2/84.7/117.0；>33ms 47/40/46。
+- c2 atrace new vs old 基本一致：swipe recompose new 179/52、175/57ms vs old 196/52、182/70ms；JIT new 89/141、83/111ms vs old 97/139、90/141ms；RT swipe0–0.5s new 34/216、37/206ms vs old 33/177、38/217ms。4a392b3 向后再补 profile，不改变安装期 verify；帧数据无显著差异/噪声内。
+- 回归：`regress_result` 全部通过（点击展开出现「收起播放器」、next true、点击把手收起恢复播放、快速返回仍在 MainActivity、播放中进度推进、下一曲重置 0:02/0:37 并保持展开，无 FATAL/ANR）；`swipe_result` 首页 collapse false/folders true → 上滑 true → 下滑 false → 再上滑 true → 点把手 false；展开截图 old/new 视觉一致（>16 差 4,900px≈0.14%，背景粒子/动画帧）；单测 `btm.m.auraplayer.ui.player.*` BUILD SUCCESSFUL（up-to-date，此前 52 项通过）。
+- 交付：`Clio-craft-4a392b3-player-profile.apk`，13,756,519 bytes，SHA-256 `a30254c29f9278533e155574395e0039d9e6f12f44f1435a2dd2321cd521b5b0`；V2 Android Debug 证书 SHA-256 `052e2150d4afa968c2f9d33fa95c0a27b5581acb9dbd0aabb62423e1beb032ea`（同签名），debuggable 属性计数 0；校验文件 `SHA-256-4a392b3.txt`、`证书核验-4a392b3.txt`。
+- 未验证：真机一加 15 覆盖安装首开、真机 GPU 持久 shader cache 冷路径（模拟器每次冷启动都 shader-cold）；完整单测套件未全量重跑；横屏/旋转、桌面小组件未复验；真机后台 dexopt speed-profile 实际收益未验证。证据目录 `证据/本次-4a392b3/`、交付文档 `冷启动开合播放页掉帧-4a392b3-证据.md`。
+
+---
+
+## 上一轮：d2b8c14（覆盖安装后首次展开预热 + 补齐 Baseline Profile）
 
 ### 反馈与时间线证据
 
