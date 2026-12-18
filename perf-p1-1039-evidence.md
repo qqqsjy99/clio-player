@@ -1,8 +1,52 @@
 # perf-p1-1039 复现证据
 
-> 最新一轮（`b81bf35`，针对 7291182 真机反馈“冷启动立刻上滑仍偶发单帧卡顿”）见下方「最新一轮：b81bf35」；其后为 7291182 与 06044cf 的历史记录。
+> 最新一轮（`d2b8c14`，针对 b81bf35 真机反馈“覆盖安装后第一次快速打开播放界面卡一下，后续冷启动正常”）见下方「最新一轮：d2b8c14」；其后为 b81bf35、7291182 与 06044cf 的历史记录。
 
-## 最新一轮：b81bf35（消除羽化层每帧 Cover 整图上传）
+## 最新一轮：d2b8c14（覆盖安装后首次展开预热 + 补齐 Baseline Profile）
+
+### 反馈与时间线证据
+
+Owner 在一加 15 覆盖安装 `Clio-craft-b81bf35-path-mask.apk` 后反馈：装完第一次快速打开播放界面时会卡一下，之后就正常了——后面反复冷启动不再出现。在 `clio_plk110` 用 `adb install -r` 模拟覆盖安装（保留 `shared_prefs`/`cache/artwork`），证据如下：
+
+- **覆盖安装清除 ART 状态**：安装后 `/data/misc/profiles/cur/0/btm.m.auraplayer.craft/primary.prof` 与 `/data/user/0/btm.m.auraplayer.craft/cache/oat_primary/arm64/base.art`（ART runtime app image）均不存在；`cache/artwork`、`shared_prefs` 保留。
+- **安装期 dexopt 回退 verify**：`artd: Merge skipped because there are no existing profiles` → `ArtService: Adjusting the compiler filter ... from 'speed-profile' to 'verify' because there is no valid profile` → `dex2oat64 --compiler-filter=verify --compilation-reason=install --no-allow-profile-code`（394.5ms，`status=PERFORMED`）；APK 内 `baseline.prof` 安装期不被使用。
+- **装后首开一次性任务**：`Displayed +717ms`；`ProfileInstaller: Installing profile` 于启动后约 +4.8s 写 `primary.prof`（16,247 bytes，v015，`profman` 可解析）；HeapTaskDaemon 于 +5.05s `Generating runtime image`（49.2ms）→ `Writing runtime image to disk`（14.9ms）生成 `base.art`（约 937KB）。第二次冷启动 `AppImage:Loading` 5.87ms（首开无 image 0.15ms 快速失败）、无 runtime image 生成。
+- **首次展开路径**：`FullPlayerChromeAndLyricsLayer` 仅在 `chromeVisible`（expansion > 0.12）组合；旧 `baseline-prof.txt` 17 条 wildcard 规则 R8 后仅覆盖 2,805 类（app 341 类），player 311 类中 200 类未覆盖（`PlayerCoverflowKt`、`PlayerTiledWallKt`、`PlayerGlowProgressKt`、`PlayerMaterialExpressiveKt`、`PlayerTokyoCitySceneKt`、`FullPlayerMetrics` 等）。
+- 边界：宿主机 loadavg 19–32，gfxinfo/framestats 噪声大；模拟器每次冷启动都 `shader_compile` ~42 次（无真机 GPU 持久 shader cache），无法稳定复现“装后首开单帧尖峰”；真机首次安装场景仍由 Owner 验收。
+
+### 最小修复（提交 `d2b8c14`）
+
+- `PlayerHost.kt`：新增 `shouldPrewarmPlayerChrome`；`FullPlayer` 在 `prepareStage && !chromeVisible` 时于首页首帧后等待一帧，将 `FullPlayerChromeAndLyricsLayer` 隐藏组合 2 帧后释放（`prewarmChrome`）。预热层 `clearAndSetSemantics { }` + 只 measure 不 place，不绘制、不占位、不接收点击，不改动画/交互/视觉，无常驻开销与后台耗电。
+- `app/src/main/baseline-prof.txt`：补齐 `PlayerCoverflowKt`/`$**`、`PlayerTiledWallKt`/`$**`、`PlayerGlowProgressKt`/`$**`、`PlayerMaterialExpressiveKt`/`$**`、`PlayerOneUiKt`/`$**`、`PlayerLyricThemeKt`/`$**`、`PlayerTokyoCitySceneKt`/`$**`、`FullPlayerMetrics`。R8 expanded profile 12,629 条规则、2,869 类（app 850 类），覆盖 `Lpk4;`/`Lqp4;`/`Lfz1;`/`Ltn4;`。
+- `PlayerLayoutGeometryTest`：新增 `chromePrewarmOnlyRunsWhileMiniStageIsPrepared`。
+
+### 验证结果（交错 A/B 3 轮，b81bf35 vs d2b8c14）
+
+| 中位数（各 3 轮） | b81bf35 first | d2b8c14 first | b81bf35 second | d2b8c14 second |
+| --- | ---: | ---: | ---: | ---: |
+| gfxinfo janky % | 8.6 | 8.2 | 42.2 | 34.5 |
+| gfxinfo p50/p90/p95/p99 (ms) | 17/40/61/113 | 19/44/65/117 | 46/101/150/250 | 36/89/150/150 |
+| framestats p50/p90/p95 (ms) | 27.9/53.5/68.5 | 21.5/47.1/50.8 | 34.8/73.6/101.7 | 21.7/72.1/134.8 |
+| framestats >33ms 帧数 | 43 | 25 | 62 | 35 |
+| swipe 窗口 recompose / measure (ms) | 52.6 / 38.6 | 57.9 / 42.9 | 59.9 / 48.1 | 114.2 / 37.9 |
+| swipe 窗口 JIT 次数/耗时 (ms) | 78 / 130.7 | 86 / 150.8 | 86 / 151.6 | 79 / 253.7 |
+| swipe 窗口 shader 次数/耗时 (ms) | 42 / 237.5 | 43 / 213.6 | 42 / 235.3 | 43 / 242.7 |
+| 首页 pre-swipe JIT 次数/耗时 (ms) | 22 / 45.9 | 31 / 89.9 | 29 / 82.6 | 34 / 154.9 |
+| 首页 pre-swipe recompose (ms) | 63.1 | 121.2 | 68.7 | 101.9 |
+| AppImage:Loading (ms) | 0.15–0.23 | 0.15–0.19 | 4.0–10.8 | 5.9–8.3 |
+
+- 确定性证据：d2b8c14 首开在首页 pre-swipe 多出 JIT（22→31 次，46→90ms）与隐藏组合（recompose 63→121ms），预热层确实在首页空闲执行；装后首开 runtime image 生成固定在 +5.03–5.17s，第二次冷启动无生成并加载 app image。
+- 帧指标：d2b8c14 first 的 framestats >33ms 帧数中位数 43→25、p50/p90/p95 27.9/53.5/68.5→21.5/47.1/50.8；但受宿主机 loadavg 19–32 影响波动大（c1 首开 new >33ms 帧数略高于 old），不能仅凭模拟器帧数据宣称彻底消除真机首开卡顿。
+- Baseline Profile：APK 内 `assets/dexopt/baseline.prof` 13,387 bytes（旧 13,235）、`baseline.profm` 1,652 bytes（旧 1,644）；首开 logcat `ProfileInstaller: Installing profile`，`primary.prof` 16,247 bytes、`profman` 解析成功（v015）。
+- 回归：点击迷你播放器展开、点击顶部把手收起、快速展开立即返回仍停留 `MainActivity`、上滑/下滑/再次上滑、展开态播放+下一曲（进度重置后继续播放）正常；`logcat` 无 `FATAL EXCEPTION`/`ANR`。展开态截图 old/new >10 像素差 7,839 px（约 0.22%，与旧包两轮间 6,742 px 相当，集中在下部发光进度/音量动画区），视觉一致。
+- 单测：`btm.m.auraplayer.ui.player.*` 52 项全部通过（含 `PlayerLayoutGeometryTest` 14 项）。
+- 交付：`Clio-craft-d2b8c14-expand-prewarm.apk`，13,756,519 bytes，SHA-256 `b72b4341ee7e6598bad5df48594986fd1621a18def345ca1eede926ad3b3d97e`，V2 Android Debug 证书 SHA-256 `052e2150d4afa968c2f9d33fa95c0a27b5581acb9dbd0aabb62423e1beb032ea`，debuggable 属性计数 0。
+- 未验证：真机一加 15 覆盖安装后首开；模拟器无法复现真机 GPU 持久 shader cache 路径；完整单测套件未全量重跑；横屏/旋转未复验；桌面小组件未改动。
+- 原始证据：交付目录 `证据/本次-d2b8c14/`（`verify-summary.json`、`atrace-summary.txt`、`profile-installer.txt`、`regress-result.json`、old/new 截图）及 `冷启动开合播放页掉帧-d2b8c14-证据.md`。
+
+---
+
+## 上一轮：b81bf35（消除羽化层每帧 Cover 整图上传）
 
 ### 反馈与复现
 
