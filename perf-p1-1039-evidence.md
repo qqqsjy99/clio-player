@@ -1,5 +1,78 @@
 # perf-p1-1039 复现证据
 
+> 最新一轮（`b81bf35`，针对 7291182 真机反馈“冷启动立刻上滑仍偶发单帧卡顿”）见下方「最新一轮：b81bf35」；其后为 7291182 与 06044cf 的历史记录。
+
+## 最新一轮：b81bf35（消除羽化层每帧 Cover 整图上传）
+
+### 反馈与复现
+
+Owner 在一加 15 真机覆盖安装 `Clio-craft-7291182-cover-clip.apk` 后反馈：长时间未打开 → 冷启动立刻上滑展开仍“会掉一帧/卡一下”。在 `clio_plk110` 按固定流程（进程重启、启动后 1.2 s、固定 17 点上滑）复现，并以轻量 atrace（categories `gfx view input`）+ `framestats` 分析 7291182 首帧/逐帧时间线：
+
+- 7291182 首个 post-UP `Choreographer#doFrame` 约 52.8 ms：`animation` 20.8 ms（`Recomposer:recompose` 20.5 ms，5 个 `Compose:recompose` 合计约 16.9 ms，最大 10.0 ms；`Compose:applyChanges` 1.4 ms），`traversal` 31.5 ms（`Record View#draw` 14.6 ms，其中 measureAndLayout 6.0 ms、AndroidOwner:draw 8.2 ms；`postAndWait` 16.7 ms）；后续帧 recompose 约 3–5 ms。
+- RenderThread 在首帧约 40.3 ms（含 1 次 Cover 1023x1414 上传 0.88 ms），第二帧约 77.1 ms（`cache_miss` 10.1 ms + `flush commands` 46.1 ms）；羽化展开期每帧仍有 1 次 Cover 尺寸 `Texture upload`（1023x1414 → 1271x1774，0.5–1.6 ms），并且多帧存在 `shader_compile`/`cache_miss` 4–11 ms。
+- 逐层诊断实验（非 R8 诊断包 + 临时 `Settings.Global clio_exp` 开关，已回退源码，最终包不读取）：关闭 progressiveTextureBlur 仍 1 次/帧；关闭 miuixLayerBackdrop 仍 1 次/帧；关闭 AnimatedPlayerArtwork 为 3 次/帧；关闭 featherMask 仅 1 次 stray；**仅去掉 featherMask graphicsLayer 上的 RenderNode 圆角 `shape=coverShape; clip=true` 后 Cover 上传降为 0 次/帧**。
+
+结论：剩余每帧整图上传不是 `CompositingStrategy.Offscreen`/DstIn 本身，而是 `featherMask` graphicsLayer 上同时设置的 RenderNode outline clip（圆角 shape clip）导致 Offscreen 层内容每帧重新录制/上传。
+
+### 最小修复（提交 `b81bf35`）
+
+- `PlayerHost.kt`：`featherMask` 去掉 `shape = coverShape; clip = true`，保留 `CompositingStrategy.Offscreen`；在 `drawWithContent` 中把原来的 `drawRect` 羽化渐变改为 `drawPath`：用与原先完全相同的四角半径构造 `RoundRect` path（`topLeft=radius`、`topRight=topEndRadius`、`bottomRight=bottomEndRadius`、`bottomLeft=bottomRadius`），以同一 DstIn 渐变 brush 一次完成圆角裁剪 + 羽化。
+- 圆角半径、羽化 stops/alpha、模糊、动画时长/缓动、布局尺寸、点击/手势逻辑均未改变；`AnimatedPlayerArtwork` 的 `clipToShape` 路径保持 7291182 实现。
+
+### 修复前后 atrace 对比（最终 R8 包，固定冷启动上滑）
+
+| 指标 | 7291182（修复前） | b81bf35（修复后） |
+| --- | ---: | ---: |
+| DrawFrames 帧数 | 42 | 78 |
+| 出现 Cover 尺寸上传的帧数 | 8 | 0 |
+| 每帧 Cover 上传最大次数 | 1 | 0 |
+| Cover 上传总次数 | 8 | 0 |
+| 该次 trace gfxinfo janky | 52/89 (58.4%) | 29/105 (27.62%) |
+| 该次 trace gfxinfo p50/p90/p95/p99 | 48/200/300/450 ms | 19/89/150/350 ms |
+
+最终 R8 `b81bf35` trace 首帧时间线（宿主机 loadavg 约 14）：首个展开主线程 doFrame 8100.745 dur 29.2 ms（animation 14.7 ms，traversal 13.5 ms），后续帧受宿主机负载影响 RT 154–219 ms；宿主机负载较低时的诊断包 trace 首个 post-UP doFrame 90.1 ms（animation 17.3 ms / traversal 72.8 ms，其中 postAndWait 65.8 ms），Cover 上传 0 次。逐帧明细见 [证据/本次-b81bf35/atrace-comparison.txt](file:///Users/Zhuanz/Documents/ChatGPT/产品线/clio/冷启动开合播放页掉帧修复/证据/本次-b81bf35/atrace-comparison.txt)。
+
+### 修复前后逐帧/统计对比（交错 A/B，最终 R8 包）
+
+基线为 7291182，修复为 b81bf35；交替安装，各 3 轮进程重启冷启动上滑 + 3 轮熄屏 0.8 s 亮屏上滑（交错 A/B），取中位数。采样时宿主机 loadavg 13.8–31.6，单轮绝对值噪声很大，以中位数和确定性 atrace 指标共同判断；原始 JSON 见 [证据/本次-b81bf35/ab-interleaved-summary.json](file:///Users/Zhuanz/Documents/ChatGPT/产品线/clio/冷启动开合播放页掉帧修复/证据/本次-b81bf35/ab-interleaved-summary.json)。
+
+| 场景（各 3 轮） | 包 | Janky 中位数 | gfx p50/p90/p95 中位数 | framestats complete p50/p90/p95/max 中位数 | Slow bitmap 中位数 |
+| --- | --- | ---: | --- | --- | ---: |
+| 进程重启冷启动上滑 | `7291182` | 45.3% | 38/121/200 ms | 56.0/120.3/301.5/550.3 ms | 13 |
+| 进程重启冷启动上滑 | `b81bf35` | 32.2% | 32/89/101 ms | 44.4/118.9/202.0/350.9 ms | 8 |
+| 熄屏 0.8 s 亮屏上滑 | `7291182` | 43.5% | 36/109/250 ms | 51.5/160.1/290.5/344.3 ms | 10 |
+| 熄屏 0.8 s 亮屏上滑 | `b81bf35` | 24.7% | 27/93/150 ms | 33.2/133.7/184.5/476.7 ms | 11 |
+| 两类合并（各 6 轮） | `7291182` | 44.4% | 37/115/225 ms | 53.8/140.2/296.0/447.3 ms | 11.5 |
+| 两类合并（各 6 轮） | `b81bf35` | 28.5% | 30/91/141.5 ms | 42.4/126.3/193.2/367.8 ms | 9.5 |
+
+### 界面/交互回归（最终 R8 b81bf35）
+
+- 展开态截图逐像素对比（`baseline-expanded.png` vs `final-b81-expanded.png`）：顶部封面区域（y=150..900）平均差 `0.0`、最大差 `0`；中部（y=900..1400）平均差 `0.042`、最大差 `28`（背景粒子/时间相关）。圆角裁剪与羽化由同一 path DstIn 完成，终态视觉一致。
+- Orca 交互回归（最终 R8 包）：点击迷你播放器（`0.5, 0.81`）展开、系统返回收起、快速展开后立即返回仍在首页迷你态、固定手势上滑展开/下滑收起/再次上滑、展开态播放后切换下一曲（进度重置为 0:00 且封面正常渲染）均正常；`logcat` 无 `FATAL EXCEPTION` / `ANR`。迷你播放器截图见 `final-b81-mini.png`。
+- 相关单测（b81bf35 源码）：`PlayerLayoutGeometryTest` 13/13、`PlayerExpansionMotionTest` 13/13，共 26 项 0 失败。
+
+### 交付 APK（b81bf35，R8 非 debuggable Craft）
+
+- 路径：`/Users/Zhuanz/Documents/ChatGPT/产品线/clio/冷启动开合播放页掉帧修复/Clio-craft-b81bf35-path-mask.apk`
+- 大小：13,740,135 bytes
+- SHA-256：`1b47ac119f90cd8cb0cb52ebf47f4f2641899d44557309e3ea123569faedc059`
+- 版本：`1.0.39 Clio-craft`（versionCode `1010081`）
+- dex：1 个 `classes.dex`（10,256,592 bytes，stored）
+- 签名：V2 Android Debug 证书，SHA-256 `052e2150d4afa968c2f9d33fa95c0a27b5581acb9dbd0aabb62423e1beb032ea`
+- `AndroidManifest.xml` 中 `debuggable` 属性计数：0（不可调试）
+- 校验文件：`SHA-256-b81bf35.txt`、`证书核验-b81bf35.txt`
+
+### 本轮未验证/残留
+
+- 仍只在 Orca 模拟器 `clio_plk110` 验证，未在真机复验“长时间未打开 → 冷启动立刻上滑”；真实设备/GPU 驱动未测。
+- 首帧主线程 recomposition（约 15–26 ms）与 RenderThread `shader_compile`/`cache_miss`（多帧 4–17 ms）仍是冷启动展开首帧的残留抖动来源，本次最小修复只消除羽化层每帧 Cover 整图上传，不承诺首帧完全无掉帧。
+- 交错 A/B 期间宿主机 loadavg 13.8–31.6，单轮 gfxinfo 波动大；以确定性 atrace（Cover 上传 1→0 次/帧）和交错中位数共同作为结论依据。
+- 横屏/旋转未复验（模拟器 `orca rotate landscape` 未实际切换方向）；桌面小组件路径未改动；完整单测套件未重跑。
+
+---
+
+以下为 7291182 / 06044cf 历史记录。
+
 采样设备为 Orca 模拟器 `clio_plk110`（`emulator-5554`，Android 17/API 37，1272×2772）。通过 `orca emulator attach clio_plk110 --json` 连接，未使用 `--focus`，手势全部由 `orca emulator gesture` 注入。对照安装包是工作区已有的 06044cf 构建产物 [app-craft.apk](app/build/outputs/apk/craft/app-craft.apk)，SHA-256 为 `8d10b6cc53b511d8bff0ecc6ac5c058a80b5a2faa7fa170c0619a140a777b736`，版本 `1.0.39 Clio-craft`。
 
 固定上滑数据为 17 点，起点 `(0.50, 0.82)`，终点 `(0.50, 0.18)`，中间每点纵向移动 `0.04`。统计来自 `dumpsys gfxinfo btm.m.auraplayer.craft framestats`，`p99` 是 Android gfxinfo 桶值，`complete_ms` 为 `FrameCompleted - IntendedVsync`。
