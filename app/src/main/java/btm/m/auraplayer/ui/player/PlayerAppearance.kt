@@ -495,6 +495,7 @@ internal fun AnimatedPlayerArtwork(
     placeholderBackgroundColor: Color = Color.Transparent,
     slideDistancePx: Float? = null,
     onAspectRatioResolved: ((Float) -> Unit)? = null,
+    clipToShape: Boolean = true,
 ) {
     var current by remember { mutableStateOf(artwork) }
     var currentKey by remember { mutableStateOf(transitionKey) }
@@ -515,6 +516,9 @@ internal fun AnimatedPlayerArtwork(
     val t = progress.value
     fun Modifier.frame(incoming: Boolean): Modifier {
         val blurDp = if (animation == CoverAnimation.BLUR) 18f * if (incoming) 1f - t else t else 0f
+        if (incoming && t >= 0.999f && !clipToShape) {
+            return then(if (placeholderBackgroundColor.alpha > 0f) Modifier.background(placeholderBackgroundColor) else Modifier)
+        }
         return graphicsLayer {
             val at = if (incoming) 1f - t else t
             val slideWidth = maxOf(size.width, slideDistancePx ?: size.width)

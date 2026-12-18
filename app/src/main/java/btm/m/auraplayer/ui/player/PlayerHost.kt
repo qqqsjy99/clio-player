@@ -3591,9 +3591,14 @@ internal fun Cover(uri: String, modifier: Modifier, radius: Dp, bottomRadius: Dp
     )
     val feather = immersiveFeather.coerceIn(0f, 1f)
     val coverBackdrop = rememberMiuixBackdrop { drawContent() }
+    val coverShape = RoundedCornerShape(topStart = radius, topEnd = topEndRadius, bottomStart = bottomRadius, bottomEnd = bottomEndRadius)
     val featherMask = if (feather > 0.001f) {
         Modifier
-            .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+            .graphicsLayer {
+                compositingStrategy = CompositingStrategy.Offscreen
+                this.shape = coverShape
+                clip = true
+            }
             .drawWithContent {
                 drawContent()
                 val fadeStart = 1f - 0.42f * feather
@@ -3619,7 +3624,6 @@ internal fun Cover(uri: String, modifier: Modifier, radius: Dp, bottomRadius: Dp
     } else {
         Modifier
     }
-    val coverShape = RoundedCornerShape(topStart = radius, topEnd = topEndRadius, bottomStart = bottomRadius, bottomEnd = bottomEndRadius)
     val placeholderColor = if (showPlaceholderBackground) Color.White.copy(alpha = .12f * (1f - feather)) else Color.Transparent
     val adaptIrregular = LocalAdaptIrregularCovers.current && feather <= 0.001f && !immersiveHorizontal && uri.isNotBlank()
     val cachedRatio = rememberCoverAspectRatio(uri, enabled = adaptIrregular)
@@ -3664,6 +3668,7 @@ internal fun Cover(uri: String, modifier: Modifier, radius: Dp, bottomRadius: Dp
                             placeholderBackgroundColor = placeholderColor,
                             slideDistancePx = slideDistancePx,
                             onAspectRatioResolved = if (adaptIrregular) ({ measuredRatio = it }) else null,
+                            clipToShape = feather <= 0.001f,
                         )
                     } else if (showPlaceholderBackground) {
                         Box(
@@ -3698,7 +3703,6 @@ internal fun Cover(uri: String, modifier: Modifier, radius: Dp, bottomRadius: Dp
                     Box(
                         Modifier
                             .matchParentSize()
-                            .clip(coverShape)
                             .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
                             .progressiveTextureBlur(
                                 backdrop = coverBackdrop,
@@ -3778,7 +3782,7 @@ internal fun Cover(uri: String, modifier: Modifier, radius: Dp, bottomRadius: Dp
             }
             Box(Modifier.fillMaxSize().clip(coverShape).graphicsLayer { alpha = fromAlpha }.blur((progress * 26f).dp)) {
                 if (fromReq != null) AsyncImage(fromReq, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                else if (uri.isNotBlank()) AnimatedPlayerArtwork(uri, transitionKey, animation, animate, shape = coverShape, placeholderBackgroundColor = placeholderColor)
+                else if (uri.isNotBlank()) AnimatedPlayerArtwork(uri, transitionKey, animation, animate, shape = coverShape, placeholderBackgroundColor = placeholderColor, clipToShape = feather <= 0.001f)
             }
             Box(Modifier.fillMaxSize().clip(coverShape).graphicsLayer { alpha = toAlpha }.blur(((1f - progress) * 26f).dp)) {
                 if (toReq != null) AsyncImage(toReq, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
