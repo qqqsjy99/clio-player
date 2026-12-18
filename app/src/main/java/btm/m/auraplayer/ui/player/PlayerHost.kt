@@ -3594,11 +3594,7 @@ internal fun Cover(uri: String, modifier: Modifier, radius: Dp, bottomRadius: Dp
     val coverShape = RoundedCornerShape(topStart = radius, topEnd = topEndRadius, bottomStart = bottomRadius, bottomEnd = bottomEndRadius)
     val featherMask = if (feather > 0.001f) {
         Modifier
-            .graphicsLayer {
-                compositingStrategy = CompositingStrategy.Offscreen
-                this.shape = coverShape
-                clip = true
-            }
+            .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
             .drawWithContent {
                 drawContent()
                 val fadeStart = 1f - 0.42f * feather
@@ -3612,7 +3608,19 @@ internal fun Cover(uri: String, modifier: Modifier, radius: Dp, bottomRadius: Dp
                     mid2 to Color.Black.copy(alpha = 1f - 0.76f * feather),
                     1f to Color.Black.copy(alpha = endAlpha),
                 )
-                drawRect(
+                val mask = Path().apply {
+                    addRoundRect(
+                        RoundRect(
+                            0f, 0f, size.width, size.height,
+                            topLeftCornerRadius = CornerRadius(radius.toPx()),
+                            topRightCornerRadius = CornerRadius(topEndRadius.toPx()),
+                            bottomRightCornerRadius = CornerRadius(bottomEndRadius.toPx()),
+                            bottomLeftCornerRadius = CornerRadius(bottomRadius.toPx()),
+                        ),
+                    )
+                }
+                drawPath(
+                    path = mask,
                     brush = if (immersiveHorizontal) {
                         Brush.horizontalGradient(*stops)
                     } else {
