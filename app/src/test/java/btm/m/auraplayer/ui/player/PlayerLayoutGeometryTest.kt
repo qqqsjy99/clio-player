@@ -184,6 +184,12 @@ class PlayerLayoutGeometryTest {
         assertFalse(shouldPreparePlayerBackground(canPrepare = false, prepared = false))
     }
 
+    @Test fun chromePrewarmOnlyRunsWhileMiniStageIsPrepared() {
+        assertTrue(shouldPrewarmPlayerChrome(prepareStage = true, chromeVisible = false))
+        assertFalse(shouldPrewarmPlayerChrome(prepareStage = true, chromeVisible = true))
+        assertFalse(shouldPrewarmPlayerChrome(prepareStage = false, chromeVisible = false))
+    }
+
     @Test fun morphBackgroundVisibilityOnlySwitchesAtCollapsedAnchor() {
         assertFalse(playerMorphBackgroundVisible(0f))
         assertFalse(playerMorphBackgroundVisible(-.2f))

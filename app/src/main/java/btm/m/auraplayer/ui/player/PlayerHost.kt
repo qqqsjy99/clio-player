@@ -120,6 +120,10 @@ internal fun playerMorphBackgroundVisible(expansion: Float): Boolean = expansion
 internal fun shouldPreparePlayerBackground(canPrepare: Boolean, prepared: Boolean): Boolean =
     canPrepare && !prepared
 
+/** Hidden expansion-chrome prewarm is only needed while the mini player is showing. */
+internal fun shouldPrewarmPlayerChrome(prepareStage: Boolean, chromeVisible: Boolean): Boolean =
+    prepareStage && !chromeVisible
+
 @Immutable
 internal data class PlayerSurfaceStyle(
     val isDark: Boolean = true,
@@ -922,6 +926,24 @@ private fun FullPlayer(model: AuraViewModel, progress: Float, expansion: State<F
     val collapsed by remember(expansion) { derivedStateOf { expansion.value == 0f } }
     val chromeVisible by remember(expansion) { derivedStateOf { playerChromeRevealVisible(expansion.value) } }
     val stageVisible by remember(expansion) { derivedStateOf { expansion.value > .05f } }
+    var prewarmChrome by remember { mutableStateOf(false) }
+    LaunchedEffect(prepareStage, chromeVisible) {
+        if (shouldPrewarmPlayerChrome(prepareStage, chromeVisible)) {
+            // Let the home frame settle, then compose the expansion chrome once without
+            // placing or drawing it, so the first morph does not pay first-use class
+            // loading, JIT and measure cost. It is dropped right after those frames.
+            withFrameNanos { }
+            prewarmChrome = true
+            try {
+                withFrameNanos { }
+                withFrameNanos { }
+            } finally {
+                prewarmChrome = false
+            }
+        } else {
+            prewarmChrome = false
+        }
+    }
     val safeDrawing = WindowInsets.safeDrawing.asPaddingValues()
     val nav = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val effectiveStatus = playerStatusInset(isMultiWindow)
@@ -1110,7 +1132,7 @@ private fun FullPlayer(model: AuraViewModel, progress: Float, expansion: State<F
             )
         }
 
-        if (chromeVisible) {
+        if (chromeVisible || prewarmChrome) {
             FullPlayerChromeAndLyricsLayer(
                 m = m,
                 model = model,
@@ -1135,6 +1157,7 @@ private fun FullPlayer(model: AuraViewModel, progress: Float, expansion: State<F
                 onQueue = onQueue,
                 onQualityMenuExpanded = { qualityMenuOpen = it },
                 openSharePage = openSharePage,
+                prewarm = prewarmChrome && !chromeVisible,
             )
         }
 
@@ -2053,6 +2076,7 @@ private fun FullPlayerChromeAndLyricsLayer(
     onQueue: () -> Unit,
     onQualityMenuExpanded: (Boolean) -> Unit,
     openSharePage: (Int, Rect?, Rect?) -> Unit,
+    prewarm: Boolean = false,
 ) {
     val landscapeGeom = m.landscapeGeom
     val immGeom = m.immGeom
@@ -2060,6 +2084,18 @@ private fun FullPlayerChromeAndLyricsLayer(
     Box(
         Modifier
             .fillMaxSize()
+            .then(
+                if (prewarm) {
+                    Modifier
+                        .clearAndSetSemantics { }
+                        .layout { measurable, constraints ->
+                            val placeable = measurable.measure(constraints)
+                            layout(placeable.width, placeable.height) { }
+                        }
+                } else {
+                    Modifier
+                }
+            )
             .graphicsLayer {
                 val morphAlpha = m.alpha
                 this.alpha = morphAlpha * m.shareChromeAlpha
