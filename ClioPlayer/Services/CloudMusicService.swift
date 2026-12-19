@@ -5,13 +5,32 @@ import Foundation
 /// 一次拉齐 QQ 音乐首页所需的全部真实数据，避免 AppState 里堆叠大量请求。
 struct QqHomePayload {
     var banners: [CloudBanner] = []
-    var playlists: [CloudPlaylist] = []
     var recommendedPlaylists: [CloudPlaylist] = []
     var hotPlaylists: [CloudPlaylist] = []
     var recommendedSongs: [Song] = []
     var newSongs: [Song] = []
     var newAlbums: [CloudAlbum] = []
     var charts: [CloudPlaylist] = []
+}
+
+struct QqUserPlaylistSections {
+    var liked: [CloudPlaylist]? = nil
+    var created: [CloudPlaylist]? = nil
+    var collected: [CloudPlaylist]? = nil
+
+    var allFailed: Bool { liked == nil && created == nil && collected == nil }
+
+    mutating func merge(_ latest: Self) {
+        liked = latest.liked ?? liked
+        created = latest.created ?? created
+        collected = latest.collected ?? collected
+    }
+
+    var playlists: [CloudPlaylist] {
+        var seen = Set<String>()
+        let ordered = (liked ?? []) + (created ?? []) + (collected ?? [])
+        return ordered.filter { seen.insert($0.id).inserted }
+    }
 }
 
 /// 一条网易云歌曲评论（只读展示，不含发评论）。
@@ -2091,16 +2110,8 @@ final class CloudMusicService {
         let hot = await hotTask
         let songSeedPlaylists = !recommended.isEmpty ? recommended : hot
         async let recommendedSongsTask = fetchQqRecommendedSongs(playlists: songSeedPlaylists, cookie: cookie)
-        let playlists: [CloudPlaylist]
-        if cookie.isEmpty {
-            playlists = []
-        } else {
-            playlists = await fetchQqUserPlaylists(cookie: cookie)
-        }
-
         var payload = QqHomePayload()
         payload.banners = await bannersTask
-        payload.playlists = playlists
         payload.recommendedPlaylists = recommended
         payload.hotPlaylists = hot
         payload.newSongs = await newSongsTask
@@ -2172,21 +2183,26 @@ final class CloudMusicService {
     }
 
     /// QQ 音乐个人歌单：我喜欢 + 创建的歌单 + 收藏的歌单（与 Android OfficialQqClient.playlists 一致）。
-    func fetchQqUserPlaylists(cookie: String) async -> [CloudPlaylist] {
+    func fetchQqUserPlaylists(cookie: String) async -> QqUserPlaylistSections {
         let info = qqCookieInfo(from: cookie)
-        guard !info.uin.isEmpty else { return [] }
-        var result: [CloudPlaylist] = []
+        guard !info.uin.isEmpty else { return QqUserPlaylistSections() }
 
         let profileURL = "https://c.y.qq.com/rsc/fcgi-bin/fcg_get_profile_homepage.fcg?cid=205360838&ct=24&cv=4747474&format=json&inCharset=utf8&outCharset=utf-8&notice=0&platform=yqq.json&needNewCode=0&userid=0&reqfrom=1&reqtype=0&hostUin=0&loginUin=\(info.uin)"
-        if let json = await qqGetJson(profileURL, cookie: cookie),
-           let data = json["data"] as? [String: Any],
-           let myMusic = data["mymusic"] as? [[String: Any]] {
-            for item in myMusic {
+        let createdURL = "https://c.y.qq.com/rsc/fcgi-bin/fcg_user_created_diss?hostuin=\(info.uin)&sin=0&size=200&r=\(Int(Date().timeIntervalSince1970 * 1000))&format=json&inCharset=utf8&outCharset=utf-8&notice=0&platform=yqq.json&needNewCode=0"
+        let collectedURL = "https://c.y.qq.com/fav/fcgi-bin/fcg_get_profile_order_asset.fcg?ct=24&cv=4747474&cid=205360956&userid=\(info.uin)&reqtype=3&sin=0&ein=50&format=json"
+        async let profile = qqGetJson(profileURL, cookie: cookie)
+        async let created = qqGetJson(createdURL, cookie: cookie)
+        async let collected = qqGetJson(collectedURL, cookie: cookie)
+        var result = QqUserPlaylistSections()
+
+        if let json = await profile,
+           let myMusic = qqUserPlaylistItems(in: json, key: "mymusic") {
+            result.liked = myMusic.compactMap { item in
                 let id = jsonInt64(item["id"])
-                guard id > 0 else { continue }
+                guard id > 0 else { return nil }
                 let title = (item["title"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "我喜欢的音乐"
                 let count = jsonInt(item["num0"])
-                result.append(CloudPlaylist(
+                return CloudPlaylist(
                     id: "qq:\(id)",
                     title: title,
                     subtitle: "\(count) 首歌曲",
@@ -2194,37 +2210,30 @@ final class CloudMusicService {
                     provider: .qq,
                     trackCount: count,
                     specialType: 5
-                ))
+                )
             }
         }
 
-        let createdURL = "https://c.y.qq.com/rsc/fcgi-bin/fcg_user_created_diss?hostuin=\(info.uin)&sin=0&size=200&r=\(Int(Date().timeIntervalSince1970 * 1000))&format=json&inCharset=utf8&outCharset=utf-8&notice=0&platform=yqq.json&needNewCode=0"
-        if let json = await qqGetJson(createdURL, cookie: cookie),
-           jsonInt(json["code"]) == 0,
-           let data = json["data"] as? [String: Any],
-           let list = data["disslist"] as? [[String: Any]] {
-            for item in list {
+        if let json = await created,
+           let list = qqUserPlaylistItems(in: json, key: "disslist") {
+            result.created = list.compactMap { item in
                 let special = jsonInt(item["dirid"]) == 201 ? 5 : 0
-                if let playlist = parseQqPlaylist(item, specialType: special) {
-                    result.append(playlist)
-                }
+                return parseQqPlaylist(item, specialType: special)
             }
         }
 
-        let collectedURL = "https://c.y.qq.com/fav/fcgi-bin/fcg_get_profile_order_asset.fcg?ct=24&cv=4747474&cid=205360956&userid=\(info.uin)&reqtype=3&sin=0&ein=50&format=json"
-        if let json = await qqGetJson(collectedURL, cookie: cookie),
-           jsonInt(json["code"]) == 0,
-           let data = json["data"] as? [String: Any],
-           let list = data["cdlist"] as? [[String: Any]] {
-            for item in list {
-                if let playlist = parseQqPlaylist(item) {
-                    result.append(playlist)
-                }
-            }
+        if let json = await collected,
+           let list = qqUserPlaylistItems(in: json, key: "cdlist") {
+            result.collected = list.compactMap { parseQqPlaylist($0) }
         }
 
-        var seen = Set<String>()
-        return result.filter { seen.insert($0.id).inserted }
+        return result
+    }
+
+    private func qqUserPlaylistItems(in json: [String: Any], key: String) -> [[String: Any]]? {
+        guard jsonInt(json["code"]) == 0,
+              let data = json["data"] as? [String: Any] else { return nil }
+        return data[key] as? [[String: Any]]
     }
 
     /// QQ 音乐推荐歌单（fcg_get_diss_by_tag，与 Android OfficialQqClient.recommendedPlaylists 一致）。

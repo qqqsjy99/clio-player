@@ -4,6 +4,7 @@ struct CloudHubView: View {
     @EnvironmentObject var appState: AppState
     @Environment(\.clioLandscapeWide) private var isLandscapeWide
     @Environment(\.colorScheme) private var colorScheme
+    var isActive = true
     @State private var selectedTab = 0
     @State private var hasInitializedTab = false
     @State private var selectedPlaylist: CloudPlaylist?
@@ -114,6 +115,9 @@ struct CloudHubView: View {
             }
             .onChange(of: appState.settings.cloudDefaultTab) { newTab in
                 selectedTab = newTab.rawValue
+            }
+            .task(id: isActive) {
+                if isActive { await appState.refreshQqUserPlaylists() }
             }
         }
     }
@@ -442,10 +446,20 @@ struct CloudHubView: View {
                         .padding(.horizontal, 18)
 
                     if appState.qqUserPlaylists.isEmpty {
-                        Text(appState.qqCookie.isEmpty ? "登录 QQ 音乐后同步个人歌单" : "暂无 QQ 音乐歌单")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 18)
+                        Group {
+                            if appState.qqUserPlaylistsLoading {
+                                ProgressView("正在同步 QQ 音乐歌单…")
+                            } else if appState.qqUserPlaylistsFailed {
+                                Button("同步失败，点按重试") {
+                                    Task { await appState.refreshQqUserPlaylists() }
+                                }
+                            } else {
+                                Text(appState.qqCookie.isEmpty ? "登录 QQ 音乐后同步个人歌单" : "暂无 QQ 音乐歌单")
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        .font(.footnote)
+                        .padding(.horizontal, 18)
                     } else {
                         LazyVStack(spacing: 0) {
                             ForEach(Array(appState.qqUserPlaylists.enumerated()), id: \.element.id) { idx, pl in

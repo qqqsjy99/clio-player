@@ -125,6 +125,12 @@ final class ClioWidgetBridge {
             .sink { [weak self] _ in self?.writeSnapshot(reload: true) }
             .store(in: &cancellables)
 
+        appState.$lyricTiming
+            .dropFirst()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.writeSnapshot(reload: true) }
+            .store(in: &cancellables)
+
         // 上滑回桌面前先补一次重载：`didEnterBackground` 往往在桌面首帧之后才触发，
         // 提前在 `willResignActive` 写入并请求刷新，缩短首帧停留在旧快照 / 0:00 的时间。
         NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)
@@ -267,7 +273,8 @@ final class ClioWidgetBridge {
         }
 
         let playhead = max(0, appState.audio.livePlaybackTimeMs())
-        let snapshotLines = makeLines(from: appState.lyrics, playheadMs: playhead)
+        let lyricOffset = appState.lyricTiming.offset(for: song.id)
+        let snapshotLines = makeLines(from: appState.lyrics, playheadMs: max(0, playhead + lyricOffset))
 
         // 切歌瞬间 AVPlayer 仍持有上一首 item，`audio.durationMs` 可能还是上一首总时长；
         // 只有归属当前歌曲的播放器时长才可采信，否则仅用当前歌曲元数据，避免旧时长残留。
@@ -288,6 +295,7 @@ final class ClioWidgetBridge {
         snapshot.accentHex = hexString(from: appState.effectiveAccentColor)
         snapshot.hasCover = appState.currentSong?.id == coverSongId
         snapshot.lines = snapshotLines
+        snapshot.lyricOffsetMs = lyricOffset == 0 ? nil : lyricOffset
         snapshot.updatedAt = now
 
         // 后台播放时封面下载可能被系统挂起，这里持续兜底重试，避免 4x2 一直停在占位图。

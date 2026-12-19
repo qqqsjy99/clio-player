@@ -52,6 +52,15 @@ final class AppState: ObservableObject {
     let search = SearchState()
     let sleepTimer = SleepTimerState()
     @Published var settings: AuraSettings = AuraSettings.load()
+    @Published private(set) var lyricTiming = LyricTimingPreferences.load()
+
+    func updateLyricTiming(_ change: (inout LyricTimingPreferences) -> Void) {
+        var updated = lyricTiming
+        change(&updated)
+        guard updated != lyricTiming else { return }
+        updated.save()
+        lyricTiming = updated
+    }
     @Published var dynamicAccentColor: Color = AccentThemeColor.ocean.color
     @Published var isCellularNetwork: Bool = false
     private var sleepTimerTask: Task<Void, Never>?
@@ -133,6 +142,10 @@ final class AppState: ObservableObject {
     @Published var qqNewSongs: [Song] = []
     @Published var qqBanners: [CloudBanner] = []
     @Published var qqUserPlaylists: [CloudPlaylist] = []
+    @Published private(set) var qqUserPlaylistsLoading = false
+    @Published private(set) var qqUserPlaylistsFailed = false
+    private var qqUserPlaylistSections = QqUserPlaylistSections()
+    private var qqUserPlaylistRefresh: Task<Void, Never>?
     @Published var qqRecommendedPlaylists: [CloudPlaylist] = []
     @Published var qqHotPlaylists: [CloudPlaylist] = []
     @Published var qqNewAlbums: [CloudAlbum] = []
@@ -420,7 +433,7 @@ final class AppState: ObservableObject {
         async let bannersTask = CloudMusicService.shared.fetchNeteaseBanners(cookie: neteaseCookie)
         async let chartsTask = CloudMusicService.shared.fetchNeteaseChartsWithPreview(baseCharts: cloudCharts, cookie: neteaseCookie)
         async let albumsTask = CloudMusicService.shared.fetchNeteaseDiscoverAlbums(limit: 24, offset: 0, cookie: neteaseCookie)
-        async let qqTask = CloudMusicService.shared.fetchQqHome(cookie: qqCookie)
+        async let qqTask: Void = refreshQqHome()
         async let profileTask = CloudMusicService.shared.fetchNeteaseUserProfile(cookie: neteaseCookie)
 
         let banners = await bannersTask
@@ -431,7 +444,7 @@ final class AppState: ObservableObject {
         cloudCharts = await chartsTask
         let albums = await albumsTask
         if !albums.isEmpty { discoverAlbums = albums }
-        applyQqPayload(await qqTask)
+        await qqTask
         if let profile = await profileTask {
             neteaseProfile = profile
             let playlists = await CloudMusicService.shared.fetchNeteaseUserPlaylists(uid: profile.userId, cookie: neteaseCookie)
@@ -464,7 +477,6 @@ final class AppState: ObservableObject {
 
     private func applyQqPayload(_ payload: QqHomePayload) {
         if !payload.banners.isEmpty { qqBanners = payload.banners }
-        if !payload.playlists.isEmpty { qqUserPlaylists = payload.playlists }
         if !payload.recommendedPlaylists.isEmpty { qqRecommendedPlaylists = payload.recommendedPlaylists }
         if !payload.hotPlaylists.isEmpty { qqHotPlaylists = payload.hotPlaylists }
         if !payload.recommendedSongs.isEmpty { qqRecommendedSongs = payload.recommendedSongs }
@@ -600,8 +612,33 @@ final class AppState: ObservableObject {
     /// QQ 首页板块刷新：海报 / 歌单 / 推荐 / 新歌 / 新碟 / 榜单一次拉齐。
     /// 未登录时同样拉取公开内容（对齐 Android QqHomePage），仅个人歌单依赖登录态。
     func refreshQqHome() async {
-        let payload = await CloudMusicService.shared.fetchQqHome(cookie: qqCookie)
-        applyQqPayload(payload)
+        let cookie = qqCookie
+        async let playlists: Void = refreshQqUserPlaylists()
+        let payload = await CloudMusicService.shared.fetchQqHome(cookie: cookie)
+        if cookie == qqCookie, !Task.isCancelled { applyQqPayload(payload) }
+        await playlists
+    }
+
+    func refreshQqUserPlaylists() async {
+        let cookie = qqCookie
+        guard !cookie.isEmpty, !settings.cloudDisabled else { return }
+        if let qqUserPlaylistRefresh {
+            await qqUserPlaylistRefresh.value
+            return
+        }
+
+        qqUserPlaylistsLoading = true
+        let refresh = Task { [weak self] in
+            let sections = await CloudMusicService.shared.fetchQqUserPlaylists(cookie: cookie)
+            guard let self, !Task.isCancelled, self.qqCookie == cookie else { return }
+            self.qqUserPlaylistSections.merge(sections)
+            self.qqUserPlaylists = self.qqUserPlaylistSections.playlists
+            self.qqUserPlaylistsFailed = sections.allFailed
+            self.qqUserPlaylistsLoading = false
+            self.qqUserPlaylistRefresh = nil
+        }
+        qqUserPlaylistRefresh = refresh
+        await refresh.value
     }
 
     /// 云端「通用」下拉刷新：喜欢 / 收藏专辑 / 关注艺人。
@@ -1356,6 +1393,11 @@ final class AppState: ObservableObject {
         qqCookie = normalized
         UserDefaults.standard.set(normalized, forKey: "clio.qq.cookie")
         if normalized.isEmpty || changed {
+            qqUserPlaylistRefresh?.cancel()
+            qqUserPlaylistRefresh = nil
+            qqUserPlaylistSections = QqUserPlaylistSections()
+            qqUserPlaylistsFailed = false
+            qqUserPlaylistsLoading = false
             qqUserPlaylists = []
             qqRecommendedPlaylists = []
             qqHotPlaylists = []

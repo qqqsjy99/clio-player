@@ -216,6 +216,19 @@ struct SettingsView: View {
             .buttonStyle(.plain)
 
             Divider().padding(.leading, 16)
+            sliderRow(
+                title: "全局歌词偏移",
+                valueText: LyricTimingPreferences.display(appState.lyricTiming.globalOffsetMs),
+                value: Binding(
+                    get: { Double(appState.lyricTiming.globalOffsetMs) / 1000 },
+                    set: { seconds in
+                        let offset = Int64((seconds * 10).rounded()) * LyricTimingPreferences.step
+                        appState.updateLyricTiming { $0.setGlobalOffset(offset) }
+                    }
+                ),
+                range: -10...10
+            )
+            Divider().padding(.leading, 16)
             sleepTimerRow
         }
     }

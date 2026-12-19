@@ -119,12 +119,32 @@ struct LibraryView: View {
             let groupedAlbums = Dictionary(grouping: local) { $0.album.isEmpty ? "未知专辑" : $0.album }
             cachedAlbums = groupedAlbums
                 .map { ($0.key, $0.value.first?.artworkURL ?? "", $0.value) }
-                .sorted { $0.name.localizedCompare($1.name) == .orderedAscending }
+                .sorted { lhs, rhs in
+                    let lhsKey = SongTitleIndex.sortKey(for: lhs.name)
+                    let rhsKey = SongTitleIndex.sortKey(for: rhs.name)
+                    let lhsRank = SongTitleIndex.letterRank(SongTitleIndex.letter(forSortKey: lhsKey))
+                    let rhsRank = SongTitleIndex.letterRank(SongTitleIndex.letter(forSortKey: rhsKey))
+                    if lhsRank != rhsRank { return lhsRank < rhsRank }
+                    if lhsKey != rhsKey {
+                        return lhsKey.localizedStandardCompare(rhsKey) == .orderedAscending
+                    }
+                    return lhs.name.localizedCompare(rhs.name) == .orderedAscending
+                }
 
             let groupedArtists = Dictionary(grouping: local) { $0.artist.isEmpty ? "未知艺术家" : $0.artist }
             cachedArtists = groupedArtists
                 .map { ($0.key, $0.value.first?.artworkURL ?? "", $0.value) }
-                .sorted { $0.name.localizedCompare($1.name) == .orderedAscending }
+                .sorted { lhs, rhs in
+                    let lhsKey = SongTitleIndex.sortKey(for: lhs.name)
+                    let rhsKey = SongTitleIndex.sortKey(for: rhs.name)
+                    let lhsRank = SongTitleIndex.letterRank(SongTitleIndex.letter(forSortKey: lhsKey))
+                    let rhsRank = SongTitleIndex.letterRank(SongTitleIndex.letter(forSortKey: rhsKey))
+                    if lhsRank != rhsRank { return lhsRank < rhsRank }
+                    if lhsKey != rhsKey {
+                        return lhsKey.localizedStandardCompare(rhsKey) == .orderedAscending
+                    }
+                    return lhs.name.localizedCompare(rhs.name) == .orderedAscending
+                }
         }
     }
 
@@ -145,6 +165,14 @@ struct LibraryView: View {
 
     private var albums: [(name: String, artwork: String, songs: [Song])] { cachedAlbums }
     private var artists: [(name: String, artwork: String, songs: [Song])] { cachedArtists }
+
+    private var albumAvailableLetters: Set<String> {
+        Set(albums.map { SongTitleIndex.letter(for: $0.name) })
+    }
+
+    private var artistAvailableLetters: Set<String> {
+        Set(artists.map { SongTitleIndex.letter(for: $0.name) })
+    }
 
     var body: some View {
         NavigationStack {
@@ -642,79 +670,154 @@ struct LibraryView: View {
 
     // MARK: - 专辑分栏
     private var albumsTab: some View {
-        ScrollView {
-            if albums.isEmpty {
-                emptyLocalView
-            } else {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 148), spacing: 14)], spacing: 16) {
-                    ForEach(albums, id: \.name) { album in
-                        NavigationLink {
-                            SongCollectionDetailView(
-                                title: album.name,
-                                subtitle: "\(album.songs.count) 首本地曲目",
-                                songs: album.songs,
-                                artworkURL: album.artwork
-                            )
-                        } label: {
-                            VStack(alignment: .leading, spacing: 6) {
-                                CoverArtworkView(urlString: album.artwork, size: 152, cornerRadius: 16)
-                                Text(album.name).font(.subheadline.weight(.semibold)).foregroundStyle(.primary).lineLimit(1)
-                                Text("\(album.songs.count) 首").font(.caption).foregroundStyle(.secondary)
+        ScrollViewReader { proxy in
+            ZStack(alignment: .trailing) {
+                ScrollView {
+                    if albums.isEmpty {
+                        emptyLocalView
+                    } else {
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 148), spacing: 14)], spacing: 16) {
+                            ForEach(albums, id: \.name) { album in
+                                NavigationLink {
+                                    SongCollectionDetailView(
+                                        title: album.name,
+                                        subtitle: "\(album.songs.count) 首本地曲目",
+                                        songs: album.songs,
+                                        artworkURL: album.artwork
+                                    )
+                                } label: {
+                                    VStack(alignment: .leading, spacing: 6) {
+                                        CoverArtworkView(urlString: album.artwork, size: 152, cornerRadius: 16)
+                                        Text(album.name).font(.subheadline.weight(.semibold)).foregroundStyle(.primary).lineLimit(1)
+                                        Text("\(album.songs.count) 首").font(.caption).foregroundStyle(.secondary)
+                                    }
+                                }
+                                .buttonStyle(.plain)
+                                .id("album-\(album.name)")
                             }
                         }
-                        .buttonStyle(.plain)
+                        .padding(.horizontal, 18)
+                        .padding(.top, 8)
+                        .padding(.bottom, ClioAdaptive.contentBottomPadding(
+                                landscape: isLandscapeWide,
+                                hasMiniPlayer: appState.currentSong != nil
+                            ))
+                        .padding(.trailing, isLandscapeWide ? 34 : 30)
                     }
                 }
-                .padding(.horizontal, 18)
-                .padding(.top, 8)
-                .padding(.bottom, ClioAdaptive.contentBottomPadding(
-                        landscape: isLandscapeWide,
-                        hasMiniPlayer: appState.currentSong != nil
-                    ))
+
+                if !albums.isEmpty {
+                    collectionAlphabetRail(
+                        proxy: proxy,
+                        availableLetters: albumAvailableLetters,
+                        onCommit: { letter in
+                            jumpToCollectionLetter(letter, names: albums.map(\.name), idPrefix: "album", proxy: proxy)
+                        }
+                    )
+                }
             }
         }
     }
 
     // MARK: - 艺术家分栏
     private var artistsTab: some View {
-        ScrollView {
-            if artists.isEmpty {
-                emptyLocalView
-            } else {
-                LazyVStack(spacing: 0) {
-                    ForEach(Array(artists.enumerated()), id: \.element.name) { idx, artist in
-                        NavigationLink {
-                            SongCollectionDetailView(
-                                title: artist.name,
-                                subtitle: "\(artist.songs.count) 首本地曲目",
-                                songs: artist.songs,
-                                artworkURL: artist.artwork
-                            )
-                        } label: {
-                            HStack(spacing: 12) {
-                                CoverArtworkView(urlString: artist.artwork, size: 46, cornerRadius: 23)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(artist.name).font(.body.weight(.medium)).foregroundStyle(.primary)
-                                    Text("\(artist.songs.count) 首歌曲").font(.caption).foregroundStyle(.secondary)
+        ScrollViewReader { proxy in
+            ZStack(alignment: .trailing) {
+                ScrollView {
+                    if artists.isEmpty {
+                        emptyLocalView
+                    } else {
+                        LazyVStack(spacing: 0) {
+                            ForEach(Array(artists.enumerated()), id: \.element.name) { _, artist in
+                                NavigationLink {
+                                    SongCollectionDetailView(
+                                        title: artist.name,
+                                        subtitle: "\(artist.songs.count) 首本地曲目",
+                                        songs: artist.songs,
+                                        artworkURL: artist.artwork
+                                    )
+                                } label: {
+                                    HStack(spacing: 12) {
+                                        CoverArtworkView(urlString: artist.artwork, size: 46, cornerRadius: 23)
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(artist.name).font(.body.weight(.medium)).foregroundStyle(.primary)
+                                            Text("\(artist.songs.count) 首歌曲").font(.caption).foregroundStyle(.secondary)
+                                        }
+                                        Spacer()
+                                        Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
+                                    }
+                                    .padding(.horizontal, 14)
+                                    .padding(.vertical, 10)
                                 }
-                                Spacer()
-                                Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
+                                .buttonStyle(.plain)
+                                .id("artist-\(artist.name)")
                             }
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 10)
                         }
-                        .buttonStyle(.plain)
+                        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                        .padding(.horizontal, 18)
+                        .padding(.top, 8)
+                        .padding(.bottom, ClioAdaptive.contentBottomPadding(
+                                landscape: isLandscapeWide,
+                                hasMiniPlayer: appState.currentSong != nil
+                            ))
+                        .padding(.trailing, isLandscapeWide ? 34 : 30)
                     }
                 }
-                .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-                .padding(.horizontal, 18)
-                .padding(.top, 8)
-                .padding(.bottom, ClioAdaptive.contentBottomPadding(
-                        landscape: isLandscapeWide,
-                        hasMiniPlayer: appState.currentSong != nil
-                    ))
+
+                if !artists.isEmpty {
+                    collectionAlphabetRail(
+                        proxy: proxy,
+                        availableLetters: artistAvailableLetters,
+                        onCommit: { letter in
+                            jumpToCollectionLetter(letter, names: artists.map(\.name), idPrefix: "artist", proxy: proxy)
+                        }
+                    )
+                }
             }
         }
+    }
+
+    private func jumpToCollectionLetter(
+        _ letter: String,
+        names: [String],
+        idPrefix: String,
+        proxy: ScrollViewProxy
+    ) {
+        let rank = SongTitleIndex.letterRank(letter)
+        let target = names.first(where: { SongTitleIndex.letter(for: $0) == letter })
+            ?? names.first(where: { SongTitleIndex.letterRank(SongTitleIndex.letter(for: $0)) > rank })
+            ?? names.last
+        guard let target else { return }
+        withAnimation(.easeOut(duration: 0.2)) {
+            proxy.scrollTo("\(idPrefix)-\(target)", anchor: .top)
+        }
+    }
+
+    private func collectionAlphabetRail(
+        proxy: ScrollViewProxy,
+        availableLetters: Set<String>,
+        onCommit: @escaping (String) -> Void
+    ) -> some View {
+        GeometryReader { geo in
+            let topInset: CGFloat = 10
+            let bottomInset: CGFloat = 12
+            let locateSize: CGFloat = 38
+            let gap: CGFloat = 10
+            let maxBarHeight = CGFloat(SongTitleIndex.letters.count) * 12 + 12
+            let available = max(120, geo.size.height - topInset - bottomInset - locateSize - gap)
+            let barHeight = min(maxBarHeight, available)
+            VStack(spacing: gap) {
+                AlphabetIndexBar(
+                    letters: SongTitleIndex.letters,
+                    availableLetters: availableLetters,
+                    onCommit: onCommit
+                )
+                .frame(width: 24, height: barHeight)
+            }
+            .padding(.trailing, 6)
+            .position(x: geo.size.width - 18, y: geo.size.height / 2)
+        }
+        .allowsHitTesting(true)
     }
 
     // MARK: - 歌单分栏

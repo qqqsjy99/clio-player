@@ -79,7 +79,6 @@ private struct PlayerContentStage: View {
     @State private var copiedLyricTip: String?
     @State private var controlsHiddenByImmerse = false
     @State private var autoImmerseTask: Task<Void, Never>?
-    @State private var lyricOffsetMs: Int64 = 0
     /// 竖屏舞台在播放页命名坐标空间中的原点（供形变封面精确计算静止态 Hero rect）。
     @State private var stageOriginInSurface: CGRect = .zero
     @Namespace private var lyricTransitionNS
@@ -253,9 +252,6 @@ private struct PlayerContentStage: View {
             }
         }
         .statusBarHidden(false)
-        .onChange(of: song.id) { _ in
-            lyricOffsetMs = 0
-        }
         .onChange(of: activeSheet) { sheet in
             // 弹窗出现时取消自动沉浸计时，关闭后重新开始；避免弹窗期间底层控件布局变化。
             if sheet != nil {
@@ -295,7 +291,7 @@ private struct PlayerContentStage: View {
                 LyricShareSheet(song: song, lyrics: appState.lyrics, accent: appState.effectiveAccentColor)
                     .environmentObject(appState)
             case .lyricsOptions:
-                LyricsOptionsSheet(lyricOffsetMs: $lyricOffsetMs, song: song, onShare: {
+                LyricsOptionsSheet(song: song, onShare: {
                     activeSheet = nil
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
                         activeSheet = .lyricShare
@@ -971,7 +967,8 @@ private struct PlayerContentStage: View {
         timelineActive: Bool = true,
         showsOptionsButton: Bool = true
     ) -> some View {
-        ZStack(alignment: .bottomTrailing) {
+        let lyricOffsetMs = appState.currentSong.map { appState.lyricTiming.offset(for: $0.id) } ?? 0
+        return ZStack(alignment: .bottomTrailing) {
             ImmersiveLyricsView(
                 lyrics: appState.lyrics,
                 clock: audio.clock,
@@ -986,7 +983,7 @@ private struct PlayerContentStage: View {
                 translationScale: settings.lyricTranslationScale,
                 lyricTheme: settings.lyricTheme,
                 onSeek: { ms in
-                    audio.seek(toMs: ms)
+                    audio.seek(toMs: max(0, ms - lyricOffsetMs))
                     scheduleAutoImmerse()
                 },
                 onCopy: { text in

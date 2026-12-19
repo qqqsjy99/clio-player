@@ -41,6 +41,7 @@ struct ClioWidgetSnapshot: Codable, Equatable {
     var accentHex: String = "4FA8FF"
     var hasCover: Bool = false
     var lines: [ClioWidgetLyricLine] = []
+    var lyricOffsetMs: Int64?
     var updatedAt: Date = Date()
 
     static let empty = ClioWidgetSnapshot()
@@ -55,8 +56,21 @@ struct ClioWidgetSnapshot: Codable, Equatable {
         return anchorTimeMs + Int64(elapsed * 1000.0 * playbackRate)
     }
 
-    func activeLineIndex(at timeMs: Int64) -> Int? {
+    func lyricTime(atPlayheadMs timeMs: Int64) -> Int64 {
+        max(0, timeMs + (lyricOffsetMs ?? 0))
+    }
+
+    func playheadTime(forLyricMs timeMs: Int64) -> Int64 {
+        timeMs - (lyricOffsetMs ?? 0)
+    }
+
+    var timelineEndMs: Int64 {
+        max(durationMs, playheadTime(forLyricMs: lines.last?.endTimeMs ?? 0))
+    }
+
+    func activeLineIndex(at playheadMs: Int64) -> Int? {
         guard !lines.isEmpty else { return nil }
+        let timeMs = lyricTime(atPlayheadMs: playheadMs)
         if timeMs < lines[0].timeMs { return 0 }
         var low = 0
         var high = lines.count - 1

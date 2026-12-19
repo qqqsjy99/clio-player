@@ -70,7 +70,7 @@ struct ClioWidgetRenderData {
             karaokeLayout = ClioKaraokeLayout.build(
                 line: activeLine,
                 snapshot: snapshot,
-                playheadMs: playheadMs,
+                playheadMs: snapshot.lyricTime(atPlayheadMs: playheadMs),
                 entryDate: entryDate,
                 now: now,
                 isPlaying: snapshot.isPlaying,
@@ -286,7 +286,7 @@ enum ClioWidgetTimeline {
         cover: UIImage?,
         blurredCover: UIImage?
     ) -> [ClioWidgetEntry] {
-        let songEnd = max(snapshot.durationMs, snapshot.lines.last?.endTimeMs ?? 0)
+        let songEnd = snapshot.timelineEndMs
         var playhead = max(0, snapshot.playheadMs(at: now))
         if songEnd > 0 { playhead = min(playhead, songEnd) }
 
@@ -315,9 +315,10 @@ enum ClioWidgetTimeline {
 
         var candidates: [Int64] = [playhead]
         for line in snapshot.lines {
-            if line.timeMs <= playhead { continue }
-            if line.timeMs > horizon { break }
-            candidates.append(line.timeMs)
+            let lineStart = snapshot.playheadTime(forLyricMs: line.timeMs)
+            if lineStart <= playhead { continue }
+            if lineStart > horizon { break }
+            candidates.append(lineStart)
         }
         if songEnd > playhead && songEnd <= horizon {
             candidates.append(songEnd)
@@ -466,7 +467,7 @@ struct ClioLyricProvider: TimelineProvider {
             // 时间线覆盖到歌曲结束就无需重载；否则（超长歌曲窗口用完或行数触顶）
             // 在窗口结束前 15 秒请求一次兜底重载滚动到下一段。
             let window = ClioWidgetTimeline.windowMs(for: family)
-            let songEnd = max(snapshot.durationMs, snapshot.lines.last?.endTimeMs ?? 0)
+            let songEnd = snapshot.timelineEndMs
             let playhead = snapshot.playheadMs(at: now)
             let horizonEnd = min(songEnd > playhead ? songEnd : playhead + window,
                                  playhead + window)
@@ -1254,8 +1255,8 @@ struct ClioKaraokeLayout {
             } else {
                 // 播放态：已唱完的段直接纯高亮渲染（零 ProgressView 开销）；
                 // 正在唱或尚未唱到的段交由系统级 ProgressView(timerInterval:) 连续扫光。
-                let startDate = ClioWidgetTimeline.wallDate(forPlayheadMs: segStartMs, snapshot: snapshot, now: now)
-                let rawEndDate = ClioWidgetTimeline.wallDate(forPlayheadMs: segEndMs, snapshot: snapshot, now: now)
+                let startDate = ClioWidgetTimeline.wallDate(forPlayheadMs: snapshot.playheadTime(forLyricMs: segStartMs), snapshot: snapshot, now: now)
+                let rawEndDate = ClioWidgetTimeline.wallDate(forPlayheadMs: snapshot.playheadTime(forLyricMs: segEndMs), snapshot: snapshot, now: now)
                 let endDate = max(rawEndDate, startDate.addingTimeInterval(minSweepDurationSec))
                 if endDate <= entryDate {
                     state = .lit

@@ -7,11 +7,15 @@ struct LyricsOptionsSheet: View {
     @EnvironmentObject var appState: AppState
     @Environment(\.dismiss) private var dismiss
 
-    @Binding var lyricOffsetMs: Int64
     let song: Song
     let onShare: () -> Void
 
     @State private var isTranslating = false
+    @State private var offsetDraft: Int64?
+
+    private var lyricOffsetMs: Int64 {
+        offsetDraft ?? appState.lyricTiming.offset(for: song.id)
+    }
 
     private var settings: AuraSettings { appState.settings }
 
@@ -37,6 +41,7 @@ struct LyricsOptionsSheet: View {
             }
         }
         .clioSheetPresentation(detents: [.medium, .large], preferDark: true)
+        .onChange(of: song.id) { _ in offsetDraft = nil }
     }
 
     // MARK: - 主题
@@ -203,27 +208,62 @@ struct LyricsOptionsSheet: View {
     private var timingSection: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Label("歌词进度微调", systemImage: "timer")
+                Label("歌词偏移", systemImage: "timer")
                     .font(.system(size: 14, weight: .semibold))
                 Spacer()
-                Text(lyricOffsetMs == 0 ? "0.0s" : String(format: "%+.1fs", Double(lyricOffsetMs) / 1000.0))
+                Text(LyricTimingPreferences.display(lyricOffsetMs))
                     .font(.system(size: 12, weight: .semibold, design: .monospaced))
                     .foregroundStyle(.secondary)
             }
-            HStack(spacing: 8) {
-                offsetButton(title: "提前 0.5s", icon: "gobackward.30") {
-                    lyricOffsetMs += 500
-                }
-                offsetButton(title: "重置", icon: "arrow.counterclockwise") {
-                    lyricOffsetMs = 0
-                }
-                offsetButton(title: "延后 0.5s", icon: "goforward.30") {
-                    lyricOffsetMs -= 500
+            Slider(value: Binding(
+                get: { Double(lyricOffsetMs) },
+                set: { offsetDraft = Int64($0) }
+            ), in: Double(LyricTimingPreferences.range.lowerBound)...Double(LyricTimingPreferences.range.upperBound),
+               step: Double(LyricTimingPreferences.step), onEditingChanged: { editing in
+                if !editing, let offsetDraft { setOffset(offsetDraft) }
+            }) {
+                Text("歌曲歌词偏移")
+            }
+            .tint(readableAccent)
+            .accessibilityValue(LyricTimingPreferences.display(lyricOffsetMs))
+
+            if appState.currentSong?.id == song.id, !appState.lyrics.isEmpty {
+                TimelineView(.periodic(from: .now, by: 0.2)) { _ in
+                    let time = max(0, appState.audio.livePlaybackTimeMs() + lyricOffsetMs)
+                    let line = appState.lyrics.last { $0.timeMs <= time } ?? appState.lyrics.first
+                    Text(line?.text ?? "")
+                        .font(.subheadline.weight(.semibold))
+                        .lineLimit(2)
+                        .frame(minHeight: 36, alignment: .leading)
                 }
             }
+
+            HStack(spacing: 8) {
+                offsetButton(title: "延后 0.1s", icon: "minus") {
+                    setOffset(lyricOffsetMs - LyricTimingPreferences.step)
+                }
+                offsetButton(title: "提前 0.1s", icon: "plus") {
+                    setOffset(lyricOffsetMs + LyricTimingPreferences.step)
+                }
+            }
+            HStack(spacing: 8) {
+                offsetButton(title: "跟随全局", icon: "globe") { setOffset(nil) }
+                    .disabled(appState.lyricTiming.override(for: song.id) == nil)
+                offsetButton(title: "重置", icon: "arrow.counterclockwise") { setOffset(0) }
+            }
+            Text(appState.lyricTiming.override(for: song.id) == nil
+                 ? "跟随全局 · \(LyricTimingPreferences.display(appState.lyricTiming.globalOffsetMs))"
+                 : "仅对这首歌曲生效")
+                .font(.caption)
+                .foregroundStyle(.secondary)
         }
         .padding(14)
         .background(Color.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+
+    private func setOffset(_ offset: Int64?) {
+        appState.updateLyricTiming { $0.setOffset(offset, for: song.id) }
+        offsetDraft = nil
     }
 
     private func offsetButton(title: String, icon: String, action: @escaping () -> Void) -> some View {
@@ -234,7 +274,7 @@ struct LyricsOptionsSheet: View {
             }
             .foregroundStyle(.primary.opacity(0.88))
             .frame(maxWidth: .infinity)
-            .frame(height: 34)
+            .frame(minHeight: 44)
             .background(Color.white.opacity(0.075), in: Capsule())
         }
         .buttonStyle(ClioPressScaleButtonStyle(scale: 0.95))
