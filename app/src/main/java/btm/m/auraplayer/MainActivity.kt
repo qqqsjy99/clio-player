@@ -2,6 +2,7 @@ package btm.m.auraplayer
 
 import android.os.Bundle
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.view.KeyEvent
 import android.view.WindowManager
 import androidx.compose.runtime.getValue
@@ -20,12 +21,17 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        if (BuildConfig.CLIO_CAR_EDITION) {
+            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        }
         window.attributes = window.attributes.apply {
             layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
         }
         mediaPlayerRequest = savedInstanceState?.getInt("mediaPlayerRequest", 0) ?: 0
         if (savedInstanceState == null) {
-            btm.m.auraplayer.widget.WidgetUpdateCoordinator.deferLyricUpdateForStartup()
+            if (!BuildConfig.CLIO_CAR_EDITION) {
+                btm.m.auraplayer.widget.WidgetUpdateCoordinator.deferLyricUpdateForStartup()
+            }
             acceptMediaIntent(intent)
         }
         setContent { AuraRoot(model) }

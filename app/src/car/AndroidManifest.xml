@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!-- Car head-unit edition: landscape only, phone-only components are removed. -->
+    <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" tools:node="remove" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" tools:node="remove" />
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" tools:node="remove" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" tools:node="remove" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" tools:node="remove" />
+
+    <!-- Donation QR scanning (WeChat/Alipay) and GitHub updates are not part of the car edition. -->
+    <queries tools:node="remove" />
+
+    <application>
+        <activity
+            android:name=".MainActivity"
+            android:screenOrientation="sensorLandscape"
+            tools:node="merge" />
+
+        <!-- Lyric-on/lockscreen and OPLUS media-history metadata are phone-only. -->
+        <meta-data android:name="io.github.andrealtb.lockscreenlyrics.OPLUS_MEDIA_HISTORY" tools:node="remove" />
+        <meta-data android:name="lyricon_module" tools:node="remove" />
+        <meta-data android:name="lyricon_module_author" tools:node="remove" />
+        <meta-data android:name="lyricon_module_description" tools:node="remove" />
+
+        <!-- Rear screen (背屏) is a phone dual-screen feature. -->
+        <activity
+            android:name=".RearPlayerActivity"
+            tools:node="remove" />
+
+        <!-- DLNA casting is phone-only. -->
+        <service android:name=".cast.DlnaCastService" tools:node="remove" />
+
+        <!-- Desktop home-screen widgets are phone-only; car launchers have no widget host. -->
+        <receiver android:name=".widget.AuraPlayerWidget2x2Provider" tools:node="remove" />
+        <receiver android:name=".widget.AuraPlayerWidget4x1Provider" tools:node="remove" />
+        <receiver android:name=".widget.AuraPlayerWidgetProvider" tools:node="remove" />
+        <receiver android:name=".widget.AuraPlayerWidget4x3Provider" tools:node="remove" />
+        <receiver android:name=".widget.AuraPlayerWidget4x4Provider" tools:node="remove" />
+        <receiver android:name=".widget.AuraCoverWidgetProvider" tools:node="remove" />
+        <receiver android:name=".widget.AuraLyricWidgetProvider" tools:node="remove" />
+        <receiver android:name=".widget.WidgetActionReceiver" tools:node="remove" />
+
+        <!-- Shizuku is only used by the removed rear-screen privilege module. -->
+        <provider android:name="rikka.shizuku.ShizukuProvider" tools:node="remove" />
+    </application>
+</manifest>

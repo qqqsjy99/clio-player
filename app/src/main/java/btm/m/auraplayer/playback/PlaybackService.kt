@@ -30,6 +30,7 @@ import androidx.media3.session.CacheBitmapLoader
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import btm.m.auraplayer.AuraApplication
+import btm.m.auraplayer.BuildConfig
 import btm.m.auraplayer.MainActivity
 import btm.m.auraplayer.R
 import btm.m.auraplayer.auramix.AuraMixManager
@@ -304,7 +305,9 @@ class PlaybackService : MediaSessionService() {
                     )) {
                     // Media3 rewrites the platform metadata on state/seek changes and drops
                     // extras; SystemUI (ColorOS 媒体空间 / 锁屏) then loses lyricInfo.
-                    systemLyricPublisher.reapplyIfMissing(trackKey(player.currentMediaItem))
+                    if (!BuildConfig.CLIO_CAR_EDITION) {
+                        systemLyricPublisher.reapplyIfMissing(trackKey(player.currentMediaItem))
+                    }
                 }
                 if (events.containsAny(
                         androidx.media3.common.Player.EVENT_PLAYBACK_STATE_CHANGED,
@@ -327,11 +330,15 @@ class PlaybackService : MediaSessionService() {
                         androidx.media3.common.Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED,
                     )) {
                     saveState(player, checkQueueContent = maybeQueueContentChanged)
-                    WidgetUpdateCoordinator.requestUpdate(this@PlaybackService)
-                    app.cutoutRingController.notifyPlaybackChanged()
+                    if (!BuildConfig.CLIO_CAR_EDITION) {
+                        WidgetUpdateCoordinator.requestUpdate(this@PlaybackService)
+                        app.cutoutRingController.notifyPlaybackChanged()
+                    }
                 }
-                // 逐字歌词组件只在实例存在时工作；这里只做事件分发，没有组件时控制器立即退出。
-                lyricWidgetController?.onPlayerEvents(events)
+                if (!BuildConfig.CLIO_CAR_EDITION) {
+                    // 逐字歌词组件只在实例存在时工作；这里只做事件分发，没有组件时控制器立即退出。
+                    lyricWidgetController?.onPlayerEvents(events)
+                }
             }
         })
         val activity = PendingIntent.getActivity(this, 1, Intent(this, MainActivity::class.java)
@@ -342,22 +349,26 @@ class PlaybackService : MediaSessionService() {
         playerInstance = player
         transportInstance = transport
         val bitmapLoader = CacheBitmapLoader(AuraMediaBitmapLoader(this, DataSourceBitmapLoader(this)))
-        setMediaNotificationProvider(lyricNotificationProvider)
+        if (!BuildConfig.CLIO_CAR_EDITION) {
+            setMediaNotificationProvider(lyricNotificationProvider)
+        }
         session = MediaSession.Builder(this, transport)
             .setSessionActivity(activity)
             .setBitmapLoader(bitmapLoader)
             .build()
-        lyriconBridge = LyriconPlaybackBridge(app, player, serviceScope)
-        mediaChannelLyricBridge = MediaChannelLyricBridge(
-            app = app,
-            player = player,
-            scope = serviceScope,
-            publisher = systemLyricPublisher,
-            notificationProvider = lyricNotificationProvider,
-            requestNotificationUpdate = ::triggerNotificationUpdate,
-        )
-        lyricWidgetController = LyricWidgetController(app, player, serviceScope).also { it.sync() }
-        WidgetUpdateCoordinator.requestUpdate(this)
+        if (!BuildConfig.CLIO_CAR_EDITION) {
+            lyriconBridge = LyriconPlaybackBridge(app, player, serviceScope)
+            mediaChannelLyricBridge = MediaChannelLyricBridge(
+                app = app,
+                player = player,
+                scope = serviceScope,
+                publisher = systemLyricPublisher,
+                notificationProvider = lyricNotificationProvider,
+                requestNotificationUpdate = ::triggerNotificationUpdate,
+            )
+            lyricWidgetController = LyricWidgetController(app, player, serviceScope).also { it.sync() }
+            WidgetUpdateCoordinator.requestUpdate(this)
+        }
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
                 when (intent.action) {
@@ -474,7 +485,7 @@ class PlaybackService : MediaSessionService() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val result = super.onStartCommand(intent, flags, startId)
         val action = intent?.action
-        if (action in WidgetActionReceiver.SUPPORTED_ACTIONS) {
+        if (!BuildConfig.CLIO_CAR_EDITION && action in WidgetActionReceiver.SUPPORTED_ACTIONS) {
             if ((playerInstance?.mediaItemCount ?: 0) <= 0) {
                 ensureFallbackForegroundAndStop()
             } else {
@@ -492,7 +503,7 @@ class PlaybackService : MediaSessionService() {
 
     /** 桌面歌词组件新增/删除/尺寸变化时由广播转交给控制器。 */
     internal fun onLyricWidgetsChanged() {
-        lyricWidgetController?.onWidgetsChanged()
+        if (!BuildConfig.CLIO_CAR_EDITION) lyricWidgetController?.onWidgetsChanged()
     }
 
     internal fun currentPlaybackRequest(): Boolean? = transportInstance?.isPlayRequested
@@ -547,7 +558,7 @@ class PlaybackService : MediaSessionService() {
                 }
             }
         }
-        WidgetUpdateCoordinator.requestUpdate(this)
+        if (!BuildConfig.CLIO_CAR_EDITION) WidgetUpdateCoordinator.requestUpdate(this)
     }
 
     private fun ensureFallbackForegroundAndStop() {
@@ -589,12 +600,14 @@ class PlaybackService : MediaSessionService() {
             runCatching { getSystemService(AudioManager::class.java)?.unregisterAudioDeviceCallback(cb) }
         }
         audioDeviceCallback = null
-        lyriconBridge?.close()
-        lyriconBridge = null
-        mediaChannelLyricBridge?.release()
-        mediaChannelLyricBridge = null
-        lyricWidgetController?.release()
-        lyricWidgetController = null
+        if (!BuildConfig.CLIO_CAR_EDITION) {
+            lyriconBridge?.close()
+            lyriconBridge = null
+            mediaChannelLyricBridge?.release()
+            mediaChannelLyricBridge = null
+            lyricWidgetController?.release()
+            lyricWidgetController = null
+        }
         serviceScope.cancel()
         auraMix?.close(); auraMix = null
         (application as AuraApplication).effects.audioSessionId = 0
@@ -607,8 +620,10 @@ class PlaybackService : MediaSessionService() {
         }
         queueStore.shutdown()
         session = null
-        (application as AuraApplication).cutoutRingController.notifyPlaybackChanged()
-        WidgetUpdateCoordinator.requestUpdate(this)
+        if (!BuildConfig.CLIO_CAR_EDITION) {
+            (application as AuraApplication).cutoutRingController.notifyPlaybackChanged()
+            WidgetUpdateCoordinator.requestUpdate(this)
+        }
         super.onDestroy()
     }
 
@@ -616,10 +631,15 @@ class PlaybackService : MediaSessionService() {
         item?.let { it.mediaId.ifBlank { it.localConfiguration?.uri?.toString().orEmpty() } }.orEmpty()
 
     /** Updates ColorOS lyric metadata without touching the player's playlist or current item. */
-    internal fun publishSystemLyric(trackKey: String, lyricInfo: String?) =
+    internal fun publishSystemLyric(trackKey: String, lyricInfo: String?) {
+        if (BuildConfig.CLIO_CAR_EDITION) return
         systemLyricPublisher.publish(trackKey, lyricInfo)
+    }
 
-    internal fun refreshLyricon() = lyriconBridge?.refreshTranslation()
+    internal fun refreshLyricon() {
+        if (BuildConfig.CLIO_CAR_EDITION) return
+        lyriconBridge?.refreshTranslation()
+    }
 
     private fun notifyAuraSingTrack(app: AuraApplication, player: androidx.media3.common.Player) {
         val item = player.currentMediaItem

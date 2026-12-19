@@ -49,6 +49,7 @@ require(clioGithubRepository.isEmpty() || clioGithubRepository.matches(Regex("[A
     "clioGithubRepository must be in owner/repository format"
 }
 val buildingCraft = gradle.startParameter.taskNames.any { it.contains("craft", ignoreCase = true) }
+val buildingCar = gradle.startParameter.taskNames.any { it.contains("Car") }
 val craftRepositoryRequired =
     "Craft builds require -PclioGithubRepository=owner/repository; empty values silently remove feedback and update entries"
 require(!buildingCraft || clioGithubRepository.isNotEmpty()) { craftRepositoryRequired }
@@ -60,6 +61,11 @@ val craftSigningRequired =
 require(
     !buildingCraft || craftDebuggable || hasReleaseSigning || allowDebugSigning,
 ) { craftSigningRequired }
+val carSigningRequired =
+    "Car builds are non-debuggable and need release signing values, or -PclioAllowDebugSigning=true " +
+        "to intentionally use the Android Debug certificate for local delivery"
+require(!buildingCar || hasReleaseSigning || allowDebugSigning) { carSigningRequired }
+val carSourceAssetsDir = providers.gradleProperty("clioCarSourceAssetsDir").orNull?.trim().orEmpty()
 gradle.taskGraph.whenReady {
     val hasCraftTask = allTasks.any {
         it.project == project && it.name.contains("craft", ignoreCase = true)
@@ -68,6 +74,10 @@ gradle.taskGraph.whenReady {
     require(
         !hasCraftTask || craftDebuggable || hasReleaseSigning || allowDebugSigning,
     ) { craftSigningRequired }
+    val hasCarTask = allTasks.any {
+        it.project == project && it.name.contains("Car")
+    }
+    require(!hasCarTask || hasReleaseSigning || allowDebugSigning) { carSigningRequired }
 }
 
 val clioUpdateFeedUrl = providers.gradleProperty("clioUpdateFeedUrl")
@@ -119,6 +129,7 @@ android {
         buildConfigField("String", "CLIO_GITHUB_REPOSITORY", buildConfigString(clioGithubRepository))
         buildConfigField("String", "CLIO_UPDATE_FEED_URL", buildConfigString(clioUpdateFeedUrl))
         buildConfigField("String", "BUILD_DATE", buildConfigString(buildDate))
+        buildConfigField("boolean", "CLIO_CAR_EDITION", "false")
         ndk {
             abiFilters += listOf("arm64-v8a")
         }
@@ -151,7 +162,7 @@ android {
     buildTypes {
         release {
             isMinifyEnabled = true
-            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro", "proguard-phone-features.pro")
             if (hasReleaseSigning) {
                 signingConfig = signingConfigs.getByName("release")
             }
@@ -164,13 +175,41 @@ android {
                 signingConfig = signingConfigs.getByName("release")
             }
             if (isMinifyEnabled) {
-                proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+                proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro", "proguard-phone-features.pro")
             }
             applicationIdSuffix = ".craft"
             versionNameSuffix = "-craft"
             manifestPlaceholders["appLabel"] = "Clio Player"
             resValue("string", "default_cloud_search_source", "all")
             matchingFallbacks += listOf("debug")
+        }
+        create("car") {
+            initWith(getByName("release"))
+            isDebuggable = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            signingConfig = if (hasReleaseSigning) {
+                signingConfigs.getByName("release")
+            } else {
+                signingConfigs.getByName("debug")
+            }
+            applicationIdSuffix = ".car"
+            versionNameSuffix = "-car"
+            manifestPlaceholders["appLabel"] = "Clio 车机版"
+            resValue("string", "default_cloud_search_source", "all")
+            buildConfigField("boolean", "CLIO_CAR_EDITION", "true")
+            // Car builds are delivered locally and must never offer phone GitHub releases as updates.
+            buildConfigField("String", "CLIO_GITHUB_REPOSITORY", "\"\"")
+            buildConfigField("String", "CLIO_UPDATE_FEED_URL", "\"\"")
+            matchingFallbacks += listOf("release")
+        }
+    }
+    sourceSets {
+        named("car") {
+            if (carSourceAssetsDir.isNotEmpty()) {
+                assets.srcDir(file(carSourceAssetsDir))
+            }
         }
     }
     packaging {
@@ -179,6 +218,19 @@ android {
                 "**/libonnxruntime.so",
                 "**/libonnxruntime4j_jni.so",
             )
+        }
+    }
+}
+androidComponents {
+    onVariants { variant ->
+        if (variant.buildType == "car") {
+            // Car edition is delivered as a side-loaded, compact head-unit APK: deflate dex, keep
+            // only zh/en resources and drop Japanese assets (stored in the phone-only asset source).
+            variant.packaging.dex.useLegacyPackaging.set(true)
+            variant.androidResources.localeFilters.addAll("zh", "en")
+        } else {
+            // Japanese UI copy/legal documents stay phone-only; car keeps zh + en only.
+            variant.sources.assets?.addStaticSourceDirectory("src/phone/assets")
         }
     }
 }

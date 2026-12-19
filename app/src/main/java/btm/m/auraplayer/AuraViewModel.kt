@@ -1377,6 +1377,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
     fun syncSystemStatusLyric(
         config: btm.m.auraplayer.playback.StatusBarLyricConfig = app.statusLyric.state.value,
     ) {
+        if (BuildConfig.CLIO_CAR_EDITION) return
         val song = current ?: return
         val service = btm.m.auraplayer.playback.PlaybackService.activeInstance
         if (service == null) {

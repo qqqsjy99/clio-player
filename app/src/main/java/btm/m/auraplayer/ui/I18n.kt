@@ -14,7 +14,9 @@ object I18n {
     fun initialize(context: Context, selected: String) {
         language = selected
         english = runCatching { JSONObject(context.assets.open("languages/en.json").bufferedReader().use { it.readText() }).getJSONObject("strings") }.getOrDefault(JSONObject())
-        japanese = runCatching { JSONObject(context.assets.open("languages/ja.json").bufferedReader().use { it.readText() }).getJSONObject("strings") }.getOrDefault(JSONObject())
+        if (!btm.m.auraplayer.BuildConfig.CLIO_CAR_EDITION) {
+            japanese = runCatching { JSONObject(context.assets.open("languages/ja.json").bufferedReader().use { it.readText() }).getJSONObject("strings") }.getOrDefault(JSONObject())
+        }
     }
     fun text(key: String, fallback: String): String = when (language) {
         "en" -> english.optString(key, fallback)

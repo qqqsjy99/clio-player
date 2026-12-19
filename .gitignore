@@ -20,3 +20,8 @@ server/*.log
 *.jks
 *.keystore
 *.hprof
+
+# Car edition embedded LX source is staged outside the repo; never commit personal source scripts.
+car-source/
+app/src/main/assets/car-source/
+app/src/car/assets/car-source/

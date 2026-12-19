@@ -100,6 +100,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import btm.m.auraplayer.AuraViewModel
+import btm.m.auraplayer.BuildConfig
 import btm.m.auraplayer.MainActivity
 import btm.m.auraplayer.ui.navigation.DampedDragAnimation
 import btm.m.auraplayer.ui.navigation.InteractiveHighlight
@@ -748,8 +749,12 @@ private fun OobeStatusCard(
 @Composable
 private fun OobeLanguageCard(model: AuraViewModel) {
     val current = model.settings.value.language
-    val values = listOf("zh", "en", "ja")
-    val labels = listOf(tr("chinese", "简体中文"), tr("english", "English"), "日本語")
+    val values = if (BuildConfig.CLIO_CAR_EDITION) listOf("zh", "en") else listOf("zh", "en", "ja")
+    val labels = if (BuildConfig.CLIO_CAR_EDITION) {
+        listOf(tr("chinese", "简体中文"), tr("english", "English"))
+    } else {
+        listOf(tr("chinese", "简体中文"), tr("english", "English"), "日本語")
+    }
     val selected = values.indexOf(current).coerceAtLeast(0)
     SeamlessCard(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp, insideMargin = PaddingValues(0.dp)) {
         GlassDropdownPreference(
@@ -934,26 +939,49 @@ private fun OobeFeaturesPage(
             ),
             accent = if (isDark) Color(0xFF6B9FA6) else Color(0xFF52878E),
         ),
-        OobeFeatureItem(
-            artwork = OobeFeatureArtwork.WIDGETS_REAR,
-            badge = tr("oobe_feat_widget_badge", "多端触达"),
-            title = tr("oobe_feat_widget_title", "背屏协同与桌面小组件"),
-            description = tr(
-                "oobe_feat_widget_desc",
-                "提供多尺寸桌面灵动小组件，并适配背屏沉浸播放控制，息屏或桌面均可随手切歌。",
-            ),
-            accent = if (isDark) Color(0xFF959DA8) else Color(0xFF6B727D),
-        ),
-        OobeFeatureItem(
-            artwork = OobeFeatureArtwork.TAG_LYRIC_SHARE,
-            badge = tr("oobe_feat_share_badge", "精雕细节"),
-            title = tr("oobe_feat_share_title", "歌词分享卡片与标签编辑"),
-            description = tr(
-                "oobe_feat_share_desc",
-                "内置多套极简排版模板一键生成歌词分享图，并支持本地无损音频元数据与封面编辑。",
-            ),
-            accent = if (isDark) Color(0xFFA8839D) else Color(0xFF8F6B84),
-        ),
+        if (BuildConfig.CLIO_CAR_EDITION) {
+            OobeFeatureItem(
+                artwork = OobeFeatureArtwork.WIDGETS_REAR,
+                badge = tr("oobe_feat_car_badge", "车载横屏"),
+                title = tr("oobe_feat_car_title", "车机横屏宽屏体验"),
+                description = tr(
+                    "oobe_feat_car_desc",
+                    "针对车载宽屏优化分栏布局与迷你播放器，常用页面一屏可达，操作路径更短。",
+                ),
+                accent = if (isDark) Color(0xFF959DA8) else Color(0xFF6B727D),
+            )
+            OobeFeatureItem(
+                artwork = OobeFeatureArtwork.TAG_LYRIC_SHARE,
+                badge = tr("oobe_feat_share_badge", "精雕细节"),
+                title = tr("oobe_feat_share_title", "歌词分享卡片与标签编辑"),
+                description = tr(
+                    "oobe_feat_car_share_desc",
+                    "内置多套极简排版模板，一键生成歌词分享图，记录当下聆听心情。",
+                ),
+                accent = if (isDark) Color(0xFFA8839D) else Color(0xFF8F6B84),
+            )
+        } else {
+            OobeFeatureItem(
+                artwork = OobeFeatureArtwork.WIDGETS_REAR,
+                badge = tr("oobe_feat_widget_badge", "多端触达"),
+                title = tr("oobe_feat_widget_title", "背屏协同与桌面小组件"),
+                description = tr(
+                    "oobe_feat_widget_desc",
+                    "提供多尺寸桌面灵动小组件，并适配背屏沉浸播放控制，息屏或桌面均可随手切歌。",
+                ),
+                accent = if (isDark) Color(0xFF959DA8) else Color(0xFF6B727D),
+            )
+            OobeFeatureItem(
+                artwork = OobeFeatureArtwork.TAG_LYRIC_SHARE,
+                badge = tr("oobe_feat_share_badge", "精雕细节"),
+                title = tr("oobe_feat_share_title", "歌词分享卡片与标签编辑"),
+                description = tr(
+                    "oobe_feat_share_desc",
+                    "内置多套极简排版模板一键生成歌词分享图，并支持本地无损音频元数据与封面编辑。",
+                ),
+                accent = if (isDark) Color(0xFFA8839D) else Color(0xFF8F6B84),
+            )
+        }
     )
 
     AppPage(

@@ -26,6 +26,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import btm.m.auraplayer.AuraViewModel
+import btm.m.auraplayer.BuildConfig
 import btm.m.auraplayer.data.*
 import btm.m.auraplayer.download.MusicDownloads
 import btm.m.auraplayer.ui.*
@@ -233,7 +234,9 @@ internal fun SongActionsSheet(model: AuraViewModel, request: SongActionRequest, 
                         openPage(songCreditsRoute(song))
                     }
                 } else if (!song.cloud) {
-                    action(MiuixIcons.Regular.File, tr("tag_editor", "标签编辑器"), position = SheetItemPosition.MIDDLE) { dismiss(); editTags(song) }
+                    if (!BuildConfig.CLIO_CAR_EDITION) {
+                        action(MiuixIcons.Regular.File, tr("tag_editor", "标签编辑器"), position = SheetItemPosition.MIDDLE) { dismiss(); editTags(song) }
+                    }
                     action(MiuixIcons.Regular.Info, tr("audio_info", "音频信息"), position = SheetItemPosition.BOTTOM) { audioInfoOpen = true }
                 }
             }

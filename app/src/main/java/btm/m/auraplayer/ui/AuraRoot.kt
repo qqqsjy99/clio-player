@@ -443,7 +443,9 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
         LocalLyricShareTransition provides lyricShareTransition,
         LocalTagEditorExitGuard provides tagEditorExitGuard,
         LocalBannerOverviewOpener provides { bannerOverviewRequest = it },
-        LocalOpenTagEditor provides { song -> playerOpen = false; searchOpen = false; open(tagEditorRoute(song)) },
+        LocalOpenTagEditor provides { song ->
+            if (!BuildConfig.CLIO_CAR_EDITION) { playerOpen = false; searchOpen = false; open(tagEditorRoute(song)) }
+        },
         LocalSongActions provides { request -> songActions = request; songActionsOpen = true }) {
         // MIUIX PopupLayout(renderInRootScaffold=true) must be hosted outside recorded pages.
         Scaffold(containerColor = Color.Transparent) {
@@ -1014,15 +1016,17 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                             openPage = open)
                     }
                 } }
-                val statusLyricConfig by model.app.statusLyric.state.collectAsState()
-                LaunchedEffect(
-                    model.current?.key,
-                    model.lyrics,
-                    statusLyricConfig,
-                    model.showTranslation,
-                    model.playbackRequested,
-                ) {
-                    model.syncSystemStatusLyric(statusLyricConfig)
+                if (!BuildConfig.CLIO_CAR_EDITION) {
+                    val statusLyricConfig by model.app.statusLyric.state.collectAsState()
+                    LaunchedEffect(
+                        model.current?.key,
+                        model.lyrics,
+                        statusLyricConfig,
+                        model.showTranslation,
+                        model.playbackRequested,
+                    ) {
+                        model.syncSystemStatusLyric(statusLyricConfig)
+                    }
                 }
                 val activeLocalSelectedSongs = remember(model.sortedSongs, localSelectedKeys) {
                     model.sortedSongs.filter { it.key in localSelectedKeys }
@@ -1066,23 +1070,25 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                     navigationStylePreference = settings.navigation,
                     onMountedChange = { usbHudMounted = it },
                 )
-                val activeThemePrimaryArgb = MiuixTheme.colorScheme.primary.toArgb()
-                LaunchedEffect(activeThemePrimaryArgb) {
-                    model.app.cutoutRingController.updateThemePrimaryColor(activeThemePrimaryArgb)
+                if (!BuildConfig.CLIO_CAR_EDITION) {
+                    val activeThemePrimaryArgb = MiuixTheme.colorScheme.primary.toArgb()
+                    LaunchedEffect(activeThemePrimaryArgb) {
+                        model.app.cutoutRingController.updateThemePrimaryColor(activeThemePrimaryArgb)
+                    }
+                    LaunchedEffect(model.current?.key, model.current?.artwork, model.playing, model.position, model.duration, model.playbackSpeed) {
+                        val song = model.current
+                        model.app.cutoutRingController.updateUiPlaybackFallback(
+                            if (song == null) null else CutoutRingPlaybackSnapshot(
+                                positionMs = model.position,
+                                durationMs = model.duration,
+                                isPlaying = model.playing,
+                                playbackSpeed = model.playbackSpeed,
+                                artworkUri = song.artwork,
+                            ),
+                        )
+                    }
+                    InAppCutoutRingOverlay()
                 }
-                LaunchedEffect(model.current?.key, model.current?.artwork, model.playing, model.position, model.duration, model.playbackSpeed) {
-                    val song = model.current
-                    model.app.cutoutRingController.updateUiPlaybackFallback(
-                        if (song == null) null else CutoutRingPlaybackSnapshot(
-                            positionMs = model.position,
-                            durationMs = model.duration,
-                            isPlaying = model.playing,
-                            playbackSpeed = model.playbackSpeed,
-                            artworkUri = song.artwork,
-                        ),
-                    )
-                }
-                InAppCutoutRingOverlay()
             }
         }
     }
@@ -1095,7 +1101,7 @@ private fun auraContentPadding(padding: PaddingValues, bottom: Int) = PaddingVal
 @Composable
 private fun DetailPage(route: String, model: AuraViewModel, back: () -> Unit, open: (String) -> Unit, isActive: Boolean,
                        onEnterOobe: () -> Unit = {}, landscapePaneWidth: Dp? = null) {
-    if (route == "donate") {
+    if (!BuildConfig.CLIO_CAR_EDITION && route == "donate") {
         DonatePage(back)
         return
     }
@@ -1237,7 +1243,7 @@ private fun DetailPage(route: String, model: AuraViewModel, back: () -> Unit, op
         "directory" -> model.directory?.title.orEmpty()
         else -> legalTitle(page)
     }
-    if (page == "tagEditor") {
+    if (!BuildConfig.CLIO_CAR_EDITION && page == "tagEditor") {
         val uri = Uri.decode(route.substringAfter(':'))
         TagEditorPage(model, model.localSong(uri), { if (!tagEditorExitGuard.intercept(route)) back() }, isActive)
         return
@@ -1597,7 +1603,7 @@ private fun DetailPage(route: String, model: AuraViewModel, back: () -> Unit, op
         val contentPadding = auraContentPadding(padding, chromeSpace)
         when (page) {
             "settings" -> SettingsPage(model, contentPadding, open)
-            "dlna" -> DlnaSettingsPage(model, contentPadding)
+            "dlna" -> if (!BuildConfig.CLIO_CAR_EDITION) DlnaSettingsPage(model, contentPadding)
             "cloud_settings" -> CloudSettingsPage(model, contentPadding, cloudTab, open)
             "local_settings" -> LocalSettingsPage(model, contentPadding)
             "sources" -> SourcesPage(model, contentPadding)
@@ -1648,13 +1654,13 @@ private fun DetailPage(route: String, model: AuraViewModel, back: () -> Unit, op
                 SongCreditsPage(songId, model, contentPadding)
             }
             "now_playing_settings" -> NowPlayingSettingsPage(contentPadding, open)
-            "status_bar_lyric" -> StatusBarLyricSettingsPage(contentPadding)
+            "status_bar_lyric" -> if (!BuildConfig.CLIO_CAR_EDITION) StatusBarLyricSettingsPage(contentPadding)
             "spatial_cover_downloads" -> SpatialCoverDownloadsPage(contentPadding)
             "spatial_cover_cache" -> SpatialCoverCachePage(contentPadding, open)
-            "cutout_ring" -> CutoutRingSettingsPage(contentPadding)
-            "rear_screen" -> RearScreenSettingsPage(contentPadding)
+            "cutout_ring" -> if (!BuildConfig.CLIO_CAR_EDITION) CutoutRingSettingsPage(contentPadding)
+            "rear_screen" -> if (!BuildConfig.CLIO_CAR_EDITION) RearScreenSettingsPage(contentPadding)
             "about" -> AboutPage(model, contentPadding, open, onEnterOobe)
-            "software_update" -> SoftwareUpdatePage(contentPadding, open)
+            "software_update" -> if (!BuildConfig.CLIO_CAR_EDITION) SoftwareUpdatePage(contentPadding, open)
             "update_log" -> UpdateLogPage(contentPadding)
             "localPlaylists" -> LocalPlaylistsPage(model, contentPadding)
             "albums" -> AlbumsArtistsPage(model, contentPadding, 0)

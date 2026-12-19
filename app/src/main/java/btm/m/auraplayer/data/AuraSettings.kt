@@ -499,8 +499,10 @@ class AuraSettings(context: Context) {
             .putString("qqHomeLayout", encodeHomeSectionLayout(v.qqHomeLayout, HomeSectionTarget.QQ))
             .apply()
         value = v
-        btm.m.auraplayer.widget.WidgetUpdateCoordinator.requestUpdate(appContext)
-        btm.m.auraplayer.widget.WidgetUpdateCoordinator.requestLyricUpdate(appContext, full = true)
+        if (!btm.m.auraplayer.BuildConfig.CLIO_CAR_EDITION) {
+            btm.m.auraplayer.widget.WidgetUpdateCoordinator.requestUpdate(appContext)
+            btm.m.auraplayer.widget.WidgetUpdateCoordinator.requestLyricUpdate(appContext, full = true)
+        }
     }
 
     companion object {

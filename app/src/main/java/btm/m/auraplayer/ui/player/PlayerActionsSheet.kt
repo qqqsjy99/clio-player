@@ -20,6 +20,7 @@ import androidx.compose.ui.unit.*
 import android.widget.Toast
 import btm.m.auraplayer.AuraViewModel
 import btm.m.auraplayer.AuraApplication
+import btm.m.auraplayer.BuildConfig
 import btm.m.auraplayer.data.creditedArtists
 import btm.m.auraplayer.data.isQq
 import btm.m.auraplayer.data.netease
@@ -191,8 +192,10 @@ internal fun PlayerActionsSheet(model: AuraViewModel, show: Boolean, menuBackdro
                         openPage(songCreditsRoute(song))
                     }
                 } else if (!song.cloud) {
-                    action(MiuixIcons.Regular.File, tr("tag_editor", "标签编辑器"), position = SheetItemPosition.MIDDLE) {
-                        dismiss(); closePlayer(); openPage(tagEditorRoute(song))
+                    if (!BuildConfig.CLIO_CAR_EDITION) {
+                        action(MiuixIcons.Regular.File, tr("tag_editor", "标签编辑器"), position = SheetItemPosition.MIDDLE) {
+                            dismiss(); closePlayer(); openPage(tagEditorRoute(song))
+                        }
                     }
                     action(MiuixIcons.Regular.Info, tr("audio_info", "音频信息"), position = SheetItemPosition.BOTTOM) {
                         audioInfoOpen = true

@@ -22,6 +22,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import btm.m.auraplayer.AuraViewModel
+import btm.m.auraplayer.BuildConfig
 import btm.m.auraplayer.data.CloudAccount
 import btm.m.auraplayer.data.HomeBannerTarget
 import btm.m.auraplayer.data.LibraryFilter
@@ -106,9 +107,13 @@ fun SettingsPage(model: AuraViewModel, padding: PaddingValues, open: (String) ->
         item {
             Group(tr("playback", "播放")) {
                 Preference(tr("audio_effects", "音效")) { open("audio_effects") }
-                Preference(tr("dlna_cast", "DLNA 投送")) { open("dlna") }
+                if (!BuildConfig.CLIO_CAR_EDITION) {
+                    Preference(tr("dlna_cast", "DLNA 投送")) { open("dlna") }
+                }
                 Preference(tr("now_playing_page", "正在播放界面")) { open("now_playing_settings") }
-                Preference(tr("status_bar_lyric", "词幕状态栏歌词")) { open("status_bar_lyric") }
+                if (!BuildConfig.CLIO_CAR_EDITION) {
+                    Preference(tr("status_bar_lyric", "词幕状态栏歌词")) { open("status_bar_lyric") }
+                }
                 val globalOffsetPreview = model.previewGlobalLyricOffsetMs ?: model.globalLyricOffsetMs
                 SliderPreference(
                     title = tr("global_lyric_offset", "全局歌词偏移"),
@@ -123,20 +128,22 @@ fun SettingsPage(model: AuraViewModel, padding: PaddingValues, open: (String) ->
                     },
                 )
                 Preference(tr("audio_settings", "音频")) { open("audio_settings") }
-                val cutoutRingState by model.app.cutoutRing.state.collectAsState()
-                Preference(
-                    title = tr("cutout_ring", "挖孔光环"),
-                    summary = if (cutoutRingState.enabled) {
-                        when (cutoutRingState.content) {
-                            btm.m.auraplayer.data.CutoutRingContent.SONG_PROGRESS -> tr("cutout_ring_content_progress", "歌曲进度")
-                            btm.m.auraplayer.data.CutoutRingContent.VOLUME -> tr("cutout_ring_content_volume", "媒体音量")
-                            btm.m.auraplayer.data.CutoutRingContent.AUDIO_LEVEL -> tr("cutout_ring_content_audio_level", "音频律动")
-                            btm.m.auraplayer.data.CutoutRingContent.SLEEP_TIMER -> tr("cutout_ring_content_sleep_timer", "睡眠定时")
-                        }
-                    } else null,
-                ) { open("cutout_ring") }
-                if (btm.m.auraplayer.rear.RearScreenDevice.isSupported()) {
-                    Preference(tr("rear_screen", "背屏")) { open("rear_screen") }
+                if (!BuildConfig.CLIO_CAR_EDITION) {
+                    val cutoutRingState by model.app.cutoutRing.state.collectAsState()
+                    Preference(
+                        title = tr("cutout_ring", "挖孔光环"),
+                        summary = if (cutoutRingState.enabled) {
+                            when (cutoutRingState.content) {
+                                btm.m.auraplayer.data.CutoutRingContent.SONG_PROGRESS -> tr("cutout_ring_content_progress", "歌曲进度")
+                                btm.m.auraplayer.data.CutoutRingContent.VOLUME -> tr("cutout_ring_content_volume", "媒体音量")
+                                btm.m.auraplayer.data.CutoutRingContent.AUDIO_LEVEL -> tr("cutout_ring_content_audio_level", "音频律动")
+                                btm.m.auraplayer.data.CutoutRingContent.SLEEP_TIMER -> tr("cutout_ring_content_sleep_timer", "睡眠定时")
+                            }
+                        } else null,
+                    ) { open("cutout_ring") }
+                    if (btm.m.auraplayer.rear.RearScreenDevice.isSupported()) {
+                        Preference(tr("rear_screen", "背屏")) { open("rear_screen") }
+                    }
                 }
             }
         }
@@ -145,12 +152,14 @@ fun SettingsPage(model: AuraViewModel, padding: PaddingValues, open: (String) ->
                 Preference(tr("about", "关于")) { open("about") }
             }
         }
-        item {
-            Group(tr("donate", "赞赏")) {
-                Preference(
-                    title = tr("donate_author", "赞赏作者"),
-                    summary = tr("donate_author_summary", "请作者喝杯咖啡"),
-                ) { open("donate") }
+        if (!BuildConfig.CLIO_CAR_EDITION) {
+            item {
+                Group(tr("donate", "赞赏")) {
+                    Preference(
+                        title = tr("donate_author", "赞赏作者"),
+                        summary = tr("donate_author_summary", "请作者喝杯咖啡"),
+                    ) { open("donate") }
+                }
             }
         }
     }

@@ -43,12 +43,17 @@ class AuraApplication : Application(), SingletonImageLoader.Factory {
     override fun onCreate() {
         super.onCreate()
         btm.m.auraplayer.data.PresetInstaller.installIfNeeded(this)
+        if (BuildConfig.CLIO_CAR_EDITION) {
+            btm.m.auraplayer.data.CarBuiltinSourceInstaller.installIfNeeded(this)
+        }
         settings = AuraSettings(this)
         navigationMaterial = btm.m.auraplayer.ui.navigation.NavigationMaterialStore(this)
         nowPlaying = btm.m.auraplayer.playback.NowPlayingSettings(this)
-        rearScreen = btm.m.auraplayer.rear.RearScreenSettings(this)
+        if (!BuildConfig.CLIO_CAR_EDITION) {
+            rearScreen = btm.m.auraplayer.rear.RearScreenSettings(this)
+            rearPrivilege = btm.m.auraplayer.rear.RearScreenPrivilegeManager(this)
+        }
         llmTranslation = btm.m.auraplayer.lyrics.LlmTranslationSettings(this)
-        rearPrivilege = btm.m.auraplayer.rear.RearScreenPrivilegeManager(this)
         effects = btm.m.auraplayer.audio.EffectsStore(this)
         effects.registerProcessUsbMonitor()
         auraSing = btm.m.auraplayer.sing.AuraSingEngine(this)
@@ -77,18 +82,28 @@ class AuraApplication : Application(), SingletonImageLoader.Factory {
         qqPrefs.edit().remove("qqUserId").remove("qqNickname").remove("qqAvatar").apply()
         qq = QqMusicApi({ qqEndpoint }, { qqUin }, { qqCookie }, metadataCache = sharedMetadataCache)
         providers = btm.m.auraplayer.provider.AuraProviderRuntime(this)
-        dlna = btm.m.auraplayer.cast.DlnaCastManager(this)
+        if (!BuildConfig.CLIO_CAR_EDITION) {
+            dlna = btm.m.auraplayer.cast.DlnaCastManager(this)
+        }
         I18n.initialize(this, settings.value.language)
-        cutoutRing = CutoutRingSettings(this)
+        if (!BuildConfig.CLIO_CAR_EDITION) {
+            cutoutRing = CutoutRingSettings(this)
+            cutoutRingController = btm.m.auraplayer.ui.CutoutRingOverlayController(this, cutoutRing)
+        }
         statusLyric = btm.m.auraplayer.playback.StatusBarLyricSettings(this)
-        cutoutRingController = btm.m.auraplayer.ui.CutoutRingOverlayController(this, cutoutRing)
         btm.m.auraplayer.download.MusicDownloads.resume(this)
-        btm.m.auraplayer.widget.WidgetUpdateCoordinator.requestStartupUpdate(this)
+        if (!BuildConfig.CLIO_CAR_EDITION) {
+            btm.m.auraplayer.widget.WidgetUpdateCoordinator.requestStartupUpdate(this)
+        }
     }
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        cutoutRingController.onConfigurationChanged()
-        btm.m.auraplayer.widget.WidgetUpdateCoordinator.requestStartupUpdate(this, includeLyric = true)
+        if (!BuildConfig.CLIO_CAR_EDITION) {
+            cutoutRingController.onConfigurationChanged()
+        }
+        if (!BuildConfig.CLIO_CAR_EDITION) {
+            btm.m.auraplayer.widget.WidgetUpdateCoordinator.requestStartupUpdate(this, includeLyric = true)
+        }
     }
     override fun newImageLoader(context: Context): ImageLoader = ImageLoader.Builder(context)
         .components {

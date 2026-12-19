@@ -132,10 +132,12 @@ fun AboutPage(
             }
             item {
                 SeamlessCard(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp, colors = aboutCardColors()) {
-                    ClioGitHub.issuesUrl?.let { url ->
-                        Preference(tr("clio_project_feedback", "反馈问题"), "GitHub Issues") { openUrl(context, url) }
+                    if (!BuildConfig.CLIO_CAR_EDITION) {
+                        ClioGitHub.issuesUrl?.let { url ->
+                            Preference(tr("clio_project_feedback", "反馈问题"), "GitHub Issues") { openUrl(context, url) }
+                        }
+                        Preference(tr("software_update", "软件更新")) { open("software_update") }
                     }
-                    Preference(tr("software_update", "软件更新")) { open("software_update") }
                     Preference(tr("license", "LICENSE"), "AGPL-3.0-or-later") { open("license") }
                     Preference(tr("user_agreement", "用户协议")) { open("agreement") }
                     Preference(tr("disclaimer", "免责声明")) { open("disclaimer") }
