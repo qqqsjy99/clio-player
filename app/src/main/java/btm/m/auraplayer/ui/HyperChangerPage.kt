@@ -26,6 +26,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
+import btm.m.auraplayer.BuildConfig
 import btm.m.auraplayer.ui.navigation.*
 import com.itos.coui.backdrop.CouiBackdrop
 import com.itos.coui.backdrop.ProvideCouiBackdrop
@@ -231,17 +232,34 @@ internal fun AppPage(
             ) {
                 Column(Modifier.fillMaxWidth().clipToBounds()) {
                     if (compactTopBar) {
-                        SmallTopAppBar(
-                            title = title,
-                            scrollBehavior = scroll,
-                            color = ComposeColor.Transparent,
-                            navigationIcon = {
-                                navigationIcon?.invoke() ?: onBack?.let { GlassBackButton(backdrop, 1f, it) }
-                            },
-                            actions = {
-                                actions()
-                            },
-                        )
+                        Box(Modifier.fillMaxWidth()) {
+                            // Car landscape hides the large title, so scrolling content can slide under
+                            // the compact bar. A soft surface fade keeps the title/actions legible.
+                            if (BuildConfig.CLIO_CAR_EDITION) {
+                                val barSurface = MiuixTheme.colorScheme.surface
+                                Box(
+                                    Modifier.matchParentSize().background(
+                                        Brush.verticalGradient(
+                                            0f to barSurface,
+                                            0.70f to barSurface,
+                                            0.88f to barSurface.copy(alpha = .94f),
+                                            1f to barSurface.copy(alpha = 0f),
+                                        ),
+                                    ),
+                                )
+                            }
+                            SmallTopAppBar(
+                                title = title,
+                                scrollBehavior = scroll,
+                                color = ComposeColor.Transparent,
+                                navigationIcon = {
+                                    navigationIcon?.invoke() ?: onBack?.let { GlassBackButton(backdrop, 1f, it) }
+                                },
+                                actions = {
+                                    actions()
+                                },
+                            )
+                        }
                     } else {
                         Box(Modifier.fillMaxWidth()) {
                             TopAppBar(

@@ -109,49 +109,53 @@ fun AuraRoot(model: AuraViewModel) {
         coverArtwork = model.current?.artwork.orEmpty(),
     ) {
         AuraAdaptiveLayout {
-            val context = LocalContext.current
-            val oobePreferences = remember(context) { context.getSharedPreferences("oobe", android.content.Context.MODE_PRIVATE) }
-            var showOobe by rememberSaveable {
-                mutableStateOf(!oobePreferences.getBoolean("completed", false))
-            }
-            val surface = MiuixTheme.colorScheme.surface
-            val advancedMaterial = LocalAdvancedMaterialEnabled.current
-            AnimatedContent(
-                targetState = showOobe,
-                transitionSpec = {
-                    if (targetState) {
-                        (slideInHorizontally(tween(520, easing = FastOutSlowInEasing)) { -it / 3 } + fadeIn(tween(380)) + scaleIn(tween(520), initialScale = .975f)) togetherWith
-                            (slideOutHorizontally(tween(420, easing = FastOutSlowInEasing)) { it / 7 } + fadeOut(tween(320)) + scaleOut(tween(420), targetScale = .985f))
-                    } else {
-                        (slideInHorizontally(tween(560, easing = FastOutSlowInEasing)) { it / 7 } + fadeIn(tween(420)) + scaleIn(tween(560), initialScale = .985f)) togetherWith
-                            (slideOutHorizontally(tween(460, easing = FastOutSlowInEasing)) { -it / 3 } + fadeOut(tween(360)) + scaleOut(tween(460), targetScale = .975f))
-                    }
-                },
-                label = "oobeRootTransition",
-                modifier = Modifier.fillMaxSize().background(surface),
-            ) { oobeVisible ->
-                val rootBlurRadius by transition.animateFloat(
-                    transitionSpec = { tween(560, easing = FastOutSlowInEasing) },
-                    label = "oobeRootBlur",
-                ) { state ->
-                    if (!advancedMaterial) 0f
-                    else if (showOobe) {
-                        if (state == EnterExitState.PostExit) 14f else 0f
-                    } else {
-                        if (state == EnterExitState.PreEnter) 14f else 0f
-                    }
+            if (BuildConfig.CLIO_CAR_EDITION) {
+                AuraShell(model)
+            } else {
+                val context = LocalContext.current
+                val oobePreferences = remember(context) { context.getSharedPreferences("oobe", android.content.Context.MODE_PRIVATE) }
+                var showOobe by rememberSaveable {
+                    mutableStateOf(!oobePreferences.getBoolean("completed", false))
                 }
-                Box(Modifier.fillMaxSize().then(if (rootBlurRadius > 0.1f) Modifier.blur(rootBlurRadius.dp) else Modifier)) {
-                    if (oobeVisible) {
-                        OobeFlow(
-                            model = model,
-                            onFinished = {
-                                oobePreferences.edit().putBoolean("completed", true).apply()
-                                showOobe = false
-                            },
-                        )
-                    } else {
-                        AuraShell(model, onEnterOobe = { showOobe = true })
+                val surface = MiuixTheme.colorScheme.surface
+                val advancedMaterial = LocalAdvancedMaterialEnabled.current
+                AnimatedContent(
+                    targetState = showOobe,
+                    transitionSpec = {
+                        if (targetState) {
+                            (slideInHorizontally(tween(520, easing = FastOutSlowInEasing)) { -it / 3 } + fadeIn(tween(380)) + scaleIn(tween(520), initialScale = .975f)) togetherWith
+                                (slideOutHorizontally(tween(420, easing = FastOutSlowInEasing)) { it / 7 } + fadeOut(tween(320)) + scaleOut(tween(420), targetScale = .985f))
+                        } else {
+                            (slideInHorizontally(tween(560, easing = FastOutSlowInEasing)) { it / 7 } + fadeIn(tween(420)) + scaleIn(tween(560), initialScale = .985f)) togetherWith
+                                (slideOutHorizontally(tween(460, easing = FastOutSlowInEasing)) { -it / 3 } + fadeOut(tween(360)) + scaleOut(tween(460), targetScale = .975f))
+                        }
+                    },
+                    label = "oobeRootTransition",
+                    modifier = Modifier.fillMaxSize().background(surface),
+                ) { oobeVisible ->
+                    val rootBlurRadius by transition.animateFloat(
+                        transitionSpec = { tween(560, easing = FastOutSlowInEasing) },
+                        label = "oobeRootBlur",
+                    ) { state ->
+                        if (!advancedMaterial) 0f
+                        else if (showOobe) {
+                            if (state == EnterExitState.PostExit) 14f else 0f
+                        } else {
+                            if (state == EnterExitState.PreEnter) 14f else 0f
+                        }
+                    }
+                    Box(Modifier.fillMaxSize().then(if (rootBlurRadius > 0.1f) Modifier.blur(rootBlurRadius.dp) else Modifier)) {
+                        if (oobeVisible) {
+                            OobeFlow(
+                                model = model,
+                                onFinished = {
+                                    oobePreferences.edit().putBoolean("completed", true).apply()
+                                    showOobe = false
+                                },
+                            )
+                        } else {
+                            AuraShell(model, onEnterOobe = { showOobe = true })
+                        }
                     }
                 }
             }
@@ -247,8 +251,12 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
         isLandscape = isLandscapeMode,
     )
     val landscapeHomeSplit = LocalAuraLayout.current.landscape
-    val landscapePanelWidth = if (LocalAuraLayout.current.tablet) 340.dp else 288.dp
     val landscapeChromeInsets = if (landscapeHomeSplit) WindowInsets.safeDrawing.asPaddingValues() else null
+    val carInsets = if (BuildConfig.CLIO_CAR_EDITION && landscapeHomeSplit) {
+        WindowInsets.systemBars.union(WindowInsets.displayCutout).asPaddingValues()
+    } else null
+    val railStart = 12.dp + (carInsets?.calculateStartPadding(LocalLayoutDirection.current) ?: 0.dp)
+    val landscapePanelWidth = LocalAuraLayout.current.landscapePanelWidth + (railStart - 12.dp)
     val landscapeChromeEnd = landscapeChromeInsets?.calculateEndPadding(LocalLayoutDirection.current)?.let {
         it + PlayerNavigationGeometry.outerInset
     } ?: 0.dp
@@ -810,7 +818,8 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                             .width(landscapePanelWidth)
                             .fillMaxHeight()
                             // 底部留到 24dp：导航胶囊自身贴底后的视觉底边就在这条线上（实测）。
-                            .padding(start = 12.dp, top = 12.dp, bottom = 24.dp)
+                            .padding(start = railStart, top = maxOf(12.dp, carInsets?.calculateTopPadding() ?: 0.dp),
+                                bottom = maxOf(24.dp, carInsets?.calculateBottomPadding() ?: 0.dp))
                             .graphicsLayer {
                                 val reveal = landscapePlayerShellReveal(playerExpansion)
                                 alpha = reveal
@@ -1496,6 +1505,7 @@ private fun DetailPage(route: String, model: AuraViewModel, back: () -> Unit, op
                                 if (!expanded) playlistSearchQuery = ""
                             },
                             onSearch = { keyboard?.hide() },
+                            maxWidth = if (BuildConfig.CLIO_CAR_EDITION && LocalAuraLayout.current.landscape) 720.dp else null,
                         )
                     }
                 }

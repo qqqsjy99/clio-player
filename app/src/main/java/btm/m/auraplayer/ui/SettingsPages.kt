@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
+import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -36,124 +38,150 @@ import kotlin.math.roundToInt
 @Composable
 fun SettingsPage(model: AuraViewModel, padding: PaddingValues, open: (String) -> Unit) {
     val value = model.settings.value
-    LazyColumn(pageContentModifier(), contentPadding = padding, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        item {
-            Group(tr("appearance", "外观")) {
-                Preference(tr("theme_color", "主题与颜色")) { open("theme") }
-                val navOptions = listOf(
-                    tr("nav_hyper", "HyperOS 悬浮导航栏"),
-                    tr("nav_harmony", "HarmonyOS 悬浮导航栏"),
-                    tr("nav_liquid", "液态玻璃导航栏"),
-                    tr("nav_material", "Material 导航栏"),
-                    tr("nav_one", "One UI 导航栏"),
-                )
-                val navValues = listOf("hyper_os_floating", "harmony_os_floating", "liquid_glass", "material", "one")
-                GlassDropdownPreference(tr("navigation_style", "底部导航栏样式"),
-                    navOptions,
-                    navValues.indexOf(value.navigation).coerceAtLeast(0),
-                    backdrop = LocalToolbarBackdrop.current) { index -> model.updateSettings { it.copy(navigation = navValues[index]) } }
-                BlurAnimatedVisibility(visible = value.navigation !in setOf("material", "one"), label = "nav-material-setting") {
-                    Preference(tr("nav_material_title", "底部导航栏材质参数调整")) { open("navigation_material") }
-                }
-                SliderPreference(tr("nav_vertical_offset", "底部导航栏垂直偏移"), value.navigationOffsetDp.toFloat(),
-                    NAVIGATION_OFFSET_DP_RANGE.first.toFloat()..NAVIGATION_OFFSET_DP_RANGE.last.toFloat(),
-                    "${value.navigationOffsetDp} dp", steps = NAVIGATION_OFFSET_DP_RANGE.last - NAVIGATION_OFFSET_DP_RANGE.first - 1,
-                    defaultValue = 12f, centerValue = 0f) { offset ->
-                    model.updateSettings { it.copy(navigationOffsetDp = offset.roundToInt()) }
-                }
-                GlassDropdownPreference(tr("navigation_labels", "底部导航栏标签显示方式"),
-                    listOf(tr("icons_and_text", "图标和文本"), tr("icons_only", "仅图标"), tr("text_only", "仅文本")),
-                    listOf("icon_and_text", "icon_only", "text_only").indexOf(value.labels).coerceAtLeast(0), backdrop = LocalToolbarBackdrop.current) { index ->
-                    model.updateSettings { it.copy(labels = listOf("icon_and_text", "icon_only", "text_only")[index]) }
-                }
-                SwitchPreference(tr("predictive_back", "预测性返回动画"), checked = value.predictive, onCheckedChange = { checked -> model.updateSettings { it.copy(predictive = checked) } })
-                SliderPreference(tr("back_maximum", "预测性返回动画最大进度"), value.maxBackProgress, .1f..1f,
-                    "${(value.maxBackProgress * 100).roundToInt()}%", value.predictive, steps = 89, defaultValue = .48f) { progress -> model.updateSettings { it.copy(maxBackProgress = progress) } }
-                SwitchPreference(
-                    title = tr("adapt_irregular_covers", "适配不规则封面"),
-                    summary = tr("adapt_irregular_covers_summary", "非 1:1 比例的封面将按原图比例自适应容器尺寸，不再强制裁剪为正方形"),
-                    checked = value.adaptIrregularCovers,
-                    onCheckedChange = { checked -> model.updateSettings { it.copy(adaptIrregularCovers = checked) } },
-                )
+    val layout = LocalAuraLayout.current
+    // Car landscape: a 1280/1920 head unit has enough width for two or three settings columns,
+    // avoiding one very wide stretched column and keeping related groups visible together.
+    val carWide = BuildConfig.CLIO_CAR_EDITION && layout.landscape && layout.width >= 1180f
+    val carColumns = if (layout.width >= 1700f) 3 else 2
+    val appearanceGroup: @Composable () -> Unit = {
+        Group(tr("appearance", "外观")) {
+            Preference(tr("theme_color", "主题与颜色")) { open("theme") }
+            val navOptions = listOf(
+                tr("nav_hyper", "HyperOS 悬浮导航栏"),
+                tr("nav_harmony", "HarmonyOS 悬浮导航栏"),
+                tr("nav_liquid", "液态玻璃导航栏"),
+                tr("nav_material", "Material 导航栏"),
+                tr("nav_one", "One UI 导航栏"),
+            )
+            val navValues = listOf("hyper_os_floating", "harmony_os_floating", "liquid_glass", "material", "one")
+            GlassDropdownPreference(tr("navigation_style", "底部导航栏样式"),
+                navOptions,
+                navValues.indexOf(value.navigation).coerceAtLeast(0),
+                backdrop = LocalToolbarBackdrop.current) { index -> model.updateSettings { it.copy(navigation = navValues[index]) } }
+            BlurAnimatedVisibility(visible = value.navigation !in setOf("material", "one"), label = "nav-material-setting") {
+                Preference(tr("nav_material_title", "底部导航栏材质参数调整")) { open("navigation_material") }
             }
+            SliderPreference(tr("nav_vertical_offset", "底部导航栏垂直偏移"), value.navigationOffsetDp.toFloat(),
+                NAVIGATION_OFFSET_DP_RANGE.first.toFloat()..NAVIGATION_OFFSET_DP_RANGE.last.toFloat(),
+                "${value.navigationOffsetDp} dp", steps = NAVIGATION_OFFSET_DP_RANGE.last - NAVIGATION_OFFSET_DP_RANGE.first - 1,
+                defaultValue = 12f, centerValue = 0f) { offset ->
+                model.updateSettings { it.copy(navigationOffsetDp = offset.roundToInt()) }
+            }
+            GlassDropdownPreference(tr("navigation_labels", "底部导航栏标签显示方式"),
+                listOf(tr("icons_and_text", "图标和文本"), tr("icons_only", "仅图标"), tr("text_only", "仅文本")),
+                listOf("icon_and_text", "icon_only", "text_only").indexOf(value.labels).coerceAtLeast(0), backdrop = LocalToolbarBackdrop.current) { index ->
+                model.updateSettings { it.copy(labels = listOf("icon_and_text", "icon_only", "text_only")[index]) }
+            }
+            SwitchPreference(tr("predictive_back", "预测性返回动画"), checked = value.predictive, onCheckedChange = { checked -> model.updateSettings { it.copy(predictive = checked) } })
+            SliderPreference(tr("back_maximum", "预测性返回动画最大进度"), value.maxBackProgress, .1f..1f,
+                "${(value.maxBackProgress * 100).roundToInt()}%", value.predictive, steps = 89, defaultValue = .48f) { progress -> model.updateSettings { it.copy(maxBackProgress = progress) } }
+            SwitchPreference(
+                title = tr("adapt_irregular_covers", "适配不规则封面"),
+                summary = tr("adapt_irregular_covers_summary", "非 1:1 比例的封面将按原图比例自适应容器尺寸，不再强制裁剪为正方形"),
+                checked = value.adaptIrregularCovers,
+                onCheckedChange = { checked -> model.updateSettings { it.copy(adaptIrregularCovers = checked) } },
+            )
         }
-        item {
-            Group(tr("features", "功能")) {
-                SwitchPreference(tr("disable_cloud", "关闭所有云端功能"),
-                    tr("disable_cloud_summary", "开启后隐藏并关闭网易云音乐、QQ音乐等所有云端功能，成为纯本地播放器"),
-                    checked = value.cloudDisabled, onCheckedChange = { checked -> model.updateSettings { it.copy(cloudDisabled = checked) } })
+    }
+    val featuresGroup: @Composable () -> Unit = {
+        Group(tr("features", "功能")) {
+            SwitchPreference(tr("disable_cloud", "关闭所有云端功能"),
+                tr("disable_cloud_summary", "开启后隐藏并关闭网易云音乐、QQ音乐等所有云端功能，成为纯本地播放器"),
+                checked = value.cloudDisabled, onCheckedChange = { checked -> model.updateSettings { it.copy(cloudDisabled = checked) } })
+            Preference(
+                tr("sources_manage", "音源管理"),
+                tr("sources_manage_summary", "启用平台、导入 JSON / LX Music 音源"),
+            ) { open("sources") }
+            BlurAnimatedVisibility(visible = !value.cloudDisabled, label = "cloud-settings-entry") {
+                Preference(tr("cloud", "云端")) { open("cloud_settings") }
+            }
+            Preference(tr("local", "本地")) { open("local_settings") }
+            Preference(tr("artist_and_album", "艺术家与专辑")) { open("artist_album_settings") }
+            GlassDropdownPreference(tr("select_language", "选择语言"), listOf(tr("chinese", "简体中文"), tr("english", "English")),
+                if (value.language == "en") 1 else 0, backdrop = LocalToolbarBackdrop.current) { index ->
+                model.updateSettings { it.copy(language = if (index == 0) "zh" else "en") }; I18n.language = model.settings.value.language
+            }
+            val llmState by model.app.llmTranslation.state.collectAsState()
+            Preference(
+                tr("llm_translation", "大模型翻译"),
+                summary = if (llmState.enabled) {
+                    llmState.activeModel().ifBlank { tr("llm_translation_enabled_summary", "使用兼容大模型智能翻译歌词") }
+                } else null,
+            ) { open("llm_translation") }
+        }
+    }
+    val playbackGroup: @Composable () -> Unit = {
+        Group(tr("playback", "播放")) {
+            Preference(tr("audio_effects", "音效")) { open("audio_effects") }
+            if (!BuildConfig.CLIO_CAR_EDITION) {
+                Preference(tr("dlna_cast", "DLNA 投送")) { open("dlna") }
+            }
+            Preference(tr("now_playing_page", "正在播放界面")) { open("now_playing_settings") }
+            if (!BuildConfig.CLIO_CAR_EDITION) {
+                Preference(tr("status_bar_lyric", "词幕状态栏歌词")) { open("status_bar_lyric") }
+            }
+            val globalOffsetPreview = model.previewGlobalLyricOffsetMs ?: model.globalLyricOffsetMs
+            SliderPreference(
+                title = tr("global_lyric_offset", "全局歌词偏移"),
+                value = globalOffsetPreview / 1000f,
+                range = -10f..10f,
+                valueText = formatLyricOffset(globalOffsetPreview),
+                steps = 199,
+                defaultValue = 0f,
+                onChange = { model.previewGlobalLyricOffset((it * 1000).roundToInt()) },
+                onChangeFinished = {
+                    model.commitGlobalLyricOffset(model.previewGlobalLyricOffsetMs ?: model.globalLyricOffsetMs)
+                },
+            )
+            Preference(tr("audio_settings", "音频")) { open("audio_settings") }
+            if (!BuildConfig.CLIO_CAR_EDITION) {
+                val cutoutRingState by model.app.cutoutRing.state.collectAsState()
                 Preference(
-                    tr("sources_manage", "音源管理"),
-                    tr("sources_manage_summary", "启用平台、导入 JSON / LX Music 音源"),
-                ) { open("sources") }
-                BlurAnimatedVisibility(visible = !value.cloudDisabled, label = "cloud-settings-entry") {
-                    Preference(tr("cloud", "云端")) { open("cloud_settings") }
-                }
-                Preference(tr("local", "本地")) { open("local_settings") }
-                Preference(tr("artist_and_album", "艺术家与专辑")) { open("artist_album_settings") }
-                GlassDropdownPreference(tr("select_language", "选择语言"), listOf(tr("chinese", "简体中文"), tr("english", "English")),
-                    if (value.language == "en") 1 else 0, backdrop = LocalToolbarBackdrop.current) { index ->
-                    model.updateSettings { it.copy(language = if (index == 0) "zh" else "en") }; I18n.language = model.settings.value.language
-                }
-                val llmState by model.app.llmTranslation.state.collectAsState()
-                Preference(
-                    tr("llm_translation", "大模型翻译"),
-                    summary = if (llmState.enabled) {
-                        llmState.activeModel().ifBlank { tr("llm_translation_enabled_summary", "使用兼容大模型智能翻译歌词") }
+                    title = tr("cutout_ring", "挖孔光环"),
+                    summary = if (cutoutRingState.enabled) {
+                        when (cutoutRingState.content) {
+                            btm.m.auraplayer.data.CutoutRingContent.SONG_PROGRESS -> tr("cutout_ring_content_progress", "歌曲进度")
+                            btm.m.auraplayer.data.CutoutRingContent.VOLUME -> tr("cutout_ring_content_volume", "媒体音量")
+                            btm.m.auraplayer.data.CutoutRingContent.AUDIO_LEVEL -> tr("cutout_ring_content_audio_level", "音频律动")
+                            btm.m.auraplayer.data.CutoutRingContent.SLEEP_TIMER -> tr("cutout_ring_content_sleep_timer", "睡眠定时")
+                        }
                     } else null,
-                ) { open("llm_translation") }
-            }
-        }
-        item {
-            Group(tr("playback", "播放")) {
-                Preference(tr("audio_effects", "音效")) { open("audio_effects") }
-                if (!BuildConfig.CLIO_CAR_EDITION) {
-                    Preference(tr("dlna_cast", "DLNA 投送")) { open("dlna") }
-                }
-                Preference(tr("now_playing_page", "正在播放界面")) { open("now_playing_settings") }
-                if (!BuildConfig.CLIO_CAR_EDITION) {
-                    Preference(tr("status_bar_lyric", "词幕状态栏歌词")) { open("status_bar_lyric") }
-                }
-                val globalOffsetPreview = model.previewGlobalLyricOffsetMs ?: model.globalLyricOffsetMs
-                SliderPreference(
-                    title = tr("global_lyric_offset", "全局歌词偏移"),
-                    value = globalOffsetPreview / 1000f,
-                    range = -10f..10f,
-                    valueText = formatLyricOffset(globalOffsetPreview),
-                    steps = 199,
-                    defaultValue = 0f,
-                    onChange = { model.previewGlobalLyricOffset((it * 1000).roundToInt()) },
-                    onChangeFinished = {
-                        model.commitGlobalLyricOffset(model.previewGlobalLyricOffsetMs ?: model.globalLyricOffsetMs)
-                    },
-                )
-                Preference(tr("audio_settings", "音频")) { open("audio_settings") }
-                if (!BuildConfig.CLIO_CAR_EDITION) {
-                    val cutoutRingState by model.app.cutoutRing.state.collectAsState()
-                    Preference(
-                        title = tr("cutout_ring", "挖孔光环"),
-                        summary = if (cutoutRingState.enabled) {
-                            when (cutoutRingState.content) {
-                                btm.m.auraplayer.data.CutoutRingContent.SONG_PROGRESS -> tr("cutout_ring_content_progress", "歌曲进度")
-                                btm.m.auraplayer.data.CutoutRingContent.VOLUME -> tr("cutout_ring_content_volume", "媒体音量")
-                                btm.m.auraplayer.data.CutoutRingContent.AUDIO_LEVEL -> tr("cutout_ring_content_audio_level", "音频律动")
-                                btm.m.auraplayer.data.CutoutRingContent.SLEEP_TIMER -> tr("cutout_ring_content_sleep_timer", "睡眠定时")
-                            }
-                        } else null,
-                    ) { open("cutout_ring") }
-                    if (btm.m.auraplayer.rear.RearScreenDevice.isSupported()) {
-                        Preference(tr("rear_screen", "背屏")) { open("rear_screen") }
-                    }
+                ) { open("cutout_ring") }
+                if (btm.m.auraplayer.rear.RearScreenDevice.isSupported()) {
+                    Preference(tr("rear_screen", "背屏")) { open("rear_screen") }
                 }
             }
         }
-        item {
-            Group(tr("information", "信息")) {
-                Preference(tr("about", "关于")) { open("about") }
-            }
+    }
+    val informationGroup: @Composable () -> Unit = {
+        Group(tr("information", "信息")) {
+            Preference(tr("about", "关于")) { open("about") }
         }
+    }
+    if (carWide) {
+        // A staggered grid packs each group into the currently shortest column, so the tall
+        // appearance card on the left is balanced by features/playback/information on the right.
+        LazyVerticalStaggeredGrid(
+            columns = StaggeredGridCells.Fixed(carColumns),
+            modifier = pageContentModifier(),
+            contentPadding = padding,
+            verticalItemSpacing = 12.dp,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            item(key = "appearance") { appearanceGroup() }
+            item(key = "features") { featuresGroup() }
+            item(key = "playback") { playbackGroup() }
+            item(key = "information") { informationGroup() }
+        }
+        return
+    }
+    LazyColumn(pageContentModifier(), contentPadding = padding, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        item("appearance") { appearanceGroup() }
+        item("features") { featuresGroup() }
+        item("playback") { playbackGroup() }
+        item("information") { informationGroup() }
         if (!BuildConfig.CLIO_CAR_EDITION) {
-            item {
+            item("donate") {
                 Group(tr("donate", "赞赏")) {
                     Preference(
                         title = tr("donate_author", "赞赏作者"),

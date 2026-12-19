@@ -18,6 +18,11 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -48,6 +53,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import btm.m.auraplayer.BuildConfig
 import btm.m.auraplayer.data.SearchCategory
 import btm.m.auraplayer.ui.navigation.InteractiveHighlight
 import btm.m.auraplayer.ui.navigation.DampedDragAnimation
@@ -155,16 +161,34 @@ internal fun HomeSearchOverlay(
     val colorStyle = LocalAppInterfaceStyle.current == AppInterfaceStyle.COLOR
     val surface = MiuixTheme.colorScheme.surfaceContainer
     BoxWithConstraints(
-        Modifier.fillMaxSize().semantics { paneTitle = searchTitle },
+        Modifier.fillMaxSize().then(
+            if (BuildConfig.CLIO_CAR_EDITION) Modifier.windowInsetsPadding(
+                WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)
+            ) else Modifier
+        ).semantics { paneTitle = searchTitle },
     ) {
+        val layout = LocalAuraLayout.current
+        val carLandscape = BuildConfig.CLIO_CAR_EDITION && layout.landscape
         val topInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-        val fieldTop = topInset + 64.dp
+        val fieldTop = if (carLandscape) topInset + 10.dp else topInset + 64.dp
         // Filter rows differ by page (scope / category / source). Measure them instead of
         // assuming one row height, otherwise the first result sits under the last row.
         var filtersHeightPx by remember { mutableStateOf(0) }
         val filtersHeight = with(density) { filtersHeightPx.toDp() }
-        val fieldWidth = minOf(maxWidth - 32.dp, 560.dp)
-        val fieldLeft = (maxWidth - fieldWidth) / 2
+        val fieldWidth = if (carLandscape) minOf(maxWidth * 0.34f, 440.dp) else minOf(maxWidth - 32.dp, 560.dp)
+        val fieldLeft = if (carLandscape) layout.pageMargin else (maxWidth - fieldWidth) / 2
+        // Car landscape: search field and the filter pills share one row so results keep
+        // ~80% of the short head-unit viewport instead of a ~250px stacked header.
+        val filtersX = if (carLandscape) (fieldLeft + fieldWidth + 16.dp).coerceAtMost((maxWidth - layout.pageMargin).coerceAtLeast(fieldLeft)) else 0.dp
+        val filtersWidth = if (carLandscape) (maxWidth - filtersX - layout.pageMargin).coerceAtLeast(1.dp) else maxWidth
+        val headerBottom = if (carLandscape) fieldTop + maxOf(56.dp, filtersHeight) + 4.dp else fieldTop + 64.dp + filtersHeight
+        val headerFadeEnd = if (carLandscape) fieldTop + maxOf(56.dp, filtersHeight) + 12.dp else fieldTop + 72.dp + filtersHeight
+        val carResultColumns = when {
+            !carLandscape -> 0
+            maxWidth >= 1500.dp -> 3
+            maxWidth >= 680.dp -> 2
+            else -> 1
+        }
         val bottomInset = WindowInsets(bottom = (bottomChromeInset + 8.dp).coerceAtLeast(0.dp))
             .union(WindowInsets.ime).only(WindowInsetsSides.Bottom)
         Box(Modifier.fillMaxSize().background(MiuixTheme.colorScheme.surface.copy(alpha = .26f * progress))
@@ -184,8 +208,8 @@ internal fun HomeSearchOverlay(
             .drawWithContent {
                 if (size.height <= 0f) return@drawWithContent
                 drawContent()
-                val start = with(density) { (fieldTop - 24.dp).toPx() } / size.height
-                val end = with(density) { (fieldTop + 72.dp + filtersHeight).toPx() } / size.height
+                val start = with(density) { (fieldTop - if (carLandscape) 12.dp else 24.dp).toPx() } / size.height
+                val end = with(density) { headerFadeEnd.toPx() } / size.height
                 drawRect(Brush.verticalGradient(
                     0f to Color.Transparent,
                     start.coerceIn(0f, 1f) to Color.Transparent,
@@ -235,57 +259,82 @@ internal fun HomeSearchOverlay(
                     val resultBlur by transition.animateFloat(transitionSpec = { tween(260) }, label = "searchResultBlur") {
                         if (it == EnterExitState.Visible) 0f else 6f
                     }
-                    LazyColumn(
-                        Modifier.fillMaxSize().contentBlur(resultBlur.dp),
-                        state = listState,
-                        userScrollEnabled = activePanel && expanded && contentAlpha > .98f,
-                        contentPadding = PaddingValues(start = fieldLeft, end = fieldLeft,
-                            top = fieldTop + 80.dp + filtersHeight, bottom = 16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        if (snapshot.searching && snapshot.query.isNotBlank()) {
-                            item("searching") {
-                                SearchGlassCard(base, navigationStyle, material, dark, colorStyle) {
-                                    Text(tr("searching", "正在搜索…"), modifier = Modifier.padding(20.dp), style = MiuixTheme.textStyles.body2)
+                    val listPadding = PaddingValues(
+                        start = if (carLandscape) layout.pageMargin else fieldLeft,
+                        end = if (carLandscape) layout.pageMargin else fieldLeft,
+                        top = if (carLandscape) headerBottom + 12.dp else fieldTop + 80.dp + filtersHeight,
+                        bottom = 16.dp,
+                    )
+                    val resultEnabled: (HomeSearchResult) -> Boolean = { result ->
+                        activePanel && interactionEnabled && (enabled || !result.requiresService) &&
+                            expanded && contentAlpha > .98f && snapshot.query == query
+                    }
+                    val onResultClick: (HomeSearchResult) -> Unit = { result ->
+                        focus.clearFocus()
+                        keyboard?.hide()
+                        result.onClick()
+                    }
+                    val onResultMore: (HomeSearchResult) -> (() -> Unit)? = { result ->
+                        result.onMore?.let { openActions ->
+                            {
+                                focus.clearFocus()
+                                keyboard?.hide()
+                                openActions()
+                            }
+                        }
+                    }
+                    val scrollEnabled = activePanel && expanded && contentAlpha > .98f
+                    if (carResultColumns > 0) {
+                        val gridState = rememberLazyGridState()
+                        LazyVerticalGrid(
+                            columns = GridCells.Fixed(carResultColumns),
+                            modifier = Modifier.fillMaxSize().contentBlur(resultBlur.dp),
+                            state = gridState,
+                            userScrollEnabled = scrollEnabled,
+                            contentPadding = listPadding,
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            if (snapshot.searching && snapshot.query.isNotBlank()) {
+                                item(key = "searching", span = { GridItemSpan(maxLineSpan) }) {
+                                    SearchMessageCard(base, navigationStyle, material, dark, colorStyle, tr("searching", "正在搜索…"))
+                                }
+                            } else if (snapshot.query.isBlank() || (!snapshot.searching && snapshot.results.isEmpty())) {
+                                item(key = "message", span = { GridItemSpan(maxLineSpan) }) {
+                                    SearchMessageCard(base, navigationStyle, material, dark, colorStyle, searchEmptyMessage(snapshot, filters.cloud))
+                                }
+                            } else if (!snapshot.searching) {
+                                gridItems(
+                                    items = snapshot.results,
+                                    key = { it.key },
+                                    span = { result -> GridItemSpan(if (result.key == "more") maxLineSpan else 1) },
+                                ) { result ->
+                                    SearchResultCard(base, navigationStyle, material, dark, colorStyle,
+                                        result, resultEnabled(result), onResultClick, onResultMore)
                                 }
                             }
-                        } else if (snapshot.query.isBlank() || (!snapshot.searching && snapshot.results.isEmpty())) {
-                            item("message") {
-                                SearchGlassCard(base, navigationStyle, material, dark, colorStyle) {
-                                    Text(
-                                        when {
-                                            // Follow the active scope: cloud search should not advertise local-only sources.
-                                            snapshot.query.isBlank() -> if (filters.cloud) {
-                                                tr("category_search_start_cloud", "搜索云端歌曲、歌手或专辑")
-                                            } else {
-                                                tr("category_search_start", "搜索本地歌曲、歌手或专辑")
-                                            }
-                                            else -> tr("category_search_no_results", "没有找到匹配的音乐")
-                                        }, modifier = Modifier.padding(20.dp),
-                                        style = MiuixTheme.textStyles.body2,
-                                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                    )
+                        }
+                    } else {
+                        LazyColumn(
+                            Modifier.fillMaxSize().contentBlur(resultBlur.dp),
+                            state = listState,
+                            userScrollEnabled = scrollEnabled,
+                            contentPadding = listPadding,
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            if (snapshot.searching && snapshot.query.isNotBlank()) {
+                                item("searching") {
+                                    SearchGlassCard(base, navigationStyle, material, dark, colorStyle) {
+                                        Text(tr("searching", "正在搜索…"), modifier = Modifier.padding(20.dp), style = MiuixTheme.textStyles.body2)
+                                    }
                                 }
-                            }
-                        } else if (!snapshot.searching) items(snapshot.results, key = { it.key }) { result ->
-                            SearchGlassCard(base, navigationStyle, material, dark, colorStyle) {
-                                SearchResultPreference(
-                                    result = result,
-                                    enabled = activePanel && interactionEnabled && (enabled || !result.requiresService) &&
-                                        expanded && contentAlpha > .98f && snapshot.query == query,
-                                    onClick = {
-                                        focus.clearFocus()
-                                        keyboard?.hide()
-                                        result.onClick()
-                                    },
-                                    onMore = result.onMore?.let { openActions ->
-                                        {
-                                            focus.clearFocus()
-                                            keyboard?.hide()
-                                            openActions()
-                                        }
-                                    },
-                                )
+                            } else if (snapshot.query.isBlank() || (!snapshot.searching && snapshot.results.isEmpty())) {
+                                item("message") {
+                                    SearchMessageCard(base, navigationStyle, material, dark, colorStyle, searchEmptyMessage(snapshot, filters.cloud))
+                                }
+                            } else if (!snapshot.searching) items(snapshot.results, key = { it.key }) { result ->
+                                SearchResultCard(base, navigationStyle, material, dark, colorStyle,
+                                    result, resultEnabled(result), onResultClick, onResultMore)
                             }
                         }
                     }
@@ -295,7 +344,7 @@ internal fun HomeSearchOverlay(
         // Unmasked cards remain available to the field and progressive header material.
         if (LocalAdvancedMaterialEnabled.current) {
             Box(
-                Modifier.fillMaxWidth().height(fieldTop + 112.dp + filtersHeight)
+                Modifier.fillMaxWidth().height(headerBottom + 48.dp)
                     .graphicsLayer { alpha = contentAlpha }
                     .drawPlainBackdrop(
                         backdrop = foregroundBackdrop, shape = { RectangleShape },
@@ -311,7 +360,6 @@ internal fun HomeSearchOverlay(
         }
         // Results scroll behind the header. A surface scrim keeps the stacked filter
         // rows legible instead of letting cards show through the gaps between pills.
-        val headerBottom = fieldTop + 64.dp + filtersHeight
         val scrimHeight = headerBottom + 18.dp
         Box(
             Modifier.fillMaxWidth().height(scrimHeight)
@@ -324,11 +372,13 @@ internal fun HomeSearchOverlay(
                     ),
                 ),
         )
-        Text(searchTitle,
-            modifier = Modifier.offset(y = topInset + 12.dp).fillMaxWidth().height(40.dp)
-                .searchContentMotion(contentAlpha).wrapContentSize(Alignment.Center),
-            style = MiuixTheme.textStyles.title3, color = MiuixTheme.colorScheme.onSurface,
-        )
+        if (!carLandscape) {
+            Text(searchTitle,
+                modifier = Modifier.offset(y = topInset + 12.dp).fillMaxWidth().height(40.dp)
+                    .searchContentMotion(contentAlpha).wrapContentSize(Alignment.Center),
+                style = MiuixTheme.textStyles.title3, color = MiuixTheme.colorScheme.onSurface,
+            )
+        }
         NavigationAppSearchField(
             query = query, onQueryChange = onQueryChange,
             modifier = Modifier.offset(fieldLeft, fieldTop).width(fieldWidth)
@@ -340,13 +390,64 @@ internal fun HomeSearchOverlay(
         )
         if (filterContent != null) {
             Box(
-                Modifier.offset(y = fieldTop + 64.dp).fillMaxWidth()
+                Modifier.offset(x = filtersX, y = if (carLandscape) fieldTop else fieldTop + 64.dp)
+                    .width(filtersWidth)
                     .onGloballyPositioned { filtersHeightPx = it.size.height }
                     .searchContentMotion(contentAlpha),
             ) {
                 CompositionLocalProvider(LocalToolbarBackdrop provides foregroundBackdrop) { filterContent() }
             }
         }
+    }
+}
+
+private fun searchEmptyMessage(snapshot: SearchResultsState, cloud: Boolean): String = when {
+    snapshot.query.isBlank() -> if (cloud) {
+        tr("category_search_start_cloud", "搜索云端歌曲、歌手或专辑")
+    } else {
+        tr("category_search_start", "搜索本地歌曲、歌手或专辑")
+    }
+    else -> tr("category_search_no_results", "没有找到匹配的音乐")
+}
+
+@Composable
+private fun SearchMessageCard(
+    base: Backdrop,
+    navigationStyle: String,
+    material: NavigationMaterial,
+    dark: Boolean,
+    colorStyle: Boolean,
+    message: String,
+) {
+    SearchGlassCard(base, navigationStyle, material, dark, colorStyle) {
+        Text(
+            message,
+            modifier = Modifier.padding(20.dp),
+            style = MiuixTheme.textStyles.body2,
+            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+        )
+    }
+}
+
+@Composable
+private fun SearchResultCard(
+    base: Backdrop,
+    navigationStyle: String,
+    material: NavigationMaterial,
+    dark: Boolean,
+    colorStyle: Boolean,
+    result: HomeSearchResult,
+    enabled: Boolean,
+    onClick: (HomeSearchResult) -> Unit,
+    onMore: (HomeSearchResult) -> (() -> Unit)?,
+) {
+    SearchGlassCard(base, navigationStyle, material, dark, colorStyle) {
+        SearchResultPreference(
+            result = result,
+            enabled = enabled,
+            onClick = { onClick(result) },
+            onMore = onMore(result),
+        )
     }
 }
 
@@ -361,10 +462,11 @@ private fun SearchResultPreference(
     val interactionSource = remember { MutableInteractionSource() }
     val moreInteraction = remember { MutableInteractionSource() }
     val alpha = if (enabled) 1f else .38f
+    val car = BuildConfig.CLIO_CAR_EDITION
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 58.dp)
+            .heightIn(min = if (car) 66.dp else 58.dp)
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
@@ -377,7 +479,7 @@ private fun SearchResultPreference(
         if (result.artwork.isNotBlank()) {
             Artwork(
                 result.artwork,
-                Modifier.size(46.dp),
+                Modifier.size(if (car) 52.dp else 46.dp),
                 cornerRadius = 12.dp,
                 adaptIrregular = false,
                 lookupPlaceholder = false,
@@ -431,7 +533,7 @@ private fun SearchResultPreference(
         }
         Box(
             modifier = Modifier
-                .size(36.dp)
+                .size(if (car) 44.dp else 36.dp)
                 .clip(CircleShape)
                 .then(
                     if (onMore != null) {

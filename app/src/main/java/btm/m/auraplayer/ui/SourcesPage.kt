@@ -6,6 +6,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -26,6 +27,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import btm.m.auraplayer.AuraViewModel
+import btm.m.auraplayer.BuildConfig
 import btm.m.auraplayer.data.PROVIDER_KUGOU
 import btm.m.auraplayer.data.PROVIDER_KUWO
 import btm.m.auraplayer.data.PROVIDER_NETEASE
@@ -103,64 +105,91 @@ fun SourcesPage(model: AuraViewModel, padding: PaddingValues) {
         if (uri != null) launchImport { lxManager.import(uri, context.contentResolver).name }
     }
 
-    LazyColumn(
-        pageContentModifier(),
-        contentPadding = padding,
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        item("builtin_sources") {
-            Group(tr("builtin_sources", "内置平台")) {
-                builtInSources.forEach { source ->
-                    SwitchPreference(
-                        title = source.name,
-                        summary = source.summary,
-                        checked = source.id in enabled,
-                    ) { checked ->
-                        store.setEnabled(source.id, checked)
-                        enabled = store.enabled()
-                        model.app.providers.reload()
+    val builtinGroup: @Composable () -> Unit = {
+        Group(tr("builtin_sources", "内置平台")) {
+            builtInSources.forEach { source ->
+                SwitchPreference(
+                    title = source.name,
+                    summary = source.summary,
+                    checked = source.id in enabled,
+                ) { checked ->
+                    store.setEnabled(source.id, checked)
+                    enabled = store.enabled()
+                    model.app.providers.reload()
+                }
+            }
+        }
+    }
+    val importedGroup: @Composable () -> Unit = {
+        Group(tr("imported_sources", "已导入音源")) {
+            Preference(
+                title = tr("import_source", "导入音源"),
+                summary = if (importing) tr("source_importing", "正在导入…") else "Clio JSON / LX Music JS",
+                enabled = !importing,
+            ) { showImportChooser = true }
+            if (customs.isEmpty() && lxScripts.isEmpty()) {
+                Text(
+                    tr("imported_sources_empty", "暂无已导入音源"),
+                    style = MiuixTheme.textStyles.body2,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                )
+            }
+            customs.forEach { config ->
+                Preference(
+                    title = config.name,
+                    summary = "Clio JSON · ${config.id}",
+                    enabled = !importing,
+                ) { pendingDelete = config }
+            }
+            lxScripts.forEach { script ->
+                Preference(
+                    title = script.name,
+                    summary = "LX Music JS · ${lxScriptSummary(script)}",
+                    enabled = !importing,
+                ) { lxDetail = script }
+            }
+        }
+    }
+    val toolsGroup: @Composable () -> Unit = {
+        Group(tr("source_tools", "工具")) {
+            Preference(
+                title = tr("source_diagnostics", "音源诊断"),
+                summary = tr("source_diagnostics_summary", "查看最近的换源、播放与下载解析记录"),
+            ) { diagnostics = ProviderDiagnostics.read(context).ifBlank { tr("source_diagnostics_empty", "暂无记录") } }
+        }
+    }
+    val layout = LocalAuraLayout.current
+    val carWide = BuildConfig.CLIO_CAR_EDITION && layout.landscape && layout.width >= 1180f
+    if (carWide) {
+        val threeColumns = layout.width >= 1700f
+        LazyColumn(
+            pageContentModifier(),
+            contentPadding = padding,
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            item("sources_grid") {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) { builtinGroup() }
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        importedGroup()
+                        if (!threeColumns) toolsGroup()
+                    }
+                    if (threeColumns) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) { toolsGroup() }
                     }
                 }
             }
         }
-        item("imported_sources") {
-            Group(tr("imported_sources", "已导入音源")) {
-                Preference(
-                    title = tr("import_source", "导入音源"),
-                    summary = if (importing) tr("source_importing", "正在导入…") else "Clio JSON / LX Music JS",
-                    enabled = !importing,
-                ) { showImportChooser = true }
-                if (customs.isEmpty() && lxScripts.isEmpty()) {
-                    Text(
-                        tr("imported_sources_empty", "暂无已导入音源"),
-                        style = MiuixTheme.textStyles.body2,
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
-                    )
-                }
-                customs.forEach { config ->
-                    Preference(
-                        title = config.name,
-                        summary = "Clio JSON · ${config.id}",
-                        enabled = !importing,
-                    ) { pendingDelete = config }
-                }
-                lxScripts.forEach { script ->
-                    Preference(
-                        title = script.name,
-                        summary = "LX Music JS · ${lxScriptSummary(script)}",
-                        enabled = !importing,
-                    ) { lxDetail = script }
-                }
-            }
-        }
-        item("source_tools") {
-            Group(tr("source_tools", "工具")) {
-                Preference(
-                    title = tr("source_diagnostics", "音源诊断"),
-                    summary = tr("source_diagnostics_summary", "查看最近的换源、播放与下载解析记录"),
-                ) { diagnostics = ProviderDiagnostics.read(context).ifBlank { tr("source_diagnostics_empty", "暂无记录") } }
-            }
+    } else {
+        LazyColumn(
+            pageContentModifier(),
+            contentPadding = padding,
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            item("builtin_sources") { builtinGroup() }
+            item("imported_sources") { importedGroup() }
+            item("source_tools") { toolsGroup() }
         }
     }
 

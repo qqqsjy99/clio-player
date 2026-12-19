@@ -1428,7 +1428,11 @@ private fun rememberFullPlayerMetrics(
         )
         else -> fullCard
     }
-    val showSmallLandscapeCover = p * controlsVisibility
+    // In landscape the compact cover + left controls belong to the lyrics-open layout itself.
+    // Tying them to controlsVisibility made auto-hidden controls snap the cover back to the
+    // hero size/position on top of the lyric text. Only fade the chrome with visibility.
+    val coverVisibility = if (btm.m.auraplayer.BuildConfig.CLIO_CAR_EDITION && landscapeGeom != null) 1f else controlsVisibility
+    val showSmallLandscapeCover = p * coverVisibility
     val coverflowMetrics = if (activeCoverTheme == CoverTheme.COVERFLOW) {
         remember(w, h, effectiveLeftInset, effectiveStatus, effectiveRightInset, effectiveBottomInset, appearance.showVolume) {
             computeCoverflowMetrics(w, h, effectiveLeftInset, effectiveStatus, effectiveRightInset, effectiveBottomInset, appearance.showVolume)
@@ -1458,19 +1462,19 @@ private fun rememberFullPlayerMetrics(
         else -> coverY
     }
     val fullCoverSize = if (landscapeGeom != null) {
-        val lyricsSize = lerp(landscapeGeom.heroCoverSize, landscapeGeom.lyricsCompactCoverSize, controlsVisibility)
+        val lyricsSize = lerp(landscapeGeom.heroCoverSize, landscapeGeom.lyricsCompactCoverSize, coverVisibility)
         lerp(stageCoverHeroSize, lyricsSize, p)
     } else {
         stageCoverHeroSize + (small - stageCoverHeroSize) * p
     }
     val targetCoverX = if (landscapeGeom != null) {
-        val lyricsX = lerp(landscapeGeom.heroCoverX, landscapeGeom.lyricsCompactCoverX, controlsVisibility)
+        val lyricsX = lerp(landscapeGeom.heroCoverX, landscapeGeom.lyricsCompactCoverX, coverVisibility)
         lerp(stageCoverHeroX, lyricsX, p)
     } else {
         stageCoverHeroX + (smallX - stageCoverHeroX) * p
     }
     val targetCoverY = if (landscapeGeom != null) {
-        val lyricsY = lerp(landscapeGeom.heroCoverY, landscapeGeom.lyricsCompactCoverY, controlsVisibility)
+        val lyricsY = lerp(landscapeGeom.heroCoverY, landscapeGeom.lyricsCompactCoverY, coverVisibility)
         lerp(stageCoverHeroY, lyricsY, p)
     } else {
         stageCoverHeroY + (smallY - stageCoverHeroY) * p
@@ -1836,7 +1840,10 @@ private fun FullPlayerImmersiveArtworkMorph(
                 else -> Color(coverPalette.a2.tone(if (isLightPlayer) 94 else 14))
             }
             if (landscapeGeom != null) {
-                val scrimLeft = immGeom.coverWidth * 0.46f
+                // Car head units expand the cover full-bleed across wide screens; the title and
+                // controls sit over the right side and need a stronger, earlier surface scrim.
+                val carScrim = btm.m.auraplayer.BuildConfig.CLIO_CAR_EDITION
+                val scrimLeft = immGeom.coverWidth * if (carScrim) 0.28f else 0.46f
                 val scrimWidth = (immGeom.coverWidth - scrimLeft + 44.dp).coerceAtLeast(1.dp)
                 Box(
                     Modifier
@@ -1848,12 +1855,21 @@ private fun FullPlayerImmersiveArtworkMorph(
                         }
                         .blur(m.shareChromeBlur)
                         .background(
-                            Brush.horizontalGradient(
-                                0f to Color.Transparent,
-                                0.40f to scrimTone.copy(alpha = 0.22f),
-                                0.72f to scrimTone.copy(alpha = 0.44f),
-                                1f to Color.Transparent,
-                            ),
+                            if (carScrim) {
+                                Brush.horizontalGradient(
+                                    0f to Color.Transparent,
+                                    0.18f to scrimTone.copy(alpha = 0.74f),
+                                    0.45f to scrimTone.copy(alpha = 0.90f),
+                                    1f to scrimTone.copy(alpha = 0.94f),
+                                )
+                            } else {
+                                Brush.horizontalGradient(
+                                    0f to Color.Transparent,
+                                    0.40f to scrimTone.copy(alpha = 0.22f),
+                                    0.72f to scrimTone.copy(alpha = 0.44f),
+                                    1f to Color.Transparent,
+                                )
+                            },
                         ),
                 )
             } else {

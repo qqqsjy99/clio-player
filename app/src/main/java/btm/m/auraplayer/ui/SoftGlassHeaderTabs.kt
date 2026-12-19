@@ -73,6 +73,7 @@ internal fun SoftGlassHeaderTabs(
     surfaceAlpha: Float? = null,
     pager: PagerState? = null,
     compactLabels: Boolean = false,
+    usePageMargin: Boolean = true,
     onSelected: (Int) -> Unit,
 ) = SoftGlassHeaderTabs(
     tabs, selected, 1f,
@@ -81,6 +82,7 @@ internal fun SoftGlassHeaderTabs(
     surfaceAlpha = surfaceAlpha,
     pager = pager,
     compactLabels = compactLabels,
+    usePageMargin = usePageMargin,
     onSelected = onSelected,
 )
 
@@ -96,6 +98,7 @@ internal fun SoftGlassHeaderTabs(
     surfaceAlpha: Float? = null,
     pager: PagerState? = null,
     compactLabels: Boolean = false,
+    usePageMargin: Boolean = true,
     onSelected: (Int) -> Unit,
 ) {
     if (tabs.isEmpty()) return
@@ -173,7 +176,8 @@ internal fun SoftGlassHeaderTabs(
         onDrawSurface = { drawRect(surfaceTint.copy(alpha = resolvedSurfaceAlpha)) },
     ) else Modifier.background(surfaceTint.copy(alpha = surfaceAlpha ?: 1f), shape)
     BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val tabsWidth = ((maxWidth - LocalAuraLayout.current.pageMargin * 2).coerceAtLeast(0.dp) * widthScale).coerceAtMost(maxWidth) * finalWidthScale
+        val outerMargin = if (usePageMargin) LocalAuraLayout.current.pageMargin * 2 else 0.dp
+        val tabsWidth = ((maxWidth - outerMargin).coerceAtLeast(0.dp) * widthScale).coerceAtMost(maxWidth) * finalWidthScale
         // Height is explicit: this header lives inside a scaffold top bar whose
         // max height is the whole page. fillMaxSize() here made the glass capsule
         // grow into a full-page overlay whenever Hyper style was active.

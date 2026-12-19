@@ -179,6 +179,19 @@ fun SliderPreference(title: String, value: Float, range: ClosedFloatingPointRang
 
 @Composable
 fun EmptyState(title: String, summary: String = "", action: String? = null, onAction: () -> Unit = {}) {
+    val layout = LocalAuraLayout.current
+    if (layout.carEdition && layout.landscape && layout.height < 480f) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            Text("♫", fontSize = 32.sp, color = MiuixTheme.colorScheme.primary)
+            Column(Modifier.weight(1f)) {
+                Text(title, style = MiuixTheme.textStyles.title3, fontWeight = FontWeight.SemiBold)
+                if (summary.isNotBlank()) Text(summary, style = MiuixTheme.textStyles.body2)
+            }
+            if (action != null) GlassDialogButton(onClick = onAction, colors = ButtonDefaults.buttonColorsPrimary()) { Text(action) }
+        }
+        return
+    }
     Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 40.dp), horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("♫", fontSize = 48.sp, color = MiuixTheme.colorScheme.primary)

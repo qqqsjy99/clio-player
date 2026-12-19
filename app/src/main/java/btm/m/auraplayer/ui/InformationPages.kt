@@ -143,7 +143,9 @@ fun AboutPage(
                     Preference(tr("disclaimer", "免责声明")) { open("disclaimer") }
                     Preference(tr("privacy", "隐私政策")) { open("privacy") }
                     Preference(tr("open_source", "开源代码声明")) { open("opensource") }
-                    Preference(tr("enter_oobe", "进入 OOBE")) { onEnterOobe() }
+                    if (!BuildConfig.CLIO_CAR_EDITION) {
+                        Preference(tr("enter_oobe", "进入 OOBE")) { onEnterOobe() }
+                    }
                 }
             }
             item { Text("© ${Year.now().value} Clio Player", style = MiuixTheme.textStyles.body2, color = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = .56f), modifier = Modifier.padding(start = 12.dp)) }

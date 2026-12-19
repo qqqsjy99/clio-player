@@ -10,9 +10,11 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import btm.m.auraplayer.AuraViewModel
+import btm.m.auraplayer.BuildConfig
 import btm.m.auraplayer.data.PROVIDER_KUGOU
 import btm.m.auraplayer.data.PROVIDER_KUWO
 import btm.m.auraplayer.data.PROVIDER_QQ
@@ -298,6 +300,61 @@ internal fun SearchFilters(model: AuraViewModel, selection: SearchFilterSelectio
     }
     val navigationStyle = model.settings.value.navigation
     val material = rememberModuleNavigationMaterial(navigationStyle)
+    val layout = LocalAuraLayout.current
+    // Car landscape: the three filter rows used to stack into ~200px of header height on a
+    // 600px-tall head unit. Lay them out side by side in a single compact row instead.
+    if (BuildConfig.CLIO_CAR_EDITION && layout.landscape) {
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (model.cloudEnabled) Box(Modifier.weight(0.62f)) {
+                SoftGlassHeaderTabs(listOf(tr("cloud", "云端"), tr("local", "本地")), if (selection.cloud) 0 else 1,
+                    navigationStyle = navigationStyle, material = material, surfaceAlpha = .94f, usePageMargin = false) { index ->
+                    val cloud = index == 0
+                    if (cloud != model.searchCloud) model.changeSearchScope(cloud)
+                }
+            }
+            val categoryWeight = if (types.size <= 2) 0.88f else 1.5f
+            Box(Modifier.weight(categoryWeight)) {
+                SoftGlassHeaderTabs(types.map { searchCategoryLabel(it) }, types.indexOf(selection.category).coerceAtLeast(0),
+                    widthScale = 1f,
+                    navigationStyle = navigationStyle, material = material, surfaceAlpha = .94f,
+                    compactLabels = types.size > 4,
+                    scrollable = layout.width < 900f && types.size > 2,
+                    usePageMargin = false) { index ->
+                    val category = types[index]
+                    if (category != model.searchCategory) model.changeSearchCategory(category)
+                }
+            }
+            if (selection.cloud) {
+                val labels = listOf(
+                    tr("netease", "网易云"),
+                    tr("qq_music", "QQ音乐"),
+                    tr("kuwo_music", "酷我音乐"),
+                    tr("kugou_music", "酷狗音乐"),
+                    tr("cloud_source_all", "全部平台"),
+                )
+                Box(Modifier.weight(1.7f)) {
+                    SoftGlassHeaderTabs(
+                        labels,
+                        selection.sourceIndex,
+                        widthScale = 1f,
+                        navigationStyle = navigationStyle,
+                        material = material,
+                        surfaceAlpha = .94f,
+                        compactLabels = true,
+                        scrollable = layout.width < 900f,
+                        usePageMargin = false,
+                    ) { index ->
+                        model.updateSettings { it.copy(cloudSearchSource = SearchCloudSources[index]) }
+                    }
+                }
+            }
+        }
+        return
+    }
     Column {
         // Cloud is the first (left) tab so the default scope sits where the panel opens; the
         // selected index and the index-to-scope mapping must stay consistent with this order.

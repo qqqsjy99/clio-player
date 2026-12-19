@@ -1277,12 +1277,15 @@ internal fun PlaylistHeaderSearchBar(
     onExpandedChange: (Boolean) -> Unit,
     onSearch: () -> Unit,
     placeholder: String = tr("playlist_search_hint", "搜索歌单内歌曲、歌手或专辑"),
+    maxWidth: Dp? = null,
 ) {
+    val widthConstraint = if (maxWidth != null) Modifier.widthIn(max = maxWidth) else Modifier
     if (LocalAppUiStyle.current == AppUiStyle.ONE) {
         val palette = rememberActiveOneUiPalette()
         val focusManager = LocalFocusManager.current
         Row(
             modifier = Modifier
+                .then(widthConstraint)
                 .fillMaxWidth()
                 .padding(horizontal = LocalAuraLayout.current.pageMargin)
                 .padding(top = 4.dp, bottom = 10.dp),
@@ -1361,6 +1364,7 @@ internal fun PlaylistHeaderSearchBar(
         val focusManager = LocalFocusManager.current
         Row(
             modifier = Modifier
+                .then(widthConstraint)
                 .fillMaxWidth()
                 .padding(horizontal = LocalAuraLayout.current.pageMargin)
                 .padding(top = 4.dp, bottom = 10.dp),
@@ -1487,6 +1491,7 @@ internal fun PlaylistHeaderSearchBar(
     val searchActive = expanded || query.isNotEmpty()
     Row(
         modifier = Modifier
+            .then(widthConstraint)
             .fillMaxWidth()
             .padding(top = 2.dp, bottom = 8.dp)
             .height(CouiSearchBarDefaults.height)

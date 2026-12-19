@@ -36,6 +36,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import btm.m.auraplayer.AuraViewModel
+import btm.m.auraplayer.BuildConfig
 import btm.m.auraplayer.data.*
 import coil3.compose.AsyncImage
 import com.kyant.backdrop.Backdrop
@@ -93,6 +94,7 @@ fun HomePage(
     val immersiveBanner = (settings.localBannerStyle == LocalBannerStyle.IMMERSIVE ||
         settings.localBannerStyle == LocalBannerStyle.IMMERSIVE_GLASS) && immersiveTopPadding > 0.dp
     val pageMargin = LocalAuraLayout.current.pageMargin
+    val carWideHome = BuildConfig.CLIO_CAR_EDITION && LocalAuraLayout.current.landscape && LocalAuraLayout.current.width >= 700f
     val itemHorizontalPadding = if (immersiveBanner) pageMargin else 0.dp
     val rowContentPadding = if (immersiveBanner) PaddingValues(horizontal = pageMargin) else PaddingValues(0.dp)
     val avatarUri = settings.localAvatarPath.ifBlank { if (model.cloudEnabled) model.account?.avatar.orEmpty() else "" }
@@ -103,7 +105,10 @@ fun HomePage(
     val isBlurBg = styleConfig.backgroundStyle == HomeBackgroundStyle.COLOR_BLUR
     val activeHomeTheme = if (coloredHomeBg) rememberHomeBannerTheme(settings.localBannerPath).takeIf { it.isCustom } else null
     LazyColumn(pageContentModifier(), contentPadding = padding, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        item("user") {
+        // Keep custom profiles and banners, but don't reserve a row for an anonymous greeting.
+        if (!carWideHome || displayName.isNotBlank() || avatarUri.isNotBlank() ||
+            settings.localHomeSignature.isNotBlank() || settings.localBannerPath.isNotBlank() || immersiveBanner
+        ) item("user") {
             HomeProfileHeader(
                 avatarUri = avatarUri,
                 displayName = displayName,
@@ -120,14 +125,25 @@ fun HomePage(
             Box(Modifier.padding(horizontal = itemHorizontalPadding)) { PermissionCard(requestPermission) }
         }
         item("shortcuts") {
-            Column(Modifier.padding(horizontal = itemHorizontalPadding).padding(top = 4.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                    HomeAction(historyTitle, MiuixIcons.Regular.Recent, Modifier.weight(1f), activeHomeTheme, isBlurBg) { openTracks("recent", historyTitle, library.history) }
-                    HomeAction(addedTitle, MiuixIcons.Regular.Add, Modifier.weight(1f), activeHomeTheme, isBlurBg) { openTracks("added", addedTitle, library.added) }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                    HomeAction(mostTitle, MiuixIcons.Regular.TopDownloads, Modifier.weight(1f), activeHomeTheme, isBlurBg) { openTracks("most", mostTitle, library.mostPlayed) }
-                    HomeAction(tr("shuffle", "随机播放"), MiuixIcons.Regular.ConvertFile, Modifier.weight(1f), activeHomeTheme, isBlurBg) { model.play(songs, shuffle = true) }
+            Column(Modifier.padding(horizontal = itemHorizontalPadding).padding(top = 4.dp, bottom = if (carWideHome) 4.dp else 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (carWideHome) {
+                    // Car landscape has plenty of horizontal room: one row of four actions
+                    // instead of a stretched 2x2 block that pushed the rest of the page down.
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        HomeAction(historyTitle, MiuixIcons.Regular.Recent, Modifier.weight(1f), activeHomeTheme, isBlurBg) { openTracks("recent", historyTitle, library.history) }
+                        HomeAction(addedTitle, MiuixIcons.Regular.Add, Modifier.weight(1f), activeHomeTheme, isBlurBg) { openTracks("added", addedTitle, library.added) }
+                        HomeAction(mostTitle, MiuixIcons.Regular.TopDownloads, Modifier.weight(1f), activeHomeTheme, isBlurBg) { openTracks("most", mostTitle, library.mostPlayed) }
+                        HomeAction(tr("shuffle", "随机播放"), MiuixIcons.Regular.ConvertFile, Modifier.weight(1f), activeHomeTheme, isBlurBg) { model.play(songs, shuffle = true) }
+                    }
+                } else {
+                    Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                        HomeAction(historyTitle, MiuixIcons.Regular.Recent, Modifier.weight(1f), activeHomeTheme, isBlurBg) { openTracks("recent", historyTitle, library.history) }
+                        HomeAction(addedTitle, MiuixIcons.Regular.Add, Modifier.weight(1f), activeHomeTheme, isBlurBg) { openTracks("added", addedTitle, library.added) }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                        HomeAction(mostTitle, MiuixIcons.Regular.TopDownloads, Modifier.weight(1f), activeHomeTheme, isBlurBg) { openTracks("most", mostTitle, library.mostPlayed) }
+                        HomeAction(tr("shuffle", "随机播放"), MiuixIcons.Regular.ConvertFile, Modifier.weight(1f), activeHomeTheme, isBlurBg) { model.play(songs, shuffle = true) }
+                    }
                 }
             }
         }
@@ -215,7 +231,7 @@ fun HomePage(
         if (model.scanning) item("scanning") { Text(tr("scanning", "正在扫描…"), Modifier.padding(horizontal = itemHorizontalPadding), style = MiuixTheme.textStyles.body2) }
         else if (model.hasPermission && songs.isEmpty()) item("empty") {
             Box(Modifier.padding(horizontal = itemHorizontalPadding)) {
-                EmptyState(tr("empty_library", "音乐库还是空的"), tr("empty_library_summary", "将音乐放入手机后，点击右上角重新扫描"), tr("rescan", "重新扫描"), { model.refreshLibrary() })
+                EmptyState(tr("empty_library", "音乐库还是空的"), if (carWideHome) "" else tr("empty_library_summary", "将音乐放入手机后，点击右上角重新扫描"), tr("rescan", "重新扫描"), { model.refreshLibrary() })
             }
         }
     }
@@ -740,7 +756,15 @@ private fun HomeProfileRow(
             }
         }
         Column(Modifier.padding(start = 16.dp)) {
-            Text(tr("welcome", "欢迎，"), style = MiuixTheme.textStyles.body2, color = subtitleColor)
+            Text(
+                if (BuildConfig.CLIO_CAR_EDITION && displayName.isBlank()) {
+                    tr("welcome", "欢迎，").trimEnd('，', ',', ' ')
+                } else {
+                    tr("welcome", "欢迎，")
+                },
+                style = MiuixTheme.textStyles.body2,
+                color = subtitleColor,
+            )
             displayName.takeIf { it.isNotBlank() }?.let {
                 Text(it, style = MiuixTheme.textStyles.title3, fontWeight = FontWeight.Bold, color = titleColor, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }

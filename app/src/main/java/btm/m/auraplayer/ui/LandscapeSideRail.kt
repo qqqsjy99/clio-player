@@ -26,6 +26,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import btm.m.auraplayer.AuraViewModel
+import btm.m.auraplayer.BuildConfig
 import btm.m.auraplayer.data.Song
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
@@ -54,6 +55,7 @@ fun LandscapeSideRail(
     ambient: Boolean = false,
 ) {
     val scheme = MiuixTheme.colorScheme
+    val car = BuildConfig.CLIO_CAR_EDITION
     val settings = model.settings.value
     val queue = model.queue
     val currentIndex = model.queueIndex
@@ -82,13 +84,13 @@ fun LandscapeSideRail(
             },
     ) {
         Row(
-            Modifier.fillMaxWidth().padding(start = 14.dp, end = 8.dp, top = 12.dp),
+            Modifier.fillMaxWidth().padding(start = if (car) 16.dp else 14.dp, end = 8.dp, top = if (car) 14.dp else 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
                 "Clio Player",
                 modifier = Modifier.weight(1f),
-                fontSize = 15.sp,
+                fontSize = if (car) 18.sp else 15.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = scheme.onSurface,
                 maxLines = 1,
@@ -168,7 +170,7 @@ fun LandscapeSideRail(
                         Text(
                             tr("songs_unit_full", "共 %d 首").format(model.sortedSongs.size),
                             modifier = Modifier.padding(start = 20.dp, top = 4.dp, bottom = 2.dp),
-                            fontSize = 12.sp,
+                            fontSize = if (car) 13.sp else 12.sp,
                             color = scheme.onSurfaceVariantSummary,
                             maxLines = 1,
                         )
@@ -183,7 +185,7 @@ fun LandscapeSideRail(
                     Text(
                         tr("queue_empty", "队列为空"),
                         modifier = Modifier.padding(start = 20.dp, top = 8.dp),
-                        fontSize = 12.sp,
+                        fontSize = if (car) 13.sp else 12.sp,
                         color = scheme.onSurfaceVariantSummary,
                     )
                 }
@@ -207,10 +209,11 @@ private const val HEADER_ITEMS = 12
 
 @Composable
 private fun RailSectionTitle(text: String) {
+    val car = BuildConfig.CLIO_CAR_EDITION
     Text(
         text,
-        modifier = Modifier.padding(start = 14.dp, top = 8.dp, bottom = 3.dp),
-        fontSize = 11.sp,
+        modifier = Modifier.padding(start = if (car) 16.dp else 14.dp, top = if (car) 10.dp else 8.dp, bottom = if (car) 5.dp else 3.dp),
+        fontSize = if (car) 13.sp else 11.sp,
         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
@@ -237,6 +240,7 @@ private fun RailSegmented(
             selected = selected,
             pager = pager,
             compactLabels = labels.size > 3,
+            usePageMargin = !BuildConfig.CLIO_CAR_EDITION,
             onSelected = onSelected,
         )
     }
@@ -248,15 +252,15 @@ private fun RailChip(label: String, modifier: Modifier = Modifier, onClick: () -
     val scheme = MiuixTheme.colorScheme
     Box(
         modifier
-            .clip(RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(if (BuildConfig.CLIO_CAR_EDITION) 12.dp else 10.dp))
             .background(scheme.surfaceContainerHigh)
             .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 8.dp),
+            .padding(horizontal = 10.dp, vertical = if (BuildConfig.CLIO_CAR_EDITION) 11.dp else 8.dp),
         contentAlignment = Alignment.CenterStart,
     ) {
         Text(
             label,
-            fontSize = 11.5.sp,
+            fontSize = if (BuildConfig.CLIO_CAR_EDITION) 13.sp else 11.5.sp,
             color = scheme.onSurface,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -271,13 +275,13 @@ private fun RailEntry(label: String, onClick: () -> Unit) {
             .fillMaxWidth()
             .clip(RoundedCornerShape(10.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 6.dp),
+            .padding(horizontal = 10.dp, vertical = if (BuildConfig.CLIO_CAR_EDITION) 9.dp else 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
             label,
             modifier = Modifier.weight(1f),
-            fontSize = 12.5.sp,
+            fontSize = if (BuildConfig.CLIO_CAR_EDITION) 13.5.sp else 12.5.sp,
             color = MiuixTheme.colorScheme.onSurface,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -288,22 +292,23 @@ private fun RailEntry(label: String, onClick: () -> Unit) {
 @Composable
 private fun RailQueueRow(song: Song, isCurrent: Boolean, onClick: () -> Unit) {
     val scheme = MiuixTheme.colorScheme
+    val car = BuildConfig.CLIO_CAR_EDITION
     val highlight by animateFloatAsState(if (isCurrent) 1f else 0f, label = "railQueueHighlight")
     Row(
         Modifier
             .fillMaxWidth()
-            .padding(horizontal = 10.dp)
-            .clip(RoundedCornerShape(10.dp))
+            .padding(horizontal = if (car) 12.dp else 10.dp)
+            .clip(RoundedCornerShape(if (car) 12.dp else 10.dp))
             .background(scheme.primary.copy(alpha = 0.12f * highlight))
             .clickable(onClick = onClick)
-            .padding(horizontal = 6.dp, vertical = 5.dp),
+            .padding(horizontal = if (car) 8.dp else 6.dp, vertical = if (car) 7.dp else 5.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Artwork(song.artwork, Modifier.size(34.dp), cornerRadius = 9.dp)
-        Column(Modifier.weight(1f).padding(start = 8.dp)) {
+        Artwork(song.artwork, Modifier.size(if (car) 40.dp else 34.dp), cornerRadius = if (car) 10.dp else 9.dp)
+        Column(Modifier.weight(1f).padding(start = if (car) 10.dp else 8.dp)) {
             Text(
                 song.title,
-                fontSize = 12.5.sp,
+                fontSize = if (car) 14.sp else 12.5.sp,
                 fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal,
                 color = if (isCurrent) scheme.primary else scheme.onSurface,
                 maxLines = 1,
@@ -311,7 +316,7 @@ private fun RailQueueRow(song: Song, isCurrent: Boolean, onClick: () -> Unit) {
             )
             Text(
                 song.artist,
-                fontSize = 10.5.sp,
+                fontSize = if (car) 12.sp else 10.5.sp,
                 color = scheme.onSurfaceVariantSummary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -322,10 +327,11 @@ private fun RailQueueRow(song: Song, isCurrent: Boolean, onClick: () -> Unit) {
 
 @Composable
 private fun RailIconButton(icon: ImageVector, label: String, onClick: () -> Unit) {
+    val car = BuildConfig.CLIO_CAR_EDITION
     Box(
-        Modifier.size(34.dp).clip(RoundedCornerShape(10.dp)).clickable(onClick = onClick),
+        Modifier.size(if (car) 48.dp else 34.dp).clip(RoundedCornerShape(if (car) 12.dp else 10.dp)).clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(icon, contentDescription = label, tint = MiuixTheme.colorScheme.onSurfaceVariantSummary, modifier = Modifier.size(19.dp))
+        Icon(icon, contentDescription = label, tint = MiuixTheme.colorScheme.onSurfaceVariantSummary, modifier = Modifier.size(if (car) 22.dp else 19.dp))
     }
 }
