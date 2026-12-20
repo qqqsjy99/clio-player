@@ -224,6 +224,11 @@ android {
 androidComponents {
     onVariants { variant ->
         if (variant.buildType == "car") {
+            // Car releases can advance independently of the phone build.
+            variant.outputs.forEach { output ->
+                output.versionCode.set(maxOf(appVersionCode.toInt(), 1010082))
+                output.versionName.set(if (appVersionCode < 1010082L) "1.0.40 Clio-car" else "$appVersionName Clio-car")
+            }
             // Car edition is delivered as a side-loaded, compact head-unit APK: deflate dex, keep
             // only zh/en resources and drop Japanese assets (stored in the phone-only asset source).
             variant.packaging.dex.useLegacyPackaging.set(true)

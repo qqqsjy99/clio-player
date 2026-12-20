@@ -16,7 +16,7 @@ import top.yukonga.miuix.kmp.theme.defaultTextStyles
 internal data class AuraLayoutInfo(val width: Float = 360f, val height: Float = 800f) {
     val carEdition get() = btm.m.auraplayer.BuildConfig.CLIO_CAR_EDITION
     val tablet get() = minOf(width, height) >= 600f
-    val landscape get() = width > height
+    val landscape get() = width > height || (carEdition && width == height && width >= 600f)
     val gridColumns get() = if (tablet) { if (landscape) 6 else 4 } else if (landscape) 4 else 2
     val listColumns get() = if (tablet) { if (landscape) 3 else 2 } else if (landscape) 2 else 1
     // Car head units are viewed from farther away and at wide/short aspect ratios:

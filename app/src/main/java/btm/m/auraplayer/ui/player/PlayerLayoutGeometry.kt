@@ -3,6 +3,7 @@ package btm.m.auraplayer.ui.player
 
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import btm.m.auraplayer.BuildConfig
 
 /** Compute once for both the cover position and the controls' additional inset. */
 internal fun playerCoverInset(width: Dp, coverSize: Dp, outerMargin: Dp): Dp =
@@ -49,7 +50,7 @@ internal fun fullscreenPlayerCard(width: Dp, height: Dp, status: Dp, navigation:
 }
 
 internal fun isLandscapePlayerLayout(width: Dp, height: Dp): Boolean =
-    width >= 480.dp && width > height * 1.08f
+    width >= 480.dp && (if (BuildConfig.CLIO_CAR_EDITION) width >= height else width > height * 1.08f)
 
 internal fun isCompactPlayerWindow(width: Dp, height: Dp, isMultiWindow: Boolean): Boolean =
     isMultiWindow || (!isLandscapePlayerLayout(width, height) && (height < 640.dp || width < 330.dp))
@@ -82,7 +83,12 @@ internal fun computeLandscapePlayerGeometry(
     bottomInset: Dp,
     showVolume: Boolean,
 ): LandscapePlayerGeometry {
-    val edgeMargin = maxOf(18.dp, width * 0.032f)
+    // Keep the two columns together on panoramic displays. The entire group is
+    // centered inside the safe bounds, including asymmetric cutout/navigation insets.
+    val car = BuildConfig.CLIO_CAR_EDITION
+    val edgeMargin = if (car) {
+        maxOf(18.dp, width * .05f, (width - leftInset - rightInset - 1400.dp) / 2)
+    } else maxOf(18.dp, width * 0.032f)
     val safeLeft = leftInset + edgeMargin
     val safeRight = width - rightInset - edgeMargin
     val safeWidth = (safeRight - safeLeft).coerceAtLeast(220.dp)
@@ -94,17 +100,22 @@ internal fun computeLandscapePlayerGeometry(
     val usableBottom = (height - bottomInset - 8.dp).coerceAtLeast(usableTop + 100.dp)
     val usableHeight = (usableBottom - usableTop).coerceAtLeast(100.dp)
 
-    val heroCoverSize = minOf(leftPaneWidth * 0.88f, usableHeight * 0.84f, 340.dp).coerceAtLeast(84.dp)
+    val heroCoverSize = if (car) {
+        minOf(leftPaneWidth * .92f, usableHeight * .78f, 480.dp)
+    } else minOf(leftPaneWidth * 0.88f, usableHeight * 0.84f, 340.dp).coerceAtLeast(84.dp)
     val heroCoverX = safeLeft + (leftPaneWidth - heroCoverSize) / 2
     val heroCoverY = usableTop + (usableHeight - heroCoverSize) / 2
 
     val baseControlHeight = if (showVolume) 276.dp else 234.dp
     val controlsScale = (usableHeight.value / baseControlHeight.value).coerceIn(0.76f, 1.04f)
-    val controlStackHeight = minOf(usableHeight, (baseControlHeight * controlsScale).coerceAtLeast(168.dp))
+    val normalStack = (baseControlHeight * controlsScale).coerceAtLeast(168.dp)
+    val controlStackHeight = minOf(usableHeight, if (car) maxOf(normalStack, heroCoverSize * .86f) else normalStack)
     val controlStackTop = usableTop + (usableHeight - controlStackHeight) / 2
 
     // Non-immersed lyrics/queue mode uses a sleek compact cover + full metadata/controls in the left pane.
-    val lyricsCompactCoverSize = minOf(usableHeight * 0.36f, leftPaneWidth * 0.40f, 128.dp).coerceAtLeast(64.dp)
+    val lyricsCompactCoverSize = if (car) {
+        minOf(usableHeight * .28f, leftPaneWidth * .33f, 138.dp, (usableHeight - 158.dp).coerceAtLeast(54.dp))
+    } else minOf(usableHeight * 0.36f, leftPaneWidth * 0.40f, 128.dp).coerceAtLeast(64.dp)
     val lyricsCompactCoverX = safeLeft
     val lyricsCompactCoverY = usableTop + 6.dp
 

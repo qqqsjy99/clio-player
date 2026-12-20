@@ -44,6 +44,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.zIndex
 import btm.m.auraplayer.AuraApplication
 import btm.m.auraplayer.AuraViewModel
+import btm.m.auraplayer.BuildConfig
 import btm.m.auraplayer.R
 import btm.m.auraplayer.audio.usb.UsbExclusiveStatus
 import btm.m.auraplayer.data.AppleMusicMotionCoverManager
@@ -754,7 +755,18 @@ internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, song: Song?,
             // Full content keeps its final measurement during the morph; only the container changes.
             Box(Modifier.wrapContentSize(Alignment.TopStart, unbounded = true).requiredSize(screenWidth, screenHeight)) {
                 Box(Modifier.fillMaxSize()) {
-                    PlayerThemeBackground(song.artwork, coverPalette, appearance, lyricProgress.value.coerceIn(0f, 1f),
+                    if (BuildConfig.CLIO_CAR_EDITION) {
+                        // Use the existing artwork seed only. No second bitmap, live blur or
+                        // full-bleed artwork behind the metadata, controls or lyrics.
+                        val ambient = remember(coverSeed, effectivePlayerDark) {
+                            Brush.horizontalGradient(
+                                0f to Color(coverPalette.a2.tone(if (effectivePlayerDark) 22 else 85)),
+                                .64f to Color(coverPalette.n2.tone(if (effectivePlayerDark) 12 else 95)),
+                                1f to Color(coverPalette.n1.tone(if (effectivePlayerDark) 9 else 97)),
+                            )
+                        }
+                        if (backgroundVisible) Box(backgroundModifier.background(ambient))
+                    } else PlayerThemeBackground(song.artwork, coverPalette, appearance, lyricProgress.value.coerceIn(0f, 1f),
                         animate = open && foreground && !predictiveBack && !expansion.dragging && !shareActive,
                         queueBlend = queueBlend.value.coerceIn(0f, 1f),
                         spatialTilt = if (appearance.spatialLyrics && lyricProgress.value > 0f) {
@@ -1381,7 +1393,9 @@ private fun rememberFullPlayerMetrics(
         fullscreen = fullscreen,
         hasLandscapeGeometry = landscapeGeom != null,
     )
-    val immGeom = if (immersiveCover && !coverflowActive) {
+    // The square artwork path interpolates from the mini cover to the exact
+    // landscape pane bounds, including drag reversal and compact lyrics mode.
+    val immGeom = if (!BuildConfig.CLIO_CAR_EDITION && immersiveCover && !coverflowActive) {
         if (landscapeGeom != null) {
             computeLandscapeImmersiveCoverGeometry(
                 width = w,
@@ -1431,7 +1445,7 @@ private fun rememberFullPlayerMetrics(
     // In landscape the compact cover + left controls belong to the lyrics-open layout itself.
     // Tying them to controlsVisibility made auto-hidden controls snap the cover back to the
     // hero size/position on top of the lyric text. Only fade the chrome with visibility.
-    val coverVisibility = if (btm.m.auraplayer.BuildConfig.CLIO_CAR_EDITION && landscapeGeom != null) 1f else controlsVisibility
+    val coverVisibility = if (BuildConfig.CLIO_CAR_EDITION && landscapeGeom != null) 1f else controlsVisibility
     val showSmallLandscapeCover = p * coverVisibility
     val coverflowMetrics = if (activeCoverTheme == CoverTheme.COVERFLOW) {
         remember(w, h, effectiveLeftInset, effectiveStatus, effectiveRightInset, effectiveBottomInset, appearance.showVolume) {
@@ -1484,6 +1498,7 @@ private fun rememberFullPlayerMetrics(
     val miniCoverX = if (capsuleMini) lerp(12.dp * miniScale, 7.dp, capsuleCompact) else 12.dp * miniScale
     val miniCoverY = (miniHeight - miniCoverSize) / 2
     val baseCoverRadius = when {
+        BuildConfig.CLIO_CAR_EDITION && landscape -> (coverSize * .045f).coerceIn(10.dp, 20.dp)
         expressive != null -> 28.dp
         oneUi != null -> OneUiCardRadius
         else -> 24.dp
@@ -1840,10 +1855,7 @@ private fun FullPlayerImmersiveArtworkMorph(
                 else -> Color(coverPalette.a2.tone(if (isLightPlayer) 94 else 14))
             }
             if (landscapeGeom != null) {
-                // Car head units expand the cover full-bleed across wide screens; the title and
-                // controls sit over the right side and need a stronger, earlier surface scrim.
-                val carScrim = btm.m.auraplayer.BuildConfig.CLIO_CAR_EDITION
-                val scrimLeft = immGeom.coverWidth * if (carScrim) 0.28f else 0.46f
+                val scrimLeft = immGeom.coverWidth * 0.46f
                 val scrimWidth = (immGeom.coverWidth - scrimLeft + 44.dp).coerceAtLeast(1.dp)
                 Box(
                     Modifier
@@ -1855,21 +1867,12 @@ private fun FullPlayerImmersiveArtworkMorph(
                         }
                         .blur(m.shareChromeBlur)
                         .background(
-                            if (carScrim) {
-                                Brush.horizontalGradient(
-                                    0f to Color.Transparent,
-                                    0.18f to scrimTone.copy(alpha = 0.74f),
-                                    0.45f to scrimTone.copy(alpha = 0.90f),
-                                    1f to scrimTone.copy(alpha = 0.94f),
-                                )
-                            } else {
-                                Brush.horizontalGradient(
-                                    0f to Color.Transparent,
-                                    0.40f to scrimTone.copy(alpha = 0.22f),
-                                    0.72f to scrimTone.copy(alpha = 0.44f),
-                                    1f to Color.Transparent,
-                                )
-                            },
+                            Brush.horizontalGradient(
+                                0f to Color.Transparent,
+                                0.40f to scrimTone.copy(alpha = 0.22f),
+                                0.72f to scrimTone.copy(alpha = 0.44f),
+                                1f to Color.Transparent,
+                            ),
                         ),
                 )
             } else {
@@ -2229,7 +2232,7 @@ private fun FullPlayerChromeAndLyricsLayer(
                         rowHeight = (74.dp * lScale).coerceIn(54.dp, 82.dp),
                     )
                     Spacer(Modifier.weight(1f))
-                    if (appearance.showVolume) {
+                    if (appearance.showVolume && (!BuildConfig.CLIO_CAR_EDITION || rightCtrlHeight >= 180.dp)) {
                         PlayerVolumeSection(
                             expressive = expressive,
                             oneUi = oneUi,
@@ -2626,7 +2629,12 @@ private fun FullPlayerMetadataTextMorph(
 ) {
     val landscapeGeom = m.landscapeGeom
     val immGeom = m.immGeom
-    val metadataSize = if (m.squareCardFullscreen && !m.landscape) 1f - .12f * m.e * (1f - m.p) else 1f
+    val metadataSize = when {
+        BuildConfig.CLIO_CAR_EDITION && landscapeGeom != null && !m.coverflowActive ->
+            1f + ((landscapeGeom.usableHeight.value - 320f) / 1100f).coerceIn(0f, .32f) * m.e * (1f - m.p)
+        m.squareCardFullscreen && !m.landscape -> 1f - .12f * m.e * (1f - m.p)
+        else -> 1f
+    }
     val measuredTextHeight = with(m.density) { if (textHeight > 0) textHeight.toDp() else (50.sp * metadataSize).toDp() }
     val miniTextX = if (m.capsuleMini) {
         m.miniCoverX + m.miniCoverSize + lerp(10.dp, 7.dp, m.capsuleCompact)
@@ -2898,7 +2906,12 @@ private fun FullPlayerMetadataActions(
     onMore: () -> Unit,
 ) {
     val immGeom = m.immGeom
-    val metadataSize = if (m.squareCardFullscreen && !m.landscape) 1f - .12f * m.e * (1f - m.p) else 1f
+    val metadataSize = when {
+        BuildConfig.CLIO_CAR_EDITION && landscapeGeom != null && !m.coverflowActive ->
+            1f + ((landscapeGeom.usableHeight.value - 320f) / 1100f).coerceIn(0f, .32f) * m.e * (1f - m.p)
+        m.squareCardFullscreen && !m.landscape -> 1f - .12f * m.e * (1f - m.p)
+        else -> 1f
+    }
     val measuredTextHeight = with(m.density) { if (textHeight > 0) textHeight.toDp() else (50.sp * metadataSize).toDp() }
     val coverThemeDockLayout = if (m.usesStageDock) {
         resolveCoverThemeDockLayout(
