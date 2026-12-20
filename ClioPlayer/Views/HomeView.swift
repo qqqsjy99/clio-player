@@ -1,5 +1,19 @@
 import SwiftUI
 
+private struct ClioOptionalTapModifier: ViewModifier {
+    let enabled: Bool
+    let action: () -> Void
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if enabled {
+            content.onTapGesture(perform: action)
+        } else {
+            content
+        }
+    }
+}
+
 struct HomeView: View {
     @EnvironmentObject var appState: AppState
     @Environment(\.clioLandscapeWide) private var isLandscapeWide
@@ -253,7 +267,7 @@ struct HomeView: View {
         }
         .padding(.horizontal, (bannerStyle == .immersive || bannerStyle == .immersiveGlass) ? 0 : 18)
         .contentShape(Rectangle())
-        .gesture(TapGesture().onEnded { onOpenSettings() }, including: isLandscapeWide ? .subviews : .all)
+        .modifier(ClioOptionalTapModifier(enabled: !isLandscapeWide, action: onOpenSettings))
     }
 
     private var settingsButton: some View {
