@@ -3,6 +3,7 @@ import SwiftUI
 struct CloudHubView: View {
     @EnvironmentObject var appState: AppState
     @Environment(\.clioLandscapeWide) private var isLandscapeWide
+    @Environment(\.clioReservesBottomChrome) private var reservesBottomChrome
     @Environment(\.colorScheme) private var colorScheme
     var isActive = true
     @State private var selectedTab = 0
@@ -286,7 +287,8 @@ struct CloudHubView: View {
             .padding(.top, 8)
             .padding(.bottom, ClioAdaptive.contentBottomPadding(
                 landscape: isLandscapeWide,
-                hasMiniPlayer: appState.currentSong != nil
+                hasMiniPlayer: appState.currentSong != nil,
+                reservesBottomChrome: reservesBottomChrome
             ))
         }
         .refreshable {
@@ -403,7 +405,8 @@ struct CloudHubView: View {
             .padding(.top, 8)
             .padding(.bottom, ClioAdaptive.contentBottomPadding(
                 landscape: isLandscapeWide,
-                hasMiniPlayer: appState.currentSong != nil
+                hasMiniPlayer: appState.currentSong != nil,
+                reservesBottomChrome: reservesBottomChrome
             ))
         }
         .refreshable {
@@ -496,7 +499,8 @@ struct CloudHubView: View {
             .padding(.top, 8)
             .padding(.bottom, ClioAdaptive.contentBottomPadding(
                 landscape: isLandscapeWide,
-                hasMiniPlayer: appState.currentSong != nil
+                hasMiniPlayer: appState.currentSong != nil,
+                reservesBottomChrome: reservesBottomChrome
             ))
         }
         .refreshable {
@@ -615,6 +619,7 @@ enum SongCollectionLiveSource: Equatable {
 struct SongCollectionDetailView: View {
     @EnvironmentObject var appState: AppState
     @Environment(\.clioLandscapeWide) private var isLandscapeWide
+    @Environment(\.clioReservesBottomChrome) private var reservesBottomChrome
     @Environment(\.colorScheme) private var colorScheme
     let title: String
     let subtitle: String
@@ -667,6 +672,7 @@ struct SongCollectionDetailView: View {
     var body: some View {
         let activeSongs = resolvedSongs
         let activeSubtitle = resolvedSubtitle
+        let coverURL = artworkURL.flatMap { $0.isEmpty ? nil : $0 } ?? activeSongs.first?.artworkURL ?? ""
         let fillColor = appState.effectiveAccentColor
         let onFill = fillColor.clioOnFilledColor(in: colorScheme)
         let fillBorder = fillColor.clioFilledBorderColor(in: colorScheme)
@@ -677,7 +683,7 @@ struct SongCollectionDetailView: View {
                     Section {
                         HStack(spacing: 14) {
                             CoverArtworkView(
-                                urlString: artworkURL ?? activeSongs.first?.artworkURL ?? "",
+                                urlString: coverURL,
                                 size: 72,
                                 cornerRadius: 14
                             )
@@ -770,7 +776,7 @@ struct SongCollectionDetailView: View {
             }
 
             // 横屏时底部导航已在左侧分栏，这里仅给悬浮迷你播放条预留滚动余量，避免最后一行被遮挡。
-            if isLandscapeWide && appState.currentSong != nil {
+            if isLandscapeWide && !reservesBottomChrome && appState.currentSong != nil {
                 Section {
                     Color.clear
                         .frame(height: 76)
@@ -779,13 +785,14 @@ struct SongCollectionDetailView: View {
                 }
             }
         }
+        .modifier(ClioWideCollectionBackground(artworkURL: coverURL))
         .refreshable {
             if liveSource == .cloudFavorites {
                 await appState.refreshCloudLibrary()
             }
         }
         .searchable(text: $searchText, prompt: "在列表内搜索")
-        .navigationTitle(isLandscapeWide ? "" : title)
+        .navigationTitle(isLandscapeWide && !activeSongs.isEmpty ? "" : title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             if let onClear, !activeSongs.isEmpty {
@@ -798,6 +805,32 @@ struct SongCollectionDetailView: View {
             SongActionsSheet(song: song)
                 .environmentObject(appState)
         }
+    }
+}
+
+struct ClioWideCollectionBackground: ViewModifier {
+    @Environment(\.clioLandscapeWide) private var isLandscapeWide
+    let artworkURL: String
+
+    func body(content: Content) -> some View {
+        content
+            .scrollContentBackground(isLandscapeWide ? .hidden : .automatic)
+            .background(alignment: .top) {
+                if isLandscapeWide {
+                    Color(.systemGroupedBackground)
+                    if !artworkURL.isEmpty {
+                        ClioBlurredImageView(urlString: artworkURL, blurRadius: 24, saturation: 1.15)
+                            .frame(height: 230)
+                            .clipped()
+                            .opacity(0.38)
+                            .mask(alignment: .top) {
+                                LinearGradient(colors: [.white, .clear], startPoint: .top, endPoint: .bottom)
+                                    .frame(height: 230)
+                            }
+                            .accessibilityHidden(true)
+                    }
+                }
+            }
     }
 }
 

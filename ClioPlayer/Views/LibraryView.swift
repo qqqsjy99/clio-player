@@ -20,6 +20,7 @@ enum LocalSortOrder: String, CaseIterable, Identifiable {
 struct LibraryView: View {
     @EnvironmentObject var appState: AppState
     @Environment(\.clioLandscapeWide) private var isLandscapeWide
+    @Environment(\.clioReservesBottomChrome) private var reservesBottomChrome
     @Environment(\.colorScheme) private var colorScheme
     @State private var selectedTab = 0
     @State private var sortOrder: LocalSortOrder = .title
@@ -495,7 +496,8 @@ struct LibraryView: View {
                     .padding(.top, 8)
                     .padding(.bottom, ClioAdaptive.contentBottomPadding(
                         landscape: isLandscapeWide,
-                        hasMiniPlayer: appState.currentSong != nil
+                        hasMiniPlayer: appState.currentSong != nil,
+                        reservesBottomChrome: reservesBottomChrome
                     ))
                     .padding(.trailing, isLandscapeWide ? 34 : 0)
                 }
@@ -700,7 +702,8 @@ struct LibraryView: View {
                         .padding(.top, 8)
                         .padding(.bottom, ClioAdaptive.contentBottomPadding(
                                 landscape: isLandscapeWide,
-                                hasMiniPlayer: appState.currentSong != nil
+                                hasMiniPlayer: appState.currentSong != nil,
+                                reservesBottomChrome: reservesBottomChrome
                             ))
                         .padding(.trailing, isLandscapeWide ? 34 : 30)
                     }
@@ -758,7 +761,8 @@ struct LibraryView: View {
                         .padding(.top, 8)
                         .padding(.bottom, ClioAdaptive.contentBottomPadding(
                                 landscape: isLandscapeWide,
-                                hasMiniPlayer: appState.currentSong != nil
+                                hasMiniPlayer: appState.currentSong != nil,
+                                reservesBottomChrome: reservesBottomChrome
                             ))
                         .padding(.trailing, isLandscapeWide ? 34 : 30)
                     }
@@ -906,7 +910,8 @@ struct LibraryView: View {
             .padding(.top, 8)
             .padding(.bottom, ClioAdaptive.contentBottomPadding(
                         landscape: isLandscapeWide,
-                        hasMiniPlayer: appState.currentSong != nil
+                        hasMiniPlayer: appState.currentSong != nil,
+                        reservesBottomChrome: reservesBottomChrome
                     ))
         }
     }

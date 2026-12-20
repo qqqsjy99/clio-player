@@ -15,7 +15,8 @@ enum ClioAdaptive {
 
     /// 内容滚动视图底部留白：竖屏沿用原有迷你播放条 + 底栏高度；
     /// 横屏时底部导航已在左侧分栏，仅需给悬浮迷你播放条让位。
-    static func contentBottomPadding(landscape: Bool, hasMiniPlayer: Bool) -> CGFloat {
+    static func contentBottomPadding(landscape: Bool, hasMiniPlayer: Bool, reservesBottomChrome: Bool) -> CGFloat {
+        if reservesBottomChrome { return 16 }
         if landscape {
             return hasMiniPlayer ? 96 : 16
         }
@@ -35,12 +36,21 @@ private struct ClioLandscapeWideKey: EnvironmentKey {
     static let defaultValue = false
 }
 
+private struct ClioReservesBottomChromeKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
 extension EnvironmentValues {
     /// 根容器是否处于横屏 / 宽屏分栏布局。由 ContentView 的 GeometryReader 统一注入，
     /// 子页面、NavigationStack 与 sheet 都可直接读取，避免各自重复判断方向。
     var clioLandscapeWide: Bool {
         get { self[ClioLandscapeWideKey.self] }
         set { self[ClioLandscapeWideKey.self] = newValue }
+    }
+
+    var clioReservesBottomChrome: Bool {
+        get { self[ClioReservesBottomChromeKey.self] }
+        set { self[ClioReservesBottomChromeKey.self] = newValue }
     }
 }
 

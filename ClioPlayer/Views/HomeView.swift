@@ -3,6 +3,7 @@ import SwiftUI
 struct HomeView: View {
     @EnvironmentObject var appState: AppState
     @Environment(\.clioLandscapeWide) private var isLandscapeWide
+    @Environment(\.clioReservesBottomChrome) private var reservesBottomChrome
     let onOpenSettings: () -> Void
     @State private var selectedPlaylist: CloudPlaylist?
     @State private var actionSong: Song?
@@ -49,7 +50,8 @@ struct HomeView: View {
                 .padding(.top, 8)
                 .padding(.bottom, ClioAdaptive.contentBottomPadding(
                     landscape: isLandscapeWide,
-                    hasMiniPlayer: appState.currentSong != nil
+                    hasMiniPlayer: appState.currentSong != nil,
+                    reservesBottomChrome: reservesBottomChrome
                 ))
             }
             .overlay(alignment: .top) {
@@ -154,15 +156,7 @@ struct HomeView: View {
                 .buttonStyle(ClioPressScaleButtonStyle(scale: 0.90))
                 .accessibilityLabel("首页板块排序")
             }
-            Button(action: onOpenSettings) {
-                Image(systemName: "gearshape.fill")
-                    .font(.system(size: 18, weight: .medium))
-                    .foregroundStyle(.primary)
-                    .frame(width: 40, height: 40)
-                    .clioGlass(Circle(), shadowRadius: 8, tintOpacity: 0.16)
-            }
-            .buttonStyle(ClioPressScaleButtonStyle(scale: 0.90))
-            .accessibilityLabel("设置")
+            if !isLandscapeWide { settingsButton }
         }
         .padding(.horizontal, 18)
         .padding(.top, 4)
@@ -185,7 +179,8 @@ struct HomeView: View {
             if !appState.neteaseCookie.isEmpty { parts.append("网易云已登录") }
             if !appState.qqCookie.isEmpty { parts.append("QQ音乐已登录") }
             if !appState.lxScriptName.isEmpty { parts.append("音源：\(headerSourceName(appState.lxScriptName))") }
-            return parts.isEmpty ? "点击右上角管理账号与音源" : parts.joined(separator: " · ")
+            if !parts.isEmpty { return parts.joined(separator: " · ") }
+            return isLandscapeWide ? "在侧栏设置中管理账号与音源" : "点击右上角管理账号与音源"
         }()
         let hasNickname = !nickname.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
 
@@ -212,15 +207,7 @@ struct HomeView: View {
                     .accessibilityLabel("首页板块排序")
                 }
 
-                Button(action: onOpenSettings) {
-                    Image(systemName: "gearshape.fill")
-                        .font(.system(size: 18, weight: .medium))
-                        .foregroundStyle(.primary)
-                        .frame(width: 40, height: 40)
-                        .clioGlass(Circle(), shadowRadius: 8, tintOpacity: 0.16)
-                }
-                .buttonStyle(ClioPressScaleButtonStyle(scale: 0.90))
-                .accessibilityLabel("设置")
+                if !isLandscapeWide { settingsButton }
             }
 
             HStack(spacing: 12) {
@@ -266,7 +253,20 @@ struct HomeView: View {
         }
         .padding(.horizontal, (bannerStyle == .immersive || bannerStyle == .immersiveGlass) ? 0 : 18)
         .contentShape(Rectangle())
-        .onTapGesture(perform: onOpenSettings)
+        .gesture(TapGesture().onEnded { onOpenSettings() }, including: isLandscapeWide ? .subviews : .all)
+    }
+
+    private var settingsButton: some View {
+        Button(action: onOpenSettings) {
+            Image(systemName: "gearshape.fill")
+                .font(.system(size: 18, weight: .medium))
+                .foregroundStyle(.primary)
+                .frame(width: 40, height: 40)
+                .clioGlass(Circle(), shadowRadius: 8, tintOpacity: 0.16)
+        }
+        .buttonStyle(ClioPressScaleButtonStyle(scale: 0.90))
+        .accessibilityLabel("设置")
+        .accessibilityIdentifier("home-settings")
     }
 
     @ViewBuilder
@@ -1539,8 +1539,9 @@ struct PlaylistDetailSheet: View {
                     }
                 }
             }
+            .modifier(ClioWideCollectionBackground(artworkURL: playlist.artworkURL))
             .searchable(text: $filterText, prompt: "在歌单内搜索")
-            .navigationTitle(isLandscapeWide ? "" : playlist.title)
+            .navigationTitle(isLandscapeWide && !displayTracks.isEmpty ? "" : playlist.title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {

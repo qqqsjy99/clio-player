@@ -141,6 +141,8 @@ struct ClioFloatingBottomBar: View {
                         )
                 }
                 .buttonStyle(ClioPressScaleButtonStyle(scale: 0.90))
+                .accessibilityLabel(searchOpen ? "关闭搜索" : "搜索")
+                .accessibilityIdentifier("bottom-search")
             }
         }
         .frame(maxWidth: 420)
@@ -171,6 +173,8 @@ struct ClioFloatingBottomBar: View {
                 .frame(height: 50)
             }
             .buttonStyle(ClioPressScaleButtonStyle(scale: 0.94))
+            .accessibilityLabel(searchOpen ? "关闭搜索" : "搜索")
+            .accessibilityIdentifier("bottom-search")
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
@@ -224,6 +228,8 @@ struct ClioFloatingBottomBar: View {
             }
         }
         .buttonStyle(ClioPressScaleButtonStyle(scale: 0.93))
+        .accessibilityLabel(tab.label)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
 
@@ -314,6 +320,7 @@ struct ClioLandscapeSidebar: View {
                     }
                 }
             )
+            .accessibilityIdentifier("sidebar-search")
             .padding(6)
             .clioLiquidGlass(
                 RoundedRectangle(cornerRadius: 22, style: .continuous),
@@ -342,6 +349,8 @@ struct ClioLandscapeSidebar: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(ClioPressScaleButtonStyle(scale: 0.96))
+            .accessibilityLabel("设置")
+            .accessibilityIdentifier("sidebar-settings")
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 12)
@@ -393,6 +402,8 @@ struct ClioLandscapeSidebar: View {
             }
         }
         .buttonStyle(ClioPressScaleButtonStyle(scale: 0.96))
+        .accessibilityLabel(label)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 

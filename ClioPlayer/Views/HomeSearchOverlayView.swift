@@ -3,7 +3,7 @@ import SwiftUI
 struct HomeSearchOverlayView: View {
     @EnvironmentObject var appState: AppState
     @Environment(\.clioLandscapeWide) private var isLandscapeWide
-    @Binding var isPresented: Bool
+    @Environment(\.clioReservesBottomChrome) private var reservesBottomChrome
     @ObservedObject var search: SearchState
     @FocusState private var isFocused: Bool
     @State private var submittedQuery: String?
@@ -13,6 +13,9 @@ struct HomeSearchOverlayView: View {
     @Namespace private var catNamespace
 
     private let categories = ["综合", "单曲", "专辑", "艺术家"]
+    private var prompt: String {
+        search.isCloud ? "搜索云端歌曲、歌手" : "搜索本地歌曲、歌手、专辑"
+    }
 
     var body: some View {
         ZStack {
@@ -30,7 +33,8 @@ struct HomeSearchOverlayView: View {
                 HStack(spacing: 10) {
                     Image(systemName: "magnifyingglass")
                         .foregroundStyle(.secondary)
-                    TextField("搜索歌曲、歌手", text: $search.query)
+                    TextField(prompt, text: $search.query)
+                        .accessibilityIdentifier("clio-search-field")
                         .focused($isFocused)
                         .textInputAutocapitalization(.never)
                         .disableAutocorrection(true)
@@ -52,6 +56,7 @@ struct HomeSearchOverlayView: View {
                                 .frame(width: 24, height: 24)
                         }
                         .buttonStyle(.plain)
+                        .accessibilityLabel("清除搜索词")
                     }
                 }
                 .padding(.horizontal, 16)
@@ -60,27 +65,25 @@ struct HomeSearchOverlayView: View {
                 .padding(.horizontal, 18)
 
                 // 本地 / 云端 胶囊筛选
-                HStack(spacing: 4) {
-                    filterPill(title: "本地", selected: !search.isCloud, ns: scopeNamespace, id: "scope") {
-                        withAnimation(ClioSpring.snappy) {
-                            search.isCloud = false
-                            appState.performSearch()
+                if !appState.settings.cloudDisabled {
+                    HStack(spacing: 4) {
+                        filterPill(title: "本地", selected: !search.isCloud, ns: scopeNamespace, id: "scope") {
+                            selectSearchMode(isCloud: false)
                         }
-                    }
-                    filterPill(title: "云端", selected: search.isCloud, ns: scopeNamespace, id: "scope") {
-                        withAnimation(ClioSpring.snappy) {
-                            search.isCloud = true
-                            appState.performSearch()
+                        .accessibilityIdentifier("search-mode-local")
+                        filterPill(title: "云端", selected: search.isCloud, ns: scopeNamespace, id: "scope") {
+                            selectSearchMode(isCloud: true)
                         }
+                        .accessibilityIdentifier("search-mode-cloud")
                     }
+                    .padding(4)
+                    .clioGlass(Capsule(), shadowRadius: 8, tintOpacity: 0.12)
+                    .padding(.horizontal, 18)
                 }
-                .padding(4)
-                .clioGlass(Capsule(), shadowRadius: 8, tintOpacity: 0.12)
-                .padding(.horizontal, 18)
 
                 // 云端平台筛选胶囊（网易云 / QQ音乐 / 酷我音乐 / 酷狗音乐 / 全部平台）
                 // 支持按住拖动预览、松手切换。
-                if search.isCloud {
+                if search.isCloud && !appState.settings.cloudDisabled {
                     ClioDragSegmentedControl(
                         items: [SearchScope.netease, .qq, .kuwo, .kugou, .all],
                         title: { $0.title },
@@ -94,11 +97,10 @@ struct HomeSearchOverlayView: View {
                     .padding(.horizontal, 18)
                 }
 
-                // 搜索分类胶囊（综合 / 单曲 / 专辑 / 艺术家）
                 HStack(spacing: 4) {
-                    ForEach(categories, id: \.self) { cat in
-                        filterPill(title: cat, selected: selectedCategory == cat, ns: catNamespace, id: "cat") {
-                            withAnimation(ClioSpring.snappy) { selectedCategory = cat }
+                    ForEach(categories, id: \.self) { category in
+                        filterPill(title: category, selected: selectedCategory == category, ns: catNamespace, id: "category") {
+                            withAnimation(ClioSpring.snappy) { selectedCategory = category }
                         }
                     }
                 }
@@ -116,7 +118,7 @@ struct HomeSearchOverlayView: View {
                     Spacer()
                 } else if search.results.isEmpty {
                     Spacer()
-                    if search.query.isEmpty {
+                    if trimmedQuery.isEmpty {
                         emptySearchHint
                     } else {
                         Text("没有找到匹配歌曲")
@@ -181,7 +183,8 @@ struct HomeSearchOverlayView: View {
                         .padding(.top, 12)
                         .padding(.bottom, ClioAdaptive.contentBottomPadding(
                             landscape: isLandscapeWide,
-                            hasMiniPlayer: appState.currentSong != nil
+                            hasMiniPlayer: appState.currentSong != nil,
+                            reservesBottomChrome: reservesBottomChrome
                         ))
                     }
                     .mask(
@@ -199,7 +202,11 @@ struct HomeSearchOverlayView: View {
             }
         }
         .onAppear {
+            if appState.settings.cloudDisabled { selectSearchMode(isCloud: false) }
             isFocused = true
+        }
+        .onChange(of: appState.settings.cloudDisabled) { disabled in
+            if disabled { selectSearchMode(isCloud: false) }
         }
         .onChange(of: search.query) { _ in
             appState.performSearch()
@@ -208,6 +215,12 @@ struct HomeSearchOverlayView: View {
             SongActionsSheet(song: song)
                 .environmentObject(appState)
         }
+    }
+
+    private func selectSearchMode(isCloud: Bool) {
+        guard search.isCloud != isCloud else { return }
+        withAnimation(ClioSpring.snappy) { search.isCloud = isCloud }
+        appState.performSearch()
     }
 
     private var trimmedQuery: String {
@@ -344,7 +357,7 @@ struct HomeSearchOverlayView: View {
                 .padding(.horizontal, 18)
             }
 
-            Text("输入歌名或歌手开始搜索")
+            Text(search.isCloud ? "输入歌名或歌手开始搜索" : "输入歌名、歌手或专辑搜索本地曲库")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
         }
@@ -372,6 +385,7 @@ struct HomeSearchOverlayView: View {
                 }
         }
         .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 

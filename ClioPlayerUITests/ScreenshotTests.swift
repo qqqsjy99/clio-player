@@ -102,6 +102,44 @@ final class ScreenshotTests: XCTestCase {
         }
     }
 
+    // MARK: - iPad：同一会话竖屏 / 横屏切换、搜索焦点与导航栈保留
+
+    func testIPadPortraitLandscapeSession() throws {
+        try XCTSkipUnless(
+            UIDevice.current.userInterfaceIdiom == .pad,
+            "该用例只在 iPad 模拟器上执行"
+        )
+
+        XCUIDevice.shared.orientation = .portrait
+        sleep(2)
+        attachScreenshot(named: "ipad-portrait-session-home")
+
+        // 在竖屏先进入本地页，再旋转，确认页面仍由同一会话承载。
+        XCTAssertTrue(tapTab("本地"), "竖屏本地导航入口不可用")
+        sleep(2)
+        attachScreenshot(named: "ipad-portrait-session-local")
+
+        XCUIDevice.shared.orientation = .landscapeLeft
+        sleep(3)
+        attachScreenshot(named: "ipad-landscape-session-local")
+
+        XCTAssertTrue(tapTab("首页"), "横屏首页导航入口不可用")
+        sleep(2)
+        let search = app.buttons["sidebar-search"].firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 5), "横屏侧栏搜索入口不可用")
+        search.tap()
+        let field = app.textFields["clio-search-field"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5), "横屏搜索输入框不可用")
+        field.tap()
+        field.typeText("test")
+        attachScreenshot(named: "ipad-landscape-search-focused")
+
+        // 恢复同一会话的横屏首页，检查焦点关闭后导航仍可用。
+        app.buttons["sidebar-search"].firstMatch.tap()
+        XCTAssertTrue(tapTab("首页"), "关闭搜索后首页导航栈不可用")
+        attachScreenshot(named: "ipad-landscape-session-restored")
+    }
+
     // MARK: - Helpers
 
     /// 连续上滑到页面底部，用于检查最后一行内容能否完整滚出 Tab 栏。

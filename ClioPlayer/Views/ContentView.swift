@@ -4,6 +4,14 @@ import ImageIO
 import SwiftUI
 import UIKit
 
+private struct ClioBottomChromeHeightKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
+}
+
 struct ContentView: View {
     @EnvironmentObject var appState: AppState
     @State private var selectedTab = 0
@@ -11,6 +19,8 @@ struct ContentView: View {
     @State private var searchOpen = false
     @State private var showSettings = false
     @State private var showFullPlayer = false
+    @State private var viewportSize: CGSize = .zero
+    @State private var bottomChromeHeight: CGFloat = 0
     /// 迷你播放器 → 全屏播放页的连续形变状态（封面锚点 + 进度）。
     ///
     /// 刻意用 `@State` 而不是 `@StateObject`：根视图绝不能订阅这个模型。
@@ -24,12 +34,14 @@ struct ContentView: View {
 
     var body: some View {
         GeometryReader { geo in
-            let landscape = ClioAdaptive.isLandscapeWide(geo.size)
+            let viewport = viewportSize == .zero ? geo.size : viewportSize
+            let landscape = ClioAdaptive.isLandscapeWide(viewport)
+            let isIPad = UIDevice.current.userInterfaceIdiom == .pad
 
             ZStack {
                 Group {
-                    if landscape {
-                        landscapeWideLayout(size: geo.size)
+                    if isIPad || landscape {
+                        adaptiveLayout(width: geo.size.width, landscape: landscape, reservesBottomChrome: isIPad)
                     } else {
                         portraitLayout
                     }
@@ -56,6 +68,16 @@ struct ContentView: View {
             )
             .environment(\.clioLandscapeWide, landscape)
             .environment(\.clioAdaptIrregularCovers, appState.settings.adaptIrregularCovers)
+            .background {
+                // Measure the same window with its keyboard safe area removed. Typing in
+                // portrait must not switch an iPad to its sidebar layout.
+                GeometryReader { viewport in
+                    Color.clear
+                        .onAppear { viewportSize = viewport.size }
+                        .onChange(of: viewport.size) { viewportSize = $0 }
+                }
+                .ignoresSafeArea(.keyboard)
+            }
             // 提前分析当前封面亮度（迷你条阶段就完成），打开播放页时状态栏无需再等异步结果，
             // 避免在展开形变过程中触发根视图重算而影响已验收的动画手感。
             .task(id: appState.currentSong?.artworkURL) {
@@ -152,40 +174,69 @@ struct ContentView: View {
         #endif
     }
 
-    // MARK: - 横屏 / 宽屏：左侧分栏导航 + 右侧内容区
-    // 底部导航固定在左栏，迷你播放条悬浮在右栏底部，两者天然不重叠。
-    private func landscapeWideLayout(size: CGSize) -> some View {
-        let sidebarWidth = min(280, max(210, size.width * 0.22))
+    // The navigation stacks and search field stay in the same view tree as the
+    // sidebar and bottom navigation trade places.
+    private func adaptiveLayout(width: CGFloat, landscape: Bool, reservesBottomChrome: Bool) -> some View {
+        let sidebarWidth = min(280, max(210, width * 0.22))
         let isFloating = appState.settings.navigationStyle.isFloating
-        let bottomPad: CGFloat = isFloating ? max(0, 10 + CGFloat(appState.settings.navigationOffsetPt)) : 6
+        let bottomPad: CGFloat = isFloating ? max(0, 10 + CGFloat(appState.settings.navigationOffsetPt)) : (landscape ? 6 : 0)
 
         return HStack(spacing: 0) {
-            ClioLandscapeSidebar(
-                selectedTab: $selectedTab,
-                searchOpen: $searchOpen,
-                onOpenSettings: { showSettings = true }
-            )
-            .frame(width: sidebarWidth)
+            if landscape {
+                ClioLandscapeSidebar(
+                    selectedTab: $selectedTab,
+                    searchOpen: $searchOpen,
+                    onOpenSettings: { showSettings = true }
+                )
+                .frame(width: sidebarWidth)
+            }
 
             ZStack(alignment: .bottom) {
-                persistentTabPages
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .scaleEffect(searchOpen ? 0.97 : 1.0)
-                    .animation(ClioSpring.snappy, value: searchOpen)
+                ZStack {
+                    persistentTabPages
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .scaleEffect(searchOpen ? 0.97 : 1.0)
+                        .animation(ClioSpring.snappy, value: searchOpen)
+                        .allowsHitTesting(!searchOpen)
+                        .accessibilityHidden(searchOpen)
 
-                if searchOpen {
-                    HomeSearchOverlayView(isPresented: $searchOpen, search: appState.search)
-                        .transition(.opacity.combined(with: .scale(scale: 0.98)))
-                        .zIndex(2)
+                    if searchOpen {
+                        HomeSearchOverlayView(search: appState.search)
+                            .transition(.opacity.combined(with: .scale(scale: 0.98)))
+                            .zIndex(2)
+                    }
+                }
+                .environment(\.clioReservesBottomChrome, reservesBottomChrome)
+                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    if reservesBottomChrome && bottomChromeHeight > 0 {
+                        Color.clear.frame(height: bottomChromeHeight)
+                            .allowsHitTesting(false)
+                    }
                 }
 
-                if let song = appState.currentSong {
-                    ClioMiniPlayerBar(audio: appState.audio, song: song, morph: morph, onExpand: openPlayer)
-                    .frame(maxWidth: 520)
-                    .padding(.horizontal, 18)
-                    .padding(.bottom, bottomPad)
-                    .zIndex(3)
+                VStack(spacing: isFloating ? 10 : 6) {
+                    if let song = appState.currentSong {
+                        ClioMiniPlayerBar(audio: appState.audio, song: song, morph: morph, onExpand: openPlayer)
+                            .frame(maxWidth: landscape || isFloating ? 520 : .infinity)
+                            .padding(.horizontal, landscape ? 18 : 0)
+                    }
+
+                    if !landscape {
+                        ClioFloatingBottomBar(selectedTab: $selectedTab, searchOpen: $searchOpen)
+                            .frame(maxWidth: isFloating ? 520 : .infinity)
+                    }
                 }
+                .frame(maxWidth: .infinity)
+                .padding(.bottom, bottomPad)
+                .background {
+                    GeometryReader { chrome in
+                        Color.clear.preference(key: ClioBottomChromeHeightKey.self, value: chrome.size.height)
+                    }
+                }
+                .zIndex(3)
+            }
+            .onPreferenceChange(ClioBottomChromeHeightKey.self) { height in
+                if reservesBottomChrome { bottomChromeHeight = height }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
@@ -284,18 +335,21 @@ struct ContentView: View {
                 HomeView(onOpenSettings: { showSettings = true })
                     .opacity(effectiveTab == 0 ? 1 : 0)
                     .allowsHitTesting(effectiveTab == 0)
+                    .accessibilityHidden(effectiveTab != 0)
                     .zIndex(effectiveTab == 0 ? 1 : 0)
             }
             if !appState.settings.cloudDisabled && (visitedTabs.contains(1) || effectiveTab == 1) {
-                CloudHubView()
+                CloudHubView(isActive: effectiveTab == 1)
                     .opacity(effectiveTab == 1 ? 1 : 0)
                     .allowsHitTesting(effectiveTab == 1)
+                    .accessibilityHidden(effectiveTab != 1)
                     .zIndex(effectiveTab == 1 ? 1 : 0)
             }
             if visitedTabs.contains(2) || effectiveTab == 2 {
                 LibraryView()
                     .opacity(effectiveTab == 2 ? 1 : 0)
                     .allowsHitTesting(effectiveTab == 2)
+                    .accessibilityHidden(effectiveTab != 2)
                     .zIndex(effectiveTab == 2 ? 1 : 0)
             }
         }
@@ -303,34 +357,7 @@ struct ContentView: View {
 
     // MARK: - HyperOS / HarmonyOS / Material / One 或低版本系统悬浮底栏
     private var legacyFloatingLayout: some View {
-        let isFloating = appState.settings.navigationStyle.isFloating
-        let bottomPad: CGFloat = isFloating ? max(0, 10 + CGFloat(appState.settings.navigationOffsetPt)) : 0
-
-        return ZStack(alignment: .bottom) {
-            persistentTabPages
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .scaleEffect(searchOpen ? 0.97 : 1.0)
-                .animation(ClioSpring.snappy, value: searchOpen)
-
-            if searchOpen {
-                HomeSearchOverlayView(isPresented: $searchOpen, search: appState.search)
-                    .transition(.opacity.combined(with: .scale(scale: 0.98)))
-                    .zIndex(2)
-            }
-
-            VStack(spacing: isFloating ? 10 : 6) {
-                if let song = appState.currentSong {
-                    ClioMiniPlayerBar(audio: appState.audio, song: song, morph: morph, onExpand: openPlayer)
-                    .frame(maxWidth: isFloating ? 520 : .infinity)
-                }
-
-                ClioFloatingBottomBar(selectedTab: $selectedTab, searchOpen: $searchOpen)
-                    .frame(maxWidth: isFloating ? 520 : .infinity)
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.bottom, bottomPad)
-            .zIndex(3)
-        }
+        adaptiveLayout(width: 0, landscape: false, reservesBottomChrome: false)
     }
 }
 
