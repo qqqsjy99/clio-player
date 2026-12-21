@@ -854,7 +854,7 @@ private fun SearchGlassCard(
         cornerRadius = 22.5.dp, colors = CardDefaults.defaultColors(color = Color.Transparent), content = content)
 }
 
-private const val SearchHeaderFadeShader = """
+internal const val SearchHeaderFadeShader = """
 uniform shader content;
 uniform float height;
 uniform float fadeHeight;

@@ -739,13 +739,20 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         }, ContextCompat.getMainExecutor(app))
         viewModelScope.launch {
             while (isActive) {
+                var activePoll = playing
                 controller?.let { player ->
-                    streamInfo = current?.let(btm.m.auraplayer.playback.PlaybackStreams::forSong)
-                    position = player.currentPosition.coerceAtLeast(0)
-                    duration = player.duration.takeIf { it > 0 } ?: current?.duration ?: 0
-                    sleepRemaining = (playbackPreferences.sleepDeadline - android.os.SystemClock.elapsedRealtime()).coerceAtLeast(0L)
+                    val nextStream = current?.let(btm.m.auraplayer.playback.PlaybackStreams::forSong)
+                    if (streamInfo != nextStream) streamInfo = nextStream
+                    val nextPos = player.currentPosition.coerceAtLeast(0)
+                    if (position != nextPos) position = nextPos
+                    val nextDur = player.duration.takeIf { it > 0 } ?: current?.duration ?: 0
+                    if (duration != nextDur) duration = nextDur
+                    val deadline = playbackPreferences.sleepDeadline
+                    val nextSleep = if (deadline > 0L) (deadline - android.os.SystemClock.elapsedRealtime()).coerceAtLeast(0L) else 0L
+                    if (sleepRemaining != nextSleep) sleepRemaining = nextSleep
+                    if (nextSleep > 0L) activePoll = true
                 }
-                delay(100)
+                delay(if (activePoll) 100 else 350)
             }
         }
         val initialFolders = selectedFolders.mapTo(linkedSetOf()) { it.uri }

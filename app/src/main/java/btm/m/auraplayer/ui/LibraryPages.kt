@@ -1448,7 +1448,7 @@ internal fun PlaylistHeaderSearchBar(
     val surfaceTint = remember(scheme.surfaceContainer, scheme.primaryContainer, dark) {
         lerp(scheme.surfaceContainer, scheme.primaryContainer, if (dark) .22f else .16f)
     }
-    val collapsed = LocalToolbarCollapsed.current
+    val collapsedState = LocalToolbarCollapsedState.current
     val glassModifier: Modifier = if (glassAvailable) {
         val activeBackdrop = requireNotNull(backdrop)
         val drawTint = surfaceTint.copy(alpha = if (colorStyle) .62f else .58f)
@@ -1470,7 +1470,7 @@ internal fun PlaylistHeaderSearchBar(
                 Shadow.Default.copy(
                     radius = 10.dp,
                     color = if (!dark) Color.Gray else Color.Black,
-                    alpha = .14f + collapsed * .18f,
+                    alpha = .14f + collapsedState.value * .18f,
                 )
             },
             innerShadow = null,

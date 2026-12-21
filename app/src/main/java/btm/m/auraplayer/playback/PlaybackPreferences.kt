@@ -12,6 +12,11 @@ class PlaybackPreferences(context: Context) {
         const val DEFAULT_AUDIO_CACHE_MAX_MB = 2048
         const val KEY_MEDIA_CARD_LIVE_LYRIC = "media_card_live_lyric"
         val AUDIO_CACHE_LIMIT_OPTIONS_MB = listOf(512, 1024, 2048, 4096, 8192)
+        // 进程内共享缓存，避免 AuraViewModel 100ms 轮询在主线程高频查询 SharedPreferences。
+        @Volatile
+        private var cachedSleepDeadline: Long = Long.MIN_VALUE
+        @Volatile
+        private var cachedSleepBootCount: Int = Int.MIN_VALUE
     }
 
     private val prefs = context.getSharedPreferences("aura.playback", Context.MODE_PRIVATE)
@@ -75,8 +80,19 @@ class PlaybackPreferences(context: Context) {
         get() = prefs.getFloat("speed", 1f).coerceIn(.5f, 3f)
         set(value) { prefs.edit().putFloat("speed", value.coerceIn(.5f, 3f)).apply() }
     var sleepDeadline: Long
-        get() = if (prefs.getInt("sleepBootCount", -2) == bootCount) prefs.getLong("sleepDeadline", 0L) else 0L
-        set(value) { prefs.edit().putLong("sleepDeadline", value).putInt("sleepBootCount", bootCount).apply() }
+        get() {
+            val cached = cachedSleepDeadline
+            if (cached != Long.MIN_VALUE && cachedSleepBootCount == bootCount) return cached
+            val resolved = if (prefs.getInt("sleepBootCount", -2) == bootCount) prefs.getLong("sleepDeadline", 0L) else 0L
+            cachedSleepBootCount = bootCount
+            cachedSleepDeadline = resolved
+            return resolved
+        }
+        set(value) {
+            cachedSleepBootCount = bootCount
+            cachedSleepDeadline = value
+            prefs.edit().putLong("sleepDeadline", value).putInt("sleepBootCount", bootCount).apply()
+        }
     var sleepMinutes: Int
         get() = prefs.getInt("sleepMinutes", 0)
         set(value) { prefs.edit().putInt("sleepMinutes", value).apply() }

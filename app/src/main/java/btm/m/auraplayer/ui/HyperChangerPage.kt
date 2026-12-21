@@ -92,14 +92,18 @@ internal fun AppPage(
         drawRect(materialTint)
         drawContent()
     }
-    val collapsedFraction = scroll.state.collapsedFraction.coerceIn(0f, 1f)
-    val topBarMaterialProgress by animateFloatAsState(
-        targetValue = collapsedFraction,
-        animationSpec = tween(280, easing = FastOutSlowInEasing),
-        label = "topBarMaterialProgress",
-    )
-    val recordProgressiveBackdrop = !useLegacyTopBarBackdrop && uiStyle != AppUiStyle.MATERIAL &&
-        LocalAdvancedMaterialEnabled.current && topBarMaterialProgress > 0f
+    val collapsedFractionState = remember(scroll) {
+        derivedStateOf { scroll.state.collapsedFraction.coerceIn(0f, 1f) }
+    }
+    val topBarMaterialProgress = remember { mutableFloatStateOf(0f) }
+    TopBarMaterialProgressDriver(collapsedFractionState, topBarMaterialProgress)
+    val advancedMaterial = LocalAdvancedMaterialEnabled.current
+    val recordProgressiveBackdrop by remember(useLegacyTopBarBackdrop, uiStyle, advancedMaterial, topBarMaterialProgress) {
+        derivedStateOf {
+            !useLegacyTopBarBackdrop && uiStyle != AppUiStyle.MATERIAL &&
+                advancedMaterial && topBarMaterialProgress.floatValue > 0f
+        }
+    }
     // 横屏分栏详情：背景已由根容器整窗绘制，页面自身不能再铺实色/重复画一层背景，
     // 否则左右两栏会重新被切开。
     val ambientBackground = LocalLandscapeAmbientBackground.current
@@ -108,7 +112,7 @@ internal fun AppPage(
     }
     CompositionLocalProvider(
         LocalToolbarBackdrop provides backdrop,
-        LocalToolbarCollapsed provides collapsedFraction,
+        LocalToolbarCollapsedState provides collapsedFractionState,
         LocalDialogBackdrop provides backdrop,
         LocalAuraCouiBackdrop provides couiBackdrop,
     ) {
@@ -130,6 +134,7 @@ internal fun AppPage(
             if (!showTopBar) {
                 // 不画顶栏，交给外层侧栏
             } else if (uiStyle == AppUiStyle.MATERIAL) {
+                val collapsedFraction = collapsedFractionState.value
                 val scheme = rememberActiveExpressiveScheme()
                 val scrolledColor = topBarTint ?: scheme.surfaceContainer
                 val defaultSurface = scheme.surface
@@ -224,7 +229,7 @@ internal fun AppPage(
             } else {
             ProgressiveTopBarMaterial(
                 backdrop = progressiveBackdrop,
-                collapsedFraction = topBarMaterialProgress,
+                collapsedFractionState = topBarMaterialProgress,
                 tint = materialTint,
                 progressiveBlurRadius = if (isOne) ONE_PROGRESSIVE_TOP_BAR_BLUR_RADIUS else PROGRESSIVE_TOP_BAR_BLUR_RADIUS,
                 legacyBlurRadius = if (isOne) ONE_LEGACY_PROGRESSIVE_TOP_BAR_BLUR else LEGACY_PROGRESSIVE_TOP_BAR_BLUR,
@@ -268,7 +273,7 @@ internal fun AppPage(
                                 color = ComposeColor.Transparent,
                                 scrollBehavior = scroll,
                                 navigationIcon = {
-                                    navigationIcon?.invoke() ?: onBack?.let { GlassBackButton(backdrop, collapsedFraction, it) }
+                                    navigationIcon?.invoke() ?: onBack?.let { GlassBackButton(backdrop, collapsedFractionState.value, it) }
                                 },
                                 actions = {
                                 actions()
@@ -276,7 +281,10 @@ internal fun AppPage(
                             )
                             // Overlay the collapsed title without contributing another row's height.
                             Box(Modifier.matchParentSize()) {
-                                if (showLargeTitle && onLargeTitleClick != null && collapsedFraction < 1f / 3f) {
+                                val largeTitleClickable by remember(collapsedFractionState) {
+                                    derivedStateOf { collapsedFractionState.value < 1f / 3f }
+                                }
+                                if (showLargeTitle && onLargeTitleClick != null && largeTitleClickable) {
                                     // Restrict taps to the expanded title area, below navigation/actions.
                                     Box(
                                         Modifier.matchParentSize()
@@ -338,9 +346,22 @@ internal fun AppPage(
 }
 
 @Composable
+private fun TopBarMaterialProgressDriver(
+    collapsedFractionState: State<Float>,
+    output: MutableFloatState,
+) {
+    val animated by animateFloatAsState(
+        targetValue = collapsedFractionState.value,
+        animationSpec = tween(280, easing = FastOutSlowInEasing),
+        label = "topBarMaterialProgress",
+    )
+    output.floatValue = animated
+}
+
+@Composable
 private fun ProgressiveTopBarMaterial(
     backdrop: MiuixLayerBackdrop,
-    collapsedFraction: Float,
+    collapsedFractionState: State<Float>,
     tint: ComposeColor,
     progressiveBlurRadius: Float = PROGRESSIVE_TOP_BAR_BLUR_RADIUS,
     legacyBlurRadius: Dp = LEGACY_PROGRESSIVE_TOP_BAR_BLUR,
@@ -370,7 +391,7 @@ private fun ProgressiveTopBarMaterial(
             if (legacyBackdrop != null) {
                 LegacyProgressiveTopBarBackground(
                     backdrop = legacyBackdrop,
-                    progress = collapsedFraction,
+                    progressState = collapsedFractionState,
                     tint = tint,
                     blurRadius = legacyBlurRadius,
                     modifier = Modifier.fillMaxSize(),
@@ -378,7 +399,7 @@ private fun ProgressiveTopBarMaterial(
             } else {
                 ProgressiveTopBarBackground(
                     backdrop = backdrop,
-                    progress = collapsedFraction,
+                    progressState = collapsedFractionState,
                     tint = tint,
                     blurRadius = progressiveBlurRadius,
                     modifier = Modifier.fillMaxSize(),
@@ -395,17 +416,18 @@ private fun ProgressiveTopBarMaterial(
 @Composable
 private fun LegacyProgressiveTopBarBackground(
     backdrop: LayerBackdrop,
-    progress: Float,
+    progressState: State<Float>,
     tint: ComposeColor,
     blurRadius: Dp = LEGACY_PROGRESSIVE_TOP_BAR_BLUR,
     modifier: Modifier = Modifier,
 ) {
-    if (progress <= 0f) return
+    val visible by remember(progressState) { derivedStateOf { progressState.value > 0f } }
+    if (!visible) return
     if (!LocalAdvancedMaterialEnabled.current) {
-        Box(modifier.graphicsLayer { alpha = progress }.background(tint))
+        Box(modifier.graphicsLayer { alpha = progressState.value }.background(tint))
         return
     }
-    Box(modifier.graphicsLayer { alpha = progress }) {
+    Box(modifier.graphicsLayer { alpha = progressState.value }) {
         Box(
             Modifier.matchParentSize()
                 .expandDrawHeight(TOP_BAR_MATERIAL_HEIGHT_FACTOR)
@@ -428,17 +450,18 @@ private fun LegacyProgressiveTopBarBackground(
 @Composable
 private fun ProgressiveTopBarBackground(
     backdrop: MiuixLayerBackdrop,
-    progress: Float,
+    progressState: State<Float>,
     tint: ComposeColor,
     blurRadius: Float = PROGRESSIVE_TOP_BAR_BLUR_RADIUS,
     modifier: Modifier = Modifier,
 ) {
-    if (progress <= 0f) return
+    val visible by remember(progressState) { derivedStateOf { progressState.value > 0f } }
+    if (!visible) return
     if (!LocalAdvancedMaterialEnabled.current) {
-        Box(modifier.graphicsLayer { alpha = progress }.background(tint))
+        Box(modifier.graphicsLayer { alpha = progressState.value }.background(tint))
         return
     }
-    Box(modifier.graphicsLayer { alpha = progress }) {
+    Box(modifier.graphicsLayer { alpha = progressState.value }) {
         Box(
             Modifier.matchParentSize().progressiveTextureBlur(
                 backdrop = backdrop,
@@ -550,7 +573,7 @@ internal fun GlassToolbarIconButton(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     description: String,
     backdrop: Backdrop? = LocalToolbarBackdrop.current,
-    collapsedFraction: Float = LocalToolbarCollapsed.current,
+    collapsedFraction: Float = LocalToolbarCollapsedState.current.value,
     containerPadding: PaddingValues = PaddingValues(horizontal = 2.dp),
     iconTranslationX: Dp = 0.dp,
     surfaceAlpha: Float = TOOLBAR_GLASS_SURFACE_ALPHA,

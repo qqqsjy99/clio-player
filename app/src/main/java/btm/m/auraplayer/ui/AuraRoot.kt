@@ -1080,25 +1080,43 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                     onMountedChange = { usbHudMounted = it },
                 )
                 if (!BuildConfig.CLIO_CAR_EDITION) {
-                    val activeThemePrimaryArgb = MiuixTheme.colorScheme.primary.toArgb()
-                    LaunchedEffect(activeThemePrimaryArgb) {
-                        model.app.cutoutRingController.updateThemePrimaryColor(activeThemePrimaryArgb)
-                    }
-                    LaunchedEffect(model.current?.key, model.current?.artwork, model.playing, model.position, model.duration, model.playbackSpeed) {
-                        val song = model.current
-                        model.app.cutoutRingController.updateUiPlaybackFallback(
-                            if (song == null) null else CutoutRingPlaybackSnapshot(
-                                positionMs = model.position,
-                                durationMs = model.duration,
-                                isPlaying = model.playing,
-                                playbackSpeed = model.playbackSpeed,
-                                artworkUri = song.artwork,
-                            ),
-                        )
-                    }
+                    ColdStartShaderPrewarmer()
+                    CutoutRingPlaybackSync(model)
                     InAppCutoutRingOverlay()
                 }
             }
+        }
+    }
+}
+
+/**
+ * 独立隔离挖孔灵动环的播放状态与主题色同步：
+ * 1. 仅在开启灵动环时订阅 model.position（100ms 更新），关闭时零订阅；
+ * 2. 独立 Composable 作用域避免在 AuraShell 根容器读取 model.position 造成每秒 10 次整窗重组。
+ */
+@Composable
+private fun CutoutRingPlaybackSync(model: AuraViewModel) {
+    val activeThemePrimaryArgb = MiuixTheme.colorScheme.primary.toArgb()
+    LaunchedEffect(activeThemePrimaryArgb) {
+        model.app.cutoutRingController.updateThemePrimaryColor(activeThemePrimaryArgb)
+    }
+    val cutoutConfig by model.app.cutoutRing.state.collectAsState()
+    LaunchedEffect(model, cutoutConfig.enabled) {
+        if (!cutoutConfig.enabled) {
+            model.app.cutoutRingController.updateUiPlaybackFallback(null)
+            return@LaunchedEffect
+        }
+        snapshotFlow {
+            val song = model.current
+            if (song == null) null else CutoutRingPlaybackSnapshot(
+                positionMs = model.position,
+                durationMs = model.duration,
+                isPlaying = model.playing,
+                playbackSpeed = model.playbackSpeed,
+                artworkUri = song.artwork,
+            )
+        }.collect { snapshot ->
+            model.app.cutoutRingController.updateUiPlaybackFallback(snapshot)
         }
     }
 }

@@ -40,6 +40,8 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 val LocalToolbarBackdrop = staticCompositionLocalOf<Backdrop?> { null }
 val LocalDialogBackdrop = staticCompositionLocalOf<Backdrop?> { null }
 internal val LocalToolbarCollapsed = compositionLocalOf { 0f }
+// 以 State 对象传递顶栏收缩进度，避免 AppPage 在每帧滚动时因提供 Float 触发整页重组。
+internal val LocalToolbarCollapsedState = staticCompositionLocalOf<State<Float>> { mutableFloatStateOf(0f) }
 internal val LocalPageScroll = compositionLocalOf<ScrollBehavior?> { null }
 
 @Composable

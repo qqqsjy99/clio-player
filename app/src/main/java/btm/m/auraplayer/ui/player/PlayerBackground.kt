@@ -388,7 +388,7 @@ internal fun rememberPlayerExpressiveColors(
     )
 }
 
-private const val AMBIENT_AURORA_AGSL = """
+internal const val AMBIENT_AURORA_AGSL = """
 uniform float2 uResolution;
 uniform float4 uBase;
 uniform float4 uOrb0;

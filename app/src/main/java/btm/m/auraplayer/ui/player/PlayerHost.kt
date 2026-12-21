@@ -139,7 +139,7 @@ internal fun shouldCutFeatheredCoverCorners(
     bottomStartPx: Float,
 ): Boolean = topStartPx > 0f || topEndPx > 0f || bottomEndPx > 0f || bottomStartPx > 0f
 
-private const val COVER_FEATHER_MASK_AGSL = """
+internal const val COVER_FEATHER_MASK_AGSL = """
 uniform float2 uSize;
 uniform float4 uRadii;
 uniform float uFeather;
@@ -614,11 +614,15 @@ internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, song: Song?,
     val spatialTilt = rememberSpatialGyroTilt(enabled = spatialActive)
     val canPrepareBackground = foreground && !open
     var prepareBackground by remember { mutableStateOf(false) }
+    var warmupBackgroundDraw by remember { mutableStateOf(false) }
     // A resumed activity can keep this composition alive while the system purges its
     // GPU textures and shader caches. Drop the hidden tree on pause so the next resume
     // gets one fresh prewarm before the player can be expanded.
     LaunchedEffect(foreground) {
-        if (!foreground) prepareBackground = false
+        if (!foreground) {
+            prepareBackground = false
+            warmupBackgroundDraw = false
+        }
     }
     LaunchedEffect(canPrepareBackground) {
         if (shouldPreparePlayerBackground(canPrepareBackground, prepareBackground)) {
@@ -629,6 +633,16 @@ internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, song: Song?,
             // that one-time work out of the interactive morph.
             withFrameNanos { }
             prepareBackground = true
+            if (!BuildConfig.CLIO_CAR_EDITION) {
+                withFrameNanos { }
+                warmupBackgroundDraw = true
+                try {
+                    withFrameNanos { }
+                    withFrameNanos { }
+                } finally {
+                    warmupBackgroundDraw = false
+                }
+            }
         }
     }
     val chromeExitDistance = PlayerNavigationGeometry.barHeight +
@@ -655,6 +669,42 @@ internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, song: Song?,
                 ClioDockGeometry(screenWidth - miniInset, capsuleTabCount, landscapeMiniWidth, landscapeEndInset, hasMini = true)
             }
         } else null
+        val miniTrackMotion = remember(miniTrackTravelPx) {
+            derivedStateOf {
+                if (settlingMiniTrack) miniTrackOffset.value
+                else miniTrackDragFraction(miniTrackDistance, miniTrackTravelPx)
+            }
+        }
+        val navigationOffset = model.settings.value.navigationOffsetDp.dp
+        val morphProgress = remember(expansion) { derivedStateOf { expansion.progress } }
+        val warmupDrawState = rememberUpdatedState(warmupBackgroundDraw)
+        val backgroundModifier = remember(morphProgress, shareBgAlpha, shareBgBlur, playerBackdrop, miuixBackdrop) {
+            Modifier.fillMaxSize().graphicsLayer {
+                val realAlpha = smoothstep01(0f, .85f, morphProgress.value) * shareBgAlpha
+                alpha = if (realAlpha <= 0f && warmupDrawState.value) 0.0015f else realAlpha
+            }
+                .blur(shareBgBlur).layerBackdrop(playerBackdrop).miuixLayerBackdrop(miuixBackdrop)
+        }
+        // Publish the actual morph, including drag/predictive back and cancelled gestures.
+        // The shell blurs its own page layers so shared artwork/metadata stay sharp.
+        // snapshotFlow keeps this bridge out of composition reads; it emits the initial
+        // value and every subsequent morph/share frame, matching SideEffect timing.
+        val currentOnExpansionProgress = rememberUpdatedState(onExpansionProgress)
+        LaunchedEffect(morphProgress, shareProgress) {
+            snapshotFlow { morphProgress.value * (1f - shareProgress) }
+                .collect { currentOnExpansionProgress.value(it) }
+        }
+        val playerBaseColor = when {
+            isMaterialTheme && appearance.materialBackground == MaterialPlayerBackground.MATERIAL && activeExpressive != null -> activeExpressive.surface
+            isOneTheme && activeOneUi != null -> activeOneUi.background
+            oklabAmbient != null -> oklabAmbient.surface
+            else -> Color(coverPalette.a2.tone(if (effectivePlayerDark) 14 else 93))
+        }
+        val canDrag = !predictiveBack && !settlingMiniTrack && !shareOpening && !lyricMenuOpen && !actionsBusy
+        val bodyStatus = playerStatusInset((context as? android.app.Activity)?.isInMultiWindowMode == true)
+        PlayerMorphContent(morphProgress) { e ->
+        // 将 capsuleMotion.progress / overshoot 读取下沉至 PlayerMorphContent 内部，
+        // 避免首页/云端/本地列表滚动期间触发整个 PlayerHost 根作用域、LaunchedEffect 与 PlayerActionsSheet 每帧重组。
         val compact = capsuleMotion?.progress ?: 0f
         val capsuleOvershoot = if (capsuleMotion != null && dock <= .001f) capsuleMotion.overshoot else 0f
         val baseCapsuleMini = capsuleGeometry?.mini(compact)
@@ -684,13 +734,6 @@ internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, song: Song?,
             110.dp - 50.dp * transportDock
         }
         val miniWidthPx = with(density) { miniWidth.toPx() }
-        val miniTrackMotion = remember(miniTrackTravelPx) {
-            derivedStateOf {
-                if (settlingMiniTrack) miniTrackOffset.value
-                else miniTrackDragFraction(miniTrackDistance, miniTrackTravelPx)
-            }
-        }
-        val navigationOffset = model.settings.value.navigationOffsetDp.dp
         val baseMiniY = when {
             landscapeMini -> screenHeight - maxOf(nav, miniBottomAlign ?: 12.dp) - baseMiniHeight
             baseCapsuleMini != null -> {
@@ -708,31 +751,8 @@ internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, song: Song?,
             else -> screenHeight - nav - metrics.topInset(dock, hasMiniPlayer = true) - navigationOffset
         }
         // 上滑展开手势行程绑定稳定 [0, 1] 锚点，避免弹性越位期间手势阈值漂移。
-        val swipeRange = with(LocalDensity.current) { baseMiniY.toPx().coerceAtLeast(1f) }
-        val morphProgress = remember(expansion) { derivedStateOf { expansion.progress } }
-        val backgroundModifier = remember(morphProgress, shareBgAlpha, shareBgBlur, playerBackdrop, miuixBackdrop) {
-            Modifier.fillMaxSize().graphicsLayer { alpha = smoothstep01(0f, .85f, morphProgress.value) * shareBgAlpha }
-                .blur(shareBgBlur).layerBackdrop(playerBackdrop).miuixLayerBackdrop(miuixBackdrop)
-        }
-        // Publish the actual morph, including drag/predictive back and cancelled gestures.
-        // The shell blurs its own page layers so shared artwork/metadata stay sharp.
-        // snapshotFlow keeps this bridge out of composition reads; it emits the initial
-        // value and every subsequent morph/share frame, matching SideEffect timing.
-        val currentOnExpansionProgress = rememberUpdatedState(onExpansionProgress)
-        LaunchedEffect(morphProgress, shareProgress) {
-            snapshotFlow { morphProgress.value * (1f - shareProgress) }
-                .collect { currentOnExpansionProgress.value(it) }
-        }
-        val playerBaseColor = when {
-            isMaterialTheme && appearance.materialBackground == MaterialPlayerBackground.MATERIAL && activeExpressive != null -> activeExpressive.surface
-            isOneTheme && activeOneUi != null -> activeOneUi.background
-            oklabAmbient != null -> oklabAmbient.surface
-            else -> Color(coverPalette.a2.tone(if (effectivePlayerDark) 14 else 93))
-        }
+        val swipeRange = with(density) { baseMiniY.toPx().coerceAtLeast(1f) }
         val miniStartX = miniInset + (if (capsuleMini != null) lerp(capsuleMini.start, metrics.outerInset, dock) else metrics.outerInset)
-        val canDrag = !predictiveBack && !settlingMiniTrack && !shareOpening && !lyricMenuOpen && !actionsBusy
-        val bodyStatus = playerStatusInset((context as? android.app.Activity)?.isInMultiWindowMode == true)
-        PlayerMorphContent(morphProgress) { e ->
         val backgroundVisible = playerMorphBackgroundVisible(e)
         val morphRadius = playerMorphCornerRadius(e, miniHeight / 2, screenCorner)
         val radius = morphRadius * (1f - smoothstep01(.86f, 1f, e))
@@ -845,6 +865,7 @@ internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, song: Song?,
                         modifier = backgroundModifier,
                         visible = backgroundVisible,
                         prepare = prepareBackground && foreground,
+                        warmupDraw = warmupBackgroundDraw && foreground && !backgroundVisible,
                         isDark = effectivePlayerDark,
                         useOklab = colorStyle.isOklab,
                         oklabPaletteIndex = colorStyle.palette,
@@ -2166,11 +2187,14 @@ private fun FullPlayerChromeAndLyricsLayer(
     val landscapeGeom = m.landscapeGeom
     val immGeom = m.immGeom
     val lyricInk = m.lyricInk
+    val gpuPrewarm = prewarm && !BuildConfig.CLIO_CAR_EDITION
     Box(
         Modifier
             .fillMaxSize()
             .then(
-                if (prewarm) {
+                if (gpuPrewarm) {
+                    Modifier.clearAndSetSemantics { }
+                } else if (prewarm) {
                     Modifier
                         .clearAndSetSemantics { }
                         .layout { measurable, constraints ->
@@ -2182,9 +2206,19 @@ private fun FullPlayerChromeAndLyricsLayer(
                 }
             )
             .graphicsLayer {
-                val morphAlpha = m.alpha
-                this.alpha = morphAlpha * m.shareChromeAlpha
-                setPlayerLayerBlur(((1f - morphAlpha) * 14f).dp + m.shareChromeBlur)
+                if (gpuPrewarm) {
+                    // 预热帧：缩至 5% 面积置于左上角配合 0.0015f 不可见透明度真实提交 RenderThread，
+                    // 将进度条/按钮/文字与展开模糊的首次 GPU 管线编译提前到首帧空闲期完成。
+                    this.alpha = 0.0015f
+                    scaleX = 0.05f
+                    scaleY = 0.05f
+                    transformOrigin = TransformOrigin(0f, 0f)
+                    setPlayerLayerBlur(8.dp)
+                } else {
+                    val morphAlpha = m.alpha
+                    this.alpha = morphAlpha * m.shareChromeAlpha
+                    setPlayerLayerBlur(((1f - morphAlpha) * 14f).dp + m.shareChromeBlur)
+                }
             },
     ) {
         val handleAlpha = when {
@@ -2307,6 +2341,7 @@ private fun FullPlayerChromeAndLyricsLayer(
                             expressive = expressive,
                             oneUi = oneUi,
                             height = (38.dp * lScale).coerceIn(30.dp, 42.dp),
+                            active = active && !prewarm,
                         )
                     }
                     PlayerBottomActionsSection(
@@ -2369,6 +2404,7 @@ private fun FullPlayerChromeAndLyricsLayer(
                             expressive = expressive,
                             oneUi = oneUi,
                             height = (32.dp * clScale).coerceIn(26.dp, 36.dp),
+                            active = active && !prewarm,
                         )
                     }
                     Spacer(Modifier.weight(0.6f))
@@ -2445,6 +2481,7 @@ private fun FullPlayerChromeAndLyricsLayer(
                             expressive = expressive,
                             oneUi = oneUi,
                             height = m.controlSize(32.dp * m.portraitControlsScale, 44.dp * m.compactScale),
+                            active = active && !prewarm,
                         )
                     }
                     PlayerBottomActionsSection(
@@ -3423,12 +3460,13 @@ internal fun PlayerVolumeSection(
     expressive: PlayerExpressiveColors?,
     oneUi: PlayerOneUiColors?,
     height: Dp,
+    active: Boolean = true,
 ) {
     val volMod = Modifier.fillMaxWidth().height(height)
     when {
         expressive != null -> MaterialExpressiveVolumeSlider(colors = expressive, modifier = volMod)
         oneUi != null -> OneUiPlayerVolumeSlider(colors = oneUi, modifier = volMod)
-        else -> VolumeControl(volMod)
+        else -> VolumeControl(volMod, active = active)
     }
 }
 
@@ -4455,7 +4493,7 @@ internal fun stepMediaVolume(manager: AudioManager, max: Int, increase: Boolean)
 }
 
 @Composable
-private fun VolumeControl(modifier: Modifier) {
+private fun VolumeControl(modifier: Modifier, active: Boolean = true) {
     val context = LocalContext.current
     val effects = remember(context) { (context.applicationContext as AuraApplication).effects }
     val usbStatus by effects.usbStatus.collectAsState()
@@ -4465,9 +4503,13 @@ private fun VolumeControl(modifier: Modifier) {
     val max = remember(manager) { manager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1) }
     var volume by remember { mutableFloatStateOf(manager.getStreamVolume(AudioManager.STREAM_MUSIC) / max.toFloat()) }
     var adjusting by remember { mutableStateOf(false) }
-    LaunchedEffect(manager, usbActive) {
+    LaunchedEffect(manager, usbActive, active) {
+        if (!active) return@LaunchedEffect
         while (true) {
-            if (!adjusting && !usbActive) volume = manager.getStreamVolume(AudioManager.STREAM_MUSIC) / max.toFloat()
+            if (!adjusting && !usbActive) {
+                val next = manager.getStreamVolume(AudioManager.STREAM_MUSIC) / max.toFloat()
+                if (next != volume) volume = next
+            }
             delay(300)
         }
     }

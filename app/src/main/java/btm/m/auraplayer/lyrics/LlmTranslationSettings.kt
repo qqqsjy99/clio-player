@@ -221,6 +221,7 @@ internal object LlmTranslationCodec {
 /** Stores API keys encrypted via Android Keystore AES/GCM per provider. */
 class LlmApiKeyStore(context: Context) {
     private val prefs = context.getSharedPreferences("aura.llm.secret", Context.MODE_PRIVATE)
+    private val cachedKeys = java.util.concurrent.ConcurrentHashMap<String, SecretKey>()
 
     private fun aliasFor(provider: LlmApiProvider): String = when (provider) {
         LlmApiProvider.OPENAI_COMPATIBLE -> "aura.llm.apikey.openai"
@@ -233,19 +234,22 @@ class LlmApiKeyStore(context: Context) {
     }
 
     private fun secretKey(alias: String): SecretKey {
+        cachedKeys[alias]?.let { return it }
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        (store.getKey(alias, null) as? SecretKey)?.let { return it }
-        return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").apply {
-            init(
-                KeyGenParameterSpec.Builder(
-                    alias,
-                    KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
+        val resolved = (store.getKey(alias, null) as? SecretKey)
+            ?: KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").apply {
+                init(
+                    KeyGenParameterSpec.Builder(
+                        alias,
+                        KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
+                    )
+                        .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                        .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                        .build(),
                 )
-                    .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-                    .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-                    .build(),
-            )
-        }.generateKey()
+            }.generateKey()
+        cachedKeys[alias] = resolved
+        return resolved
     }
 
     fun read(provider: LlmApiProvider): String = runCatching {

@@ -46,7 +46,7 @@ import kotlinx.coroutines.withContext
 import kotlin.math.*
 import kotlin.random.Random
 
-private const val BACKDROP_DITHER_AGSL = """
+internal const val BACKDROP_DITHER_AGSL = """
 uniform shader content;
 
 float ign(float2 fc) {
@@ -95,6 +95,7 @@ internal fun PlayerThemeBackground(
     modifier: Modifier = Modifier,
     visible: Boolean = true,
     prepare: Boolean = false,
+    warmupDraw: Boolean = false,
     isDark: Boolean = true,
     useOklab: Boolean = false,
     oklabPaletteIndex: Int = 0,
@@ -203,7 +204,8 @@ internal fun PlayerThemeBackground(
     val materialMix by animateFloatAsState((config.materialColorMix / 100f).coerceIn(0f, 1f), backgroundSpec, label = "playerMaterialMix")
     val baseSpatialWeight = if (config.spatialLyrics) (compactProgress * (1f - queueBlend)).coerceIn(0f, 1f) else 0f
     val ditherEffect = remember { rememberBackdropDitherRenderEffect() }
-    PlayerBackgroundLayout(modifier, visibility) {
+    val warmupVisibility = rememberUpdatedState(warmupDraw && !visible)
+    PlayerBackgroundLayout(modifier, visibility, warmupVisibility) {
         Box(
             Modifier
                 .fillMaxSize()
@@ -346,11 +348,26 @@ internal fun PlayerThemeBackground(
 }
 
 @Composable
-private fun PlayerBackgroundLayout(modifier: Modifier, visibility: State<Boolean>, content: @Composable BoxScope.() -> Unit) {
+private fun PlayerBackgroundLayout(
+    modifier: Modifier,
+    visibility: State<Boolean>,
+    warmupDraw: State<Boolean>,
+    content: @Composable BoxScope.() -> Unit,
+) {
     Layout(content = { Box(modifier.clipToBounds(), content = content) }) { measurables, constraints ->
         val background = measurables.single().measure(constraints)
         layout(background.width, background.height) {
-            if (visibility.value) background.place(0, 0)
+            if (visibility.value) {
+                background.place(0, 0)
+            } else if (warmupDraw.value) {
+                // 预热帧：缩至 5% 面积置于左上角配合 0.0015f 不可见透明度真实提交 RenderThread，
+                // 提前完成背景纹理上传与流光/抖动/模糊着色器编译，且像素填充成本极低、零闪烁。
+                background.placeWithLayer(0, 0) {
+                    scaleX = 0.05f
+                    scaleY = 0.05f
+                    transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0f)
+                }
+            }
         }
     }
 }

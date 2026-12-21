@@ -211,6 +211,8 @@ internal fun GlowProgressSlider(
     )
 
     val displayed = if (dragging) dragFraction else valueState
+    val hyperDrawCache = remember { HyperGlowDrawCache() }
+    val oneDrawCache = remember { OneGlowDrawCache() }
 
     Canvas(
         modifier = modifier.playerScrubGesture(
@@ -238,6 +240,7 @@ internal fun GlowProgressSlider(
                 accentColor = accentColor,
                 trackColor = trackColor,
                 isLightSurface = isLightSurface,
+                cache = hyperDrawCache,
             )
             GlowProgressStyle.ONE -> drawOneGlowProgress(
                 fraction = displayed,
@@ -251,9 +254,61 @@ internal fun GlowProgressSlider(
                 accentColor = accentColor,
                 trackColor = trackColor,
                 isLightSurface = isLightSurface,
+                cache = oneDrawCache,
             )
             GlowProgressStyle.OFF -> Unit
         }
+    }
+}
+
+private class HyperGlowDrawCache {
+    val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+    private var lastBlurPx = Float.NaN
+    private var lastFillWidth = Float.NaN
+    private var lastCy = Float.NaN
+    private var lastStartArgb = 0
+    private var lastEndArgb = 0
+
+    fun prepare(blurPx: Float, fillWidth: Float, cy: Float, startArgb: Int, endArgb: Int): android.graphics.Paint {
+        if (blurPx != lastBlurPx) {
+            lastBlurPx = blurPx
+            paint.maskFilter = BlurMaskFilter(blurPx, BlurMaskFilter.Blur.NORMAL)
+        }
+        val safeWidth = fillWidth.coerceAtLeast(1f)
+        if (safeWidth != lastFillWidth || cy != lastCy || startArgb != lastStartArgb || endArgb != lastEndArgb) {
+            lastFillWidth = safeWidth
+            lastCy = cy
+            lastStartArgb = startArgb
+            lastEndArgb = endArgb
+            paint.shader = LinearGradient(
+                0f, cy, safeWidth, cy,
+                intArrayOf(startArgb, endArgb),
+                floatArrayOf(0f, 1f),
+                Shader.TileMode.CLAMP,
+            )
+        }
+        return paint
+    }
+}
+
+private class OneGlowDrawCache {
+    val crestPath = Path()
+    val fillPath = Path()
+    val bloomPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        style = android.graphics.Paint.Style.STROKE
+        strokeCap = android.graphics.Paint.Cap.ROUND
+        strokeJoin = android.graphics.Paint.Join.ROUND
+    }
+    private var lastBlurPx = Float.NaN
+
+    fun prepareBloomPaint(strokeWidthPx: Float, colorArgb: Int, blurPx: Float): android.graphics.Paint {
+        bloomPaint.strokeWidth = strokeWidthPx
+        bloomPaint.color = colorArgb
+        if (blurPx != lastBlurPx) {
+            lastBlurPx = blurPx
+            bloomPaint.maskFilter = BlurMaskFilter(blurPx, BlurMaskFilter.Blur.NORMAL)
+        }
+        return bloomPaint
     }
 }
 
@@ -264,6 +319,7 @@ private fun DrawScope.drawHyperGlowProgress(
     accentColor: Color,
     trackColor: Color,
     isLightSurface: Boolean,
+    cache: HyperGlowDrawCache,
 ) {
     val cy = size.height / 2f
     val top = cy - thicknessPx / 2f
@@ -289,16 +345,13 @@ private fun DrawScope.drawHyperGlowProgress(
     val auraEnd = if (isLightSurface) accentColor.copy(alpha = 0.72f) else Color.White.copy(alpha = 0.72f)
 
     drawIntoCanvas { canvas ->
-        val glowPaint = android.graphics.Paint().apply {
-            isAntiAlias = true
-            maskFilter = BlurMaskFilter(blurPx, BlurMaskFilter.Blur.NORMAL)
-            shader = LinearGradient(
-                0f, cy, fillWidth.coerceAtLeast(1f), cy,
-                intArrayOf(auraStart.toArgb(), auraEnd.toArgb()),
-                floatArrayOf(0f, 1f),
-                Shader.TileMode.CLAMP,
-            )
-        }
+        val glowPaint = cache.prepare(
+            blurPx = blurPx,
+            fillWidth = fillWidth,
+            cy = cy,
+            startArgb = auraStart.toArgb(),
+            endArgb = auraEnd.toArgb(),
+        )
         canvas.nativeCanvas.drawRoundRect(
             0f,
             top - expandY,
@@ -359,6 +412,7 @@ private fun DrawScope.drawOneGlowProgress(
     accentColor: Color,
     trackColor: Color,
     isLightSurface: Boolean,
+    cache: OneGlowDrawCache,
 ) {
     val trackStroke = 4.5.dp.toPx().coerceAtMost(size.height * 0.3f)
     val trackY = (size.height * 0.72f).coerceIn(thumbRadiusPx + 2.dp.toPx(), (size.height - thumbRadiusPx).coerceAtLeast(size.height * 0.5f))
@@ -385,8 +439,8 @@ private fun DrawScope.drawOneGlowProgress(
     if (span > 4.dp.toPx() && lenFade > 0.01f) {
         val stepPx = 2.dp.toPx()
         val steps = ceil(span / stepPx).toInt().coerceAtLeast(16)
-        val crestPath = Path()
-        val fillPath = Path()
+        val crestPath = cache.crestPath.apply { rewind() }
+        val fillPath = cache.fillPath.apply { rewind() }
         fillPath.moveTo(waveStart, trackY)
 
         val bandLast = (spectrum.size - 1).coerceAtLeast(1)
@@ -435,15 +489,11 @@ private fun DrawScope.drawOneGlowProgress(
 
         val blurPx = 4.dp.toPx()
         drawIntoCanvas { canvas ->
-            val bloomPaint = android.graphics.Paint().apply {
-                isAntiAlias = true
-                style = android.graphics.Paint.Style.STROKE
-                strokeWidth = 3.2.dp.toPx()
-                strokeCap = android.graphics.Paint.Cap.ROUND
-                strokeJoin = android.graphics.Paint.Join.ROUND
-                color = lerp(accentColor, Color.White, 0.45f).copy(alpha = 0.56f).toArgb()
-                maskFilter = BlurMaskFilter(blurPx, BlurMaskFilter.Blur.NORMAL)
-            }
+            val bloomPaint = cache.prepareBloomPaint(
+                strokeWidthPx = 3.2.dp.toPx(),
+                colorArgb = lerp(accentColor, Color.White, 0.45f).copy(alpha = 0.56f).toArgb(),
+                blurPx = blurPx,
+            )
             canvas.nativeCanvas.drawPath(crestPath.asAndroidPath(), bloomPaint)
         }
 
