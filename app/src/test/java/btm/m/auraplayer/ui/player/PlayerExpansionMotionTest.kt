@@ -9,6 +9,7 @@ import kotlinx.coroutines.Runnable
 import org.junit.Assert.*
 import org.junit.Test
 import kotlin.coroutines.Continuation
+import kotlin.math.sqrt
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.suspendCoroutine
 
@@ -417,6 +418,82 @@ class PlayerExpansionMotionTest {
         assertTrue(zeroFinished)
         assertEquals(1f, immediate.position, 0f)
         assertNull(immediate.destination)
+    }
+
+    @Test fun craftOpenSpringLandsMonotonicallyWithoutOvershootOrRebound() {
+        val spec = playerOpenSpring()
+        for (start in listOf(0f, .06f, .2f, .5f, .9f, .99f)) {
+            for (velocity in listOf(-3.4f, -1f, 0f, 1.4f, 3.4f)) {
+                val durationNanos = spec.getDurationNanos(start, 1f, velocity)
+                assertTrue(durationNanos > 0L)
+                var previous = spec.getValueFromNanos(0L, start, 1f, velocity)
+                assertEquals(start, previous, .0001f)
+                val maxMonotonic = sqrt(300.0).toFloat() * (1f - start) * .999f
+                val expectedVelocity = if (velocity > 0f && velocity > maxMonotonic) maxMonotonic else velocity
+                assertEquals(expectedVelocity,
+                    spec.getVelocityFromNanos(0L, start, 1f, velocity), .01f)
+                var atEnd = previous
+                for (ms in 1L..(durationNanos / 1_000_000L + 30L)) {
+                    val value = spec.getValueFromNanos(ms * 1_000_000L, start, 1f, velocity)
+                    assertTrue("open must never overshoot past 1 (start=$start v=$velocity ms=$ms value=$value)",
+                        value <= 1f + .0001f)
+                    if (velocity >= 0f) {
+                        assertTrue("craft opening must approach monotonically (start=$start v=$velocity ms=$ms $previous->$value)",
+                            value >= previous - .0001f)
+                    }
+                    previous = value
+                    atEnd = value
+                }
+                assertEquals(1f, atEnd, .001f)
+            }
+        }
+        // Ordinary release keeps its hand-off velocity; only a hard shove near the target is bounded.
+        assertEquals(3.4f, spec.getVelocityFromNanos(0L, .06f, 1f, 3.4f), .01f)
+    }
+
+    @Test fun craftDragOpenNeverCrossesOneWhileCarOpeningKeepsItsElasticOvershoot() {
+        fun peakAfterRelease(bounceOpen: Boolean): Float {
+            val dispatcher = ManualDispatcher()
+            val clock = TestFrameClock()
+            val motion = PlayerExpansionMotion(
+                CoroutineScope(dispatcher + clock),
+                open = false,
+                animatorsEnabled = { true },
+                bounceOpen = bounceOpen,
+            )
+            motion.beginDrag(open = false, travelPx = 700f)
+            motion.dragBy(-240f)
+            motion.endDrag(
+                velocityY = -1600f,
+                distanceY = -240f,
+                density = 1f,
+                height = 800f,
+                released = true,
+                onTarget = {},
+                onFinish = {},
+            )
+            assertEquals(true, motion.destination)
+            dispatcher.runPending()
+            var time = 1_000_000_000L
+            frameAt(dispatcher, clock, time)
+            var peak = motion.position
+            var frames = 0
+            while (motion.destination != null && frames < 400) {
+                time += 16_666_667L
+                frameAt(dispatcher, clock, time)
+                peak = maxOf(peak, motion.position)
+                frames++
+            }
+            assertNull(motion.destination)
+            assertEquals(1f, motion.position, 0f)
+            assertTrue("settle must play intermediate frames", frames > 5)
+            return peak
+        }
+
+        val craftPeak = peakAfterRelease(bounceOpen = false)
+        assertTrue("craft opening must stay at or below the full player", craftPeak <= 1f + .0001f)
+        val carPeak = peakAfterRelease(bounceOpen = true)
+        assertTrue("car opening keeps its elastic overshoot", carPeak > 1.02f)
     }
 
     @Test fun openingOvershootZoomOnlyRaisedAfterProgressCrossesOne() {

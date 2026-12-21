@@ -16,15 +16,18 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.MotionDurationScale
+import btm.m.auraplayer.BuildConfig
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlin.coroutines.coroutineContext
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.ceil
 import kotlin.math.exp
+import kotlin.math.sign
 import kotlin.math.sqrt
 
 internal fun playerDragProgress(progress: Float, deltaY: Float, travel: Float): Float =
@@ -62,6 +65,7 @@ internal fun playerOpenOvershootScale(position: Float): Float =
 
 private const val SwipeDamping = .61f
 private const val SwipeStiffness = 255f
+private const val OpenStiffness = 300f
 private const val SwipeVisibilityThreshold = .0005f
 private const val NanosPerMillisecond = 1_000_000L
 
@@ -77,6 +81,66 @@ internal fun playerPacedFrameNanos(frameDeltaNanos: Long, durationScale: Float):
 
 internal fun playerSwipeSpring(): FloatAnimationSpec =
     FloatSpringSpec(SwipeDamping, SwipeStiffness, SwipeVisibilityThreshold)
+
+/**
+ * Phone (craft) opening settle. Critically damped so a released pull-up lands on the full player
+ * monotonically, without elastic overshoot or rebound. Release velocity is kept for a smooth
+ * hand-off from the gesture, but is bounded when it would carry an already-nearly-open player
+ * past the target, since a critically damped spring can still cross when shoved hard.
+ * The car edition keeps [playerSwipeSpring].
+ */
+internal fun playerOpenSpring(): FloatAnimationSpec =
+    PlayerOpenSpringSpec(OpenStiffness, SwipeVisibilityThreshold)
+
+private class PlayerOpenSpringSpec(
+    private val stiffness: Float,
+    private val visibilityThreshold: Float,
+) : FloatAnimationSpec {
+    private val spring = FloatSpringSpec(1f, stiffness, visibilityThreshold)
+    private val maxSpeedPerDistance = sqrt(stiffness.toDouble()).toFloat() * .999f
+
+    private fun velocityFor(initialValue: Float, targetValue: Float, initialVelocity: Float): Float {
+        val distance = targetValue - initialValue
+        if (distance == 0f) return 0f
+        val direction = sign(distance)
+        // Critical damping without overshoot requires the toward-target speed <= w * distance.
+        val maxMonotonic = maxSpeedPerDistance * abs(distance)
+        val toward = initialVelocity * direction
+        return if (toward > maxMonotonic) direction * maxMonotonic else initialVelocity
+    }
+
+    private fun specFor(velocity: Float, requestedVelocity: Float): FloatAnimationSpec =
+        if (velocity == requestedVelocity) spring else FloatSpringSpec(1f, stiffness, visibilityThreshold)
+
+    override fun getValueFromNanos(
+        playTimeNanos: Long,
+        initialValue: Float,
+        targetValue: Float,
+        initialVelocity: Float,
+    ): Float {
+        val velocity = velocityFor(initialValue, targetValue, initialVelocity)
+        return specFor(velocity, initialVelocity).getValueFromNanos(
+            playTimeNanos, initialValue, targetValue, velocity,
+        )
+    }
+
+    override fun getVelocityFromNanos(
+        playTimeNanos: Long,
+        initialValue: Float,
+        targetValue: Float,
+        initialVelocity: Float,
+    ): Float {
+        val velocity = velocityFor(initialValue, targetValue, initialVelocity)
+        return specFor(velocity, initialVelocity).getVelocityFromNanos(
+            playTimeNanos, initialValue, targetValue, velocity,
+        )
+    }
+
+    override fun getDurationNanos(initialValue: Float, targetValue: Float, initialVelocity: Float): Long {
+        val velocity = velocityFor(initialValue, targetValue, initialVelocity)
+        return specFor(velocity, initialVelocity).getDurationNanos(initialValue, targetValue, velocity)
+    }
+}
 
 /**
  * The first approach to the mini anchor stays on [playerSwipeSpring]. Once it crosses zero, the
@@ -165,6 +229,7 @@ internal class PlayerExpansionMotion(
     private val scope: CoroutineScope,
     open: Boolean,
     private val animatorsEnabled: () -> Boolean = { ValueAnimator.areAnimatorsEnabled() },
+    private val bounceOpen: Boolean = BuildConfig.CLIO_CAR_EDITION,
 ) {
     var position by mutableFloatStateOf(if (open) 1f else 0f)
         private set
@@ -203,8 +268,11 @@ internal class PlayerExpansionMotion(
             playerDragOpens(anchorOpen, progress, travel / density, height, velocityY / density, distanceY / density)
         } else anchorOpen
         val releaseVelocity = if (released) (-velocityY / travel).coerceIn(-3.4f, 3.4f) else 0f
-        val spec = if (released && !target) playerCollapseSpring(position, releaseVelocity)
-        else playerSwipeSpring()
+        val spec = when {
+            released && !target -> playerCollapseSpring(position, releaseVelocity)
+            target && !bounceOpen -> playerOpenSpring()
+            else -> playerSwipeSpring()
+        }
         settle(target, spec, releaseVelocity) { onFinish(target) }
         onTarget(target)
     }

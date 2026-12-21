@@ -341,7 +341,13 @@ internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, song: Song?,
     }
     LaunchedEffect(open) {
         if (shouldSettleForOpenChange(open, expansion.position, expansion.destination)) {
-            expansion.settle(open, spring(.88f, 300f, visibilityThreshold = .0005f))
+            val spec: AnimationSpec<Float> = if (open && !BuildConfig.CLIO_CAR_EDITION) {
+                // 手机版展开去掉弹性过冲，平滑到位；收起仍保留原有弹性回弹。
+                playerOpenSpring()
+            } else {
+                spring(.88f, 300f, visibilityThreshold = .0005f)
+            }
+            expansion.settle(open, spec)
         }
     }
     LaunchedEffect(compactOpen, shareOpening) {
@@ -445,7 +451,9 @@ internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, song: Song?,
                 if (secondary) {
                     scope.launch { lyricProgress.animateTo(1f, spring(.88f, 320f)) }
                 } else if (restoreOpenOnCancel) {
-                    expansion.settle(true, spring(.88f, 320f)) {
+                    val restoreSpec: AnimationSpec<Float> =
+                        if (BuildConfig.CLIO_CAR_EDITION) spring(.88f, 320f) else playerOpenSpring()
+                    expansion.settle(true, restoreSpec) {
                         onOpenChange(true)
                     }
                 } else {
@@ -798,7 +806,7 @@ internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, song: Song?,
                             velocityY, distanceY, densityScale, screenHeight.value, released,
                             onTarget = { opened ->
                                 // 上滑松手判定为展开时立即同步 open，消除回弹归位期 (~800ms) 的返回拦截真空；
-                                // 此时 destination 已为 true，LaunchedEffect(open) 不会打断 playerSwipeSpring。
+                                // 此时 destination 已为 true，LaunchedEffect(open) 不会打断松手启动的展开动画。
                                 if (opened && !latestOpen) onOpenChange(true)
                             },
                         ) { opened ->
