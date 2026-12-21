@@ -11,6 +11,7 @@
 - 手机收回逐帧截图为 `phone-collapse-live-00.png` 至 `phone-collapse-live-19.png`，汇总为 `phone-collapse-live-grid.jpg`
 - 手机展开逐帧截图为 `phone-expand-live-00.png` 至 `phone-expand-live-19.png`，汇总为 `phone-expand-live-grid.jpg`
 - 手机短滑取消为 `phone-short-cancel2-00.png` 至 `phone-short-cancel2-19.png`，汇总为 `phone-short-cancel2-grid.jpg`
+- 最终非 debuggable craft APK 安装后再次完成收回和展开，逐帧文件为 `craft-final-collapse-00.png` 至 `craft-final-collapse-15.png` 与 `craft-final-expand-00.png` 至 `craft-final-expand-15.png`
 - 手机冷启动截图为 `phone-cold-0p2.png` 和 `phone-cold-2s.png`，冷启动后首次展开为 `phone-cold-expand-live-00.png` 至 `phone-cold-expand-live-19.png`
 - 车机收回逐帧截图为 `car-collapse-live-00.png` 至 `car-collapse-live-19.png`，汇总为 `car-collapse-live-grid.jpg`
 - 车机冷启动截图为 `car-cold-0p2.png` 和 `car-cold-2s.png`，冷启动后首次展开为 `car-cold-expand-live-00.png` 至 `car-cold-expand-live-19.png`
