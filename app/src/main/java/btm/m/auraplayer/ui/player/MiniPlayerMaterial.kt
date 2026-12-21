@@ -13,8 +13,9 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.unit.dp
+import btm.m.auraplayer.ui.DEFAULT_MATERIAL_EXPRESSIVE_SEED
 import btm.m.auraplayer.ui.LocalAuraExpressiveScheme
-import btm.m.auraplayer.ui.rememberDefaultExpressiveScheme
+import btm.m.auraplayer.ui.rememberAuraExpressiveScheme
 import btm.m.auraplayer.ui.rememberModuleNavigationMaterial
 import com.kyant.backdrop.Backdrop
 import com.kyant.backdrop.drawBackdrop
@@ -57,7 +58,7 @@ internal fun Modifier.miniPlayerMaterial(
     // All mini materials converge on exactly the same opaque player base.
     if (surfaceBlend == 1f && settledBaseColor != null) return background(settledBaseColor, shape)
     if (chromeStyle == btm.m.auraplayer.ui.AppUiStyle.MATERIAL) {
-        val expressive = LocalAuraExpressiveScheme.current ?: rememberDefaultExpressiveScheme(dark)
+        val expressive = LocalAuraExpressiveScheme.current ?: rememberAuraExpressiveScheme(DEFAULT_MATERIAL_EXPRESSIVE_SEED, dark)
         val container = expressive.surfaceContainerHigh
         return this
             .shadow(

@@ -407,40 +407,38 @@ internal fun rememberAuraExpressiveScheme(
     seed: Int,
     isDark: Boolean,
     durationMillis: Int = THEME_COLOR_TRANSITION_MS,
-    overrideTarget: AuraExpressiveScheme? = null,
 ): AuraExpressiveScheme {
-    val target = remember(seed, isDark, overrideTarget) {
-        overrideTarget ?: SchemeExpressive(Hct.fromInt(seed), isDark, 0.0, ColorSpec.SpecVersion.SPEC_2025).let { scheme ->
-            AuraExpressiveScheme(
-                dark = isDark,
-                surface = Color(scheme.surface),
-                surfaceContainerLowest = Color(scheme.surfaceContainerLowest),
-                surfaceContainerLow = Color(scheme.surfaceContainerLow),
-                surfaceContainer = Color(scheme.surfaceContainer),
-                surfaceContainerHigh = Color(scheme.surfaceContainerHigh),
-                surfaceContainerHighest = Color(scheme.surfaceContainerHighest),
-                onSurface = Color(scheme.onSurface),
-                onSurfaceVariant = Color(scheme.onSurfaceVariant),
-                primary = Color(scheme.primary),
-                onPrimary = Color(scheme.onPrimary),
-                primaryContainer = Color(scheme.primaryContainer),
-                onPrimaryContainer = Color(scheme.onPrimaryContainer),
-                secondary = Color(scheme.secondary),
-                onSecondary = Color(scheme.onSecondary),
-                secondaryContainer = Color(scheme.secondaryContainer),
-                onSecondaryContainer = Color(scheme.onSecondaryContainer),
-                tertiary = Color(scheme.tertiary),
-                onTertiary = Color(scheme.onTertiary),
-                tertiaryContainer = Color(scheme.tertiaryContainer),
-                onTertiaryContainer = Color(scheme.onTertiaryContainer),
-                error = Color(scheme.error),
-                onError = Color(scheme.onError),
-                errorContainer = Color(scheme.errorContainer),
-                onErrorContainer = Color(scheme.onErrorContainer),
-                outline = Color(scheme.outline),
-                outlineVariant = Color(scheme.outlineVariant),
-            )
-        }
+    val target = remember(seed, isDark) {
+        val scheme = SchemeExpressive(Hct.fromInt(seed), isDark, 0.0, ColorSpec.SpecVersion.SPEC_2025)
+        AuraExpressiveScheme(
+            dark = isDark,
+            surface = Color(scheme.surface),
+            surfaceContainerLowest = Color(scheme.surfaceContainerLowest),
+            surfaceContainerLow = Color(scheme.surfaceContainerLow),
+            surfaceContainer = Color(scheme.surfaceContainer),
+            surfaceContainerHigh = Color(scheme.surfaceContainerHigh),
+            surfaceContainerHighest = Color(scheme.surfaceContainerHighest),
+            onSurface = Color(scheme.onSurface),
+            onSurfaceVariant = Color(scheme.onSurfaceVariant),
+            primary = Color(scheme.primary),
+            onPrimary = Color(scheme.onPrimary),
+            primaryContainer = Color(scheme.primaryContainer),
+            onPrimaryContainer = Color(scheme.onPrimaryContainer),
+            secondary = Color(scheme.secondary),
+            onSecondary = Color(scheme.onSecondary),
+            secondaryContainer = Color(scheme.secondaryContainer),
+            onSecondaryContainer = Color(scheme.onSecondaryContainer),
+            tertiary = Color(scheme.tertiary),
+            onTertiary = Color(scheme.onTertiary),
+            tertiaryContainer = Color(scheme.tertiaryContainer),
+            onTertiaryContainer = Color(scheme.onTertiaryContainer),
+            error = Color(scheme.error),
+            onError = Color(scheme.onError),
+            errorContainer = Color(scheme.errorContainer),
+            onErrorContainer = Color(scheme.onErrorContainer),
+            outline = Color(scheme.outline),
+            outlineVariant = Color(scheme.outlineVariant),
+        )
     }
     var from by remember { mutableStateOf(target) }
     var to by remember { mutableStateOf(target) }
@@ -459,17 +457,6 @@ internal fun rememberAuraExpressiveScheme(
         }
     }
     return current
-}
-
-/** Fallback expressive scheme when no explicit theme local is provided. */
-@Composable
-internal fun rememberDefaultExpressiveScheme(isDark: Boolean): AuraExpressiveScheme {
-    val rockGray = LocalAuraColorStyle.current.usesMobileRockGrayTheme()
-    return rememberAuraExpressiveScheme(
-        seed = DEFAULT_MATERIAL_EXPRESSIVE_SEED,
-        isDark = isDark,
-        overrideTarget = if (rockGray) rockGrayExpressiveScheme(isDark) else null,
-    )
 }
 
 internal fun Colors.withExpressiveColors(e: AuraExpressiveScheme): Colors = copy(
@@ -630,12 +617,7 @@ internal fun AuraUiTheme(
     val expressiveScheme = if (isOklab && oklabScheme != null) {
         oklabScheme.toAuraExpressiveScheme()
     } else {
-        rememberAuraExpressiveScheme(
-            expressiveSeed,
-            isDark,
-            durationMillis = colorTransitionMs,
-            overrideTarget = if (rockGrayStatic) rockGrayExpressiveScheme(isDark) else null,
-        )
+        rememberAuraExpressiveScheme(expressiveSeed, isDark, durationMillis = colorTransitionMs)
     }
     when (style) {
         AppUiStyle.MATERIAL -> {
@@ -665,13 +647,12 @@ internal fun AuraUiTheme(
                     )
                 }
             } else if (rockGrayStatic) {
-                val tones = rockGrayOneUiTones(isDark)
-                remember(context, isDark, tones) {
+                remember(context, isDark) {
                     OneUiPalette(
                         context = context,
                         forceDark = isDark,
                         useMonet = true,
-                        overrideTones = tones,
+                        overrideTones = rockGrayOneUiTones(isDark),
                     )
                 }
             } else {
@@ -753,7 +734,7 @@ internal fun AuraUiTheme(
 internal fun rememberActiveExpressiveScheme(): AuraExpressiveScheme {
     LocalAuraExpressiveScheme.current?.let { return it }
     val isDark = MiuixTheme.colorScheme.surface.luminance() < .5f
-    return rememberDefaultExpressiveScheme(isDark)
+    return rememberAuraExpressiveScheme(DEFAULT_MATERIAL_EXPRESSIVE_SEED, isDark)
 }
 
 private object ExpressiveColumnScope : ColumnScope {
@@ -1492,7 +1473,9 @@ internal fun MaterialExpressiveNavigationBar(
     val view = LocalView.current
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
-    val scheme = LocalAuraExpressiveScheme.current ?: rememberDefaultExpressiveScheme(isDarkTheme)
+    val scheme = rememberAuraExpressiveScheme(DEFAULT_MATERIAL_EXPRESSIVE_SEED, isDarkTheme).let {
+        LocalAuraExpressiveScheme.current ?: it
+    }
     val tabCount = tabs.size.coerceAtLeast(1)
     val currentSelected = selectedIndex.intValue.coerceIn(0, tabCount - 1)
     val latestTabs by rememberUpdatedState(tabs)
@@ -1777,7 +1760,7 @@ internal fun MaterialExpressiveSearchButton(
     onClick: () -> Unit,
 ) {
     val isDark = MiuixTheme.colorScheme.surface.luminance() < .5f
-    val scheme = LocalAuraExpressiveScheme.current ?: rememberDefaultExpressiveScheme(isDark)
+    val scheme = LocalAuraExpressiveScheme.current ?: rememberAuraExpressiveScheme(DEFAULT_MATERIAL_EXPRESSIVE_SEED, isDark)
     val interactions = remember { MutableInteractionSource() }
     val pressed by interactions.collectIsPressedAsState()
     val corner by animateDpAsState(

@@ -469,7 +469,6 @@ internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, song: Song?,
     val isOneTheme = appearance.theme == PlayerTheme.ONE
     val lyricThemeActiveOnScreen = appearance.lyricTheme != btm.m.auraplayer.playback.LyricTheme.BLUR && lyricsOpen && !queueOpen
     val effectivePlayerDark = appearance.resolveDarkTheme(dark) || lyricThemeActiveOnScreen
-    val rockGrayPlayer = colorStyle.usesMobileRockGrayTheme()
     val coverSeed = rememberPlayerArtworkColorSeed(song.artwork, useOklab = colorStyle.isOklab)
     val coverPalette = remember(coverSeed) { CorePalette.of(coverSeed) }
     val oklabAmbient = remember(colorStyle, coverSeed, effectivePlayerDark) {
@@ -492,29 +491,13 @@ internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, song: Song?,
     )
     val activeOneUi = if (isOneTheme) oneUiColors else null
     val resolvedMenuTint = oklabAmbient?.menuTint ?: Color(coverPalette.a2.tone(if (effectivePlayerDark) 20 else 95))
-    val baseActiveInk = when {
-        oklabAmbient != null -> oklabAmbient.activeInk
-        rockGrayPlayer -> if (effectivePlayerDark) Color(ROCK_GRAY_DARK_TEXT) else Color(ROCK_GRAY_LIGHT_TEXT)
-        else -> if (effectivePlayerDark) Color.White else Color(coverPalette.n1.tone(10))
-    }
-    val baseSecondaryInk = when {
-        oklabAmbient != null -> oklabAmbient.secondaryInk
-        rockGrayPlayer -> if (effectivePlayerDark) Color(ROCK_GRAY_DARK_SUBTEXT) else Color(ROCK_GRAY_LIGHT_SUBTEXT)
-        else -> if (effectivePlayerDark) Color.White.copy(alpha = .85f) else Color(coverPalette.n1.tone(32)).copy(alpha = .88f)
-    }
+    val baseActiveInk = oklabAmbient?.activeInk ?: if (effectivePlayerDark) Color.White else Color(coverPalette.n1.tone(10))
+    val baseSecondaryInk = oklabAmbient?.secondaryInk ?: if (effectivePlayerDark) Color.White.copy(alpha = .85f) else Color(coverPalette.n1.tone(32)).copy(alpha = .88f)
     val surfaceStyle = PlayerSurfaceStyle(
         isDark = effectivePlayerDark,
         activeInk = activeExpressive?.activeInk ?: activeOneUi?.text ?: baseActiveInk,
         secondaryInk = activeExpressive?.secondaryInk ?: activeOneUi?.subText ?: baseSecondaryInk,
-        glowAccent = when {
-            oklabAmbient != null -> oklabAmbient.glowAccent
-            rockGrayPlayer -> if (effectivePlayerDark) {
-                Color(btm.m.auraplayer.ui.ROCK_GRAY_DARK_PRIMARY)
-            } else {
-                Color(btm.m.auraplayer.ui.ROCK_GRAY_LIGHT_PRIMARY)
-            }
-            else -> null
-        },
+        glowAccent = oklabAmbient?.glowAccent,
     )
     val shareActive = lyricShareTransition?.active == true
     val shareProgress = if (shareActive) lyricShareTransition.progress.coerceIn(0f, 1f) else 0f
@@ -720,7 +703,6 @@ internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, song: Song?,
             isMaterialTheme && appearance.materialBackground == MaterialPlayerBackground.MATERIAL && activeExpressive != null -> activeExpressive.surface
             isOneTheme && activeOneUi != null -> activeOneUi.background
             oklabAmbient != null -> oklabAmbient.surface
-            rockGrayPlayer -> Color(if (effectivePlayerDark) ROCK_GRAY_DARK_BACKGROUND else ROCK_GRAY_LIGHT_BACKGROUND)
             else -> Color(coverPalette.a2.tone(if (effectivePlayerDark) 14 else 93))
         }
         val canDrag = !predictiveBack && !settlingMiniTrack && !shareOpening && !lyricMenuOpen && !actionsBusy

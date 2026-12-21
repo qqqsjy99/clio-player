@@ -76,56 +76,60 @@ class OneUiPalette(
     init {
         val monet = when {
             overrideTones != null -> overrideTones
-            !useMonet -> null
+            !useMonet -> fixedOneUiTones(dark)
             customSeed != null && customSeed != 0 -> MonetTones.fromSeed(customSeed, dark)
-            else -> MonetTones.from(context, dark)
+            else -> MonetTones.from(context, dark) ?: fixedOneUiTones(dark)
         }
-        if (monet != null) {
-            background = monet.background
-            card = monet.card
-            cardAlt = monet.cardAlt
-            text = monet.text
-            subText = monet.subText
-            accent = monet.accent
-            accentDeep = monet.accentDeep
-            onAccent = monet.onAccent
-            track = monet.track
-            divider = monet.divider
-            chip = monet.chip
-            onChip = monet.onChip
-            segmentTrack = monet.segmentTrack
-            segmentThumb = monet.segmentThumb
-        } else if (dark) {
-            // 固定配色：无法取得种子色或关闭动态取色时使用
-            background = 0xFF000000.toInt()
-            card = 0xFF1B1B1B.toInt()
-            cardAlt = 0xFF242424.toInt()
-            text = 0xFFF2F2F2.toInt()
-            subText = 0xFF9A9A9A.toInt()
-            accent = 0xFF4C9DFF.toInt()
-            accentDeep = 0xFF4C9DFF.toInt()
-            onAccent = 0xFF06233F.toInt()
-            track = 0xFF2E2E2E.toInt()
-            divider = 0xFF2A2A2A.toInt()
-            chip = 0xFF243A55.toInt()
-            onChip = 0xFF9CC6FF.toInt()
-            segmentTrack = 0xFF292929.toInt()
-            segmentThumb = 0xFF3C3C3C.toInt()
-        } else {
-            background = 0xFFF2F2F2.toInt()
-            card = 0xFFFFFFFF.toInt()
-            cardAlt = 0xFFF7F7F7.toInt()
-            text = 0xFF101010.toInt()
-            subText = 0xFF6E6E6E.toInt()
-            accent = 0xFF0381FE.toInt()
-            accentDeep = 0xFF0B63C7.toInt()
-            onAccent = 0xFFFFFFFF.toInt()
-            track = 0xFFE6E6E6.toInt()
-            divider = 0xFFEDEDED.toInt()
-            chip = 0xFFE6F0FF.toInt()
-            onChip = 0xFF0A5FCC.toInt()
-            segmentTrack = 0xFFE9E9E9.toInt()
-            segmentThumb = 0xFFFFFFFF.toInt()
-        }
+        background = monet.background
+        card = monet.card
+        cardAlt = monet.cardAlt
+        text = monet.text
+        subText = monet.subText
+        accent = monet.accent
+        accentDeep = monet.accentDeep
+        onAccent = monet.onAccent
+        track = monet.track
+        divider = monet.divider
+        chip = monet.chip
+        onChip = monet.onChip
+        segmentTrack = monet.segmentTrack
+        segmentThumb = monet.segmentThumb
     }
+}
+
+/** 关闭动态取色且没有覆盖色板时使用的 One UI 固定配色。 */
+internal fun fixedOneUiTones(dark: Boolean): MonetTones = if (dark) {
+    MonetTones(
+        background = 0xFF000000.toInt(),
+        card = 0xFF1B1B1B.toInt(),
+        cardAlt = 0xFF242424.toInt(),
+        text = 0xFFF2F2F2.toInt(),
+        subText = 0xFF9A9A9A.toInt(),
+        divider = 0xFF2A2A2A.toInt(),
+        accent = 0xFF4C9DFF.toInt(),
+        accentDeep = 0xFF4C9DFF.toInt(),
+        onAccent = 0xFF06233F.toInt(),
+        chip = 0xFF243A55.toInt(),
+        onChip = 0xFF9CC6FF.toInt(),
+        track = 0xFF2E2E2E.toInt(),
+        segmentTrack = 0xFF292929.toInt(),
+        segmentThumb = 0xFF3C3C3C.toInt(),
+    )
+} else {
+    MonetTones(
+        background = 0xFFF2F2F2.toInt(),
+        card = 0xFFFFFFFF.toInt(),
+        cardAlt = 0xFFF7F7F7.toInt(),
+        text = 0xFF101010.toInt(),
+        subText = 0xFF6E6E6E.toInt(),
+        divider = 0xFFEDEDED.toInt(),
+        accent = 0xFF0381FE.toInt(),
+        accentDeep = 0xFF0B63C7.toInt(),
+        onAccent = 0xFFFFFFFF.toInt(),
+        chip = 0xFFE6F0FF.toInt(),
+        onChip = 0xFF0A5FCC.toInt(),
+        track = 0xFFE6E6E6.toInt(),
+        segmentTrack = 0xFFE9E9E9.toInt(),
+        segmentThumb = 0xFFFFFFFF.toInt(),
+    )
 }

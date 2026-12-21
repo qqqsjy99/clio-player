@@ -1,6 +1,5 @@
 package btm.m.auraplayer.ui.player
 
-import btm.m.auraplayer.ui.usesMobileRockGrayTheme
 import android.graphics.RenderEffect as AndroidRenderEffect
 import android.graphics.RuntimeShader
 import android.os.Build
@@ -103,7 +102,6 @@ internal fun PlayerThemeBackground(
     seed: Int? = null,
 ) {
     val advancedMaterial = btm.m.auraplayer.ui.LocalAdvancedMaterialEnabled.current
-    val rockGray = btm.m.auraplayer.ui.LocalAuraColorStyle.current.usesMobileRockGrayTheme()
     // Keep decoded pixels outside the theme Crossfade and outside Coil's loading state. A new
     // model must never clear the last successful background while its artwork is being decoded.
     val context = LocalContext.current
@@ -233,7 +231,6 @@ internal fun PlayerThemeBackground(
                 materialMode && materialBg == MaterialPlayerBackground.MATERIAL && expressive != null -> expressive.surface
                 oneUiMode -> oneUi.background
                 oklabAmbient != null -> oklabAmbient.surface
-                rockGray -> Color(if (isDark) btm.m.auraplayer.ui.ROCK_GRAY_DARK_BACKGROUND else btm.m.auraplayer.ui.ROCK_GRAY_LIGHT_BACKGROUND)
                 else -> Color(palette.a2.tone(if (isDark) 14 else 93))
             }
             val showAurora = advancedMaterial && (theme == PlayerTheme.AURORA ||
@@ -288,11 +285,7 @@ internal fun PlayerThemeBackground(
                             translationY = cos(phase * .34f) * size.height * maxTyFrac
                             rotationZ = sin(phase * .22f) * maxRotDeg
                             // Let the moving dynamic colors show through the blurred artwork.
-                            alpha = if (rockGray) {
-                                if (isDark) .26f else .12f
-                            } else {
-                                if (isDark) .38f else .30f
-                            }
+                            alpha = if (isDark) .38f else .30f
                             // 无跨曲叠化时仅包含单一模糊封面图层，使用 ModulateAlpha 避免每帧整屏 saveLayer。
                             if (previousBackground == null) {
                                 compositingStrategy = CompositingStrategy.ModulateAlpha
@@ -323,7 +316,6 @@ internal fun PlayerThemeBackground(
                     } else {
                         val lightVeilBase = when {
                             materialMode && expressive != null -> expressive.surface
-                            rockGray -> Color(btm.m.auraplayer.ui.ROCK_GRAY_LIGHT_BACKGROUND)
                             oklabAmbient != null -> oklabAmbient.base
                             else -> Color(palette.n1.tone(96))
                         }
