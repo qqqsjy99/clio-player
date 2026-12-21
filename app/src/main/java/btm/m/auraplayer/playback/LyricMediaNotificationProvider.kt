@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.DefaultMediaNotificationProvider
+import btm.m.auraplayer.R
 
 /**
  * Projects the current lyric line into the media notification title.
@@ -17,6 +18,10 @@ import androidx.media3.session.DefaultMediaNotificationProvider
 @UnstableApi
 internal class LyricMediaNotificationProvider(context: Context) :
     DefaultMediaNotificationProvider(context) {
+
+    init {
+        setSmallIcon(R.drawable.ic_clio)
+    }
 
     @Volatile
     private var liveLine: String? = null

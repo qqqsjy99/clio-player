@@ -349,9 +349,7 @@ class PlaybackService : MediaSessionService() {
         playerInstance = player
         transportInstance = transport
         val bitmapLoader = CacheBitmapLoader(AuraMediaBitmapLoader(this, DataSourceBitmapLoader(this)))
-        if (!BuildConfig.CLIO_CAR_EDITION) {
-            setMediaNotificationProvider(lyricNotificationProvider)
-        }
+        setMediaNotificationProvider(lyricNotificationProvider)
         session = MediaSession.Builder(this, transport)
             .setSessionActivity(activity)
             .setBitmapLoader(bitmapLoader)
