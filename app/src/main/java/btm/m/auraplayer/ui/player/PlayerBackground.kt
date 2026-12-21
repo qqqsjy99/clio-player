@@ -19,6 +19,7 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.platform.LocalContext
 import btm.m.auraplayer.data.LocalAudioArtwork
+import btm.m.auraplayer.ui.usesMobileRockGrayTheme
 import coil3.Image
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
@@ -139,6 +140,8 @@ internal fun rememberPlayerArtworkSeed(artwork: String): Int =
 
 @Composable
 internal fun rememberPlayerArtworkColorSeed(artwork: String, useOklab: Boolean): Int {
+    val rockGray = btm.m.auraplayer.ui.LocalAuraColorStyle.current.usesMobileRockGrayTheme()
+    if (rockGray) return btm.m.auraplayer.ui.ROCK_GRAY_PLAYER_SEED
     val context = LocalContext.current
     val initialSeed = remember(artwork, useOklab) { cachedInitialArtworkSeed(artwork, useOklab) }
     val seed by produceState(initialSeed ?: DEFAULT_ARTWORK_SEED, artwork, useOklab) {
@@ -254,6 +257,10 @@ internal fun rememberSmoothArtworkColorSeed(
 
 @Composable
 internal fun rememberPlayerMonetPalette(artwork: String): CorePalette {
+    val rockGray = btm.m.auraplayer.ui.LocalAuraColorStyle.current.usesMobileRockGrayTheme()
+    if (rockGray) {
+        return remember { CorePalette.of(btm.m.auraplayer.ui.ROCK_GRAY_PLAYER_SEED) }
+    }
     val seed = rememberPlayerArtworkSeed(artwork)
     return remember(seed) { CorePalette.of(seed) }
 }
@@ -292,8 +299,11 @@ internal fun rememberPlayerExpressiveColors(
     useOklab: Boolean = false,
     paletteIndex: Int = 0,
 ): PlayerExpressiveColors {
-    val target = remember(seed, isDark, useOklab, paletteIndex) {
-        if (useOklab) {
+    val rockGray = btm.m.auraplayer.ui.LocalAuraColorStyle.current.usesMobileRockGrayTheme()
+    val target = remember(seed, isDark, useOklab, paletteIndex, rockGray) {
+        if (rockGray) {
+            btm.m.auraplayer.ui.rockGrayExpressiveScheme(isDark).toPlayerExpressiveColors()
+        } else if (useOklab) {
             with(btm.m.auraplayer.ui.OklabThemeEngine) {
                 generateScheme(seed, isDark, paletteIndex)
             }.let { scheme ->
@@ -480,10 +490,27 @@ internal fun PlayerAmbientBackground(
     oklabAmbient: btm.m.auraplayer.ui.OklabPlayerAmbientPalette? = null,
 ) {
     val colorSpec: FiniteAnimationSpec<Color> = if (visible) tween(1000) else snap()
-    val targetPrimary = oklabAmbient?.orbPrimary ?: Color(palette.a1.tone(if (isDark) 70 else 84))
-    val targetSecondary = oklabAmbient?.orbSecondary ?: Color(palette.a2.tone(if (isDark) 70 else 86))
-    val targetTertiary = oklabAmbient?.orbTertiary ?: Color(palette.a3.tone(if (isDark) 70 else 84))
-    val targetBase = oklabAmbient?.base ?: Color(palette.n1.tone(if (isDark) 8 else 96))
+    val rockGray = btm.m.auraplayer.ui.LocalAuraColorStyle.current.usesMobileRockGrayTheme()
+    val targetPrimary = when {
+        oklabAmbient != null -> oklabAmbient.orbPrimary
+        rockGray -> Color(if (isDark) 0xFF24272B.toInt() else 0xFFF0F2F4.toInt())
+        else -> Color(palette.a1.tone(if (isDark) 70 else 84))
+    }
+    val targetSecondary = when {
+        oklabAmbient != null -> oklabAmbient.orbSecondary
+        rockGray -> Color(if (isDark) 0xFF1A1C1F.toInt() else 0xFFECEEF0.toInt())
+        else -> Color(palette.a2.tone(if (isDark) 70 else 86))
+    }
+    val targetTertiary = when {
+        oklabAmbient != null -> oklabAmbient.orbTertiary
+        rockGray -> Color(if (isDark) 0xFF2E3237.toInt() else 0xFFF4F5F6.toInt())
+        else -> Color(palette.a3.tone(if (isDark) 70 else 84))
+    }
+    val targetBase = when {
+        oklabAmbient != null -> oklabAmbient.base
+        rockGray -> Color(if (isDark) btm.m.auraplayer.ui.ROCK_GRAY_DARK_BACKGROUND else btm.m.auraplayer.ui.ROCK_GRAY_LIGHT_BACKGROUND)
+        else -> Color(palette.n1.tone(if (isDark) 8 else 96))
+    }
     val primary by animateColorAsState(targetPrimary, colorSpec, label = "ambientMonetPrimary")
     val secondary by animateColorAsState(targetSecondary, colorSpec, label = "ambientMonetSecondary")
     val tertiary by animateColorAsState(targetTertiary, colorSpec, label = "ambientMonetTertiary")

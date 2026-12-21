@@ -56,6 +56,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import btm.m.auraplayer.R
 import btm.m.auraplayer.ui.tr
+import btm.m.auraplayer.ui.usesMobileRockGrayTheme
 import dev.pascal.oneuikit.MonetTones
 import kotlinx.coroutines.delay
 import top.yukonga.miuix.kmp.icon.MiuixIcons
@@ -91,8 +92,26 @@ internal fun rememberPlayerOneUiColors(
     useOklab: Boolean = false,
     paletteIndex: Int = 0,
 ): PlayerOneUiColors {
-    val target = remember(seed, isDark, useOklab, paletteIndex) {
-        if (useOklab) {
+    val rockGray = btm.m.auraplayer.ui.LocalAuraColorStyle.current.usesMobileRockGrayTheme()
+    val target = remember(seed, isDark, useOklab, paletteIndex, rockGray) {
+        if (rockGray) {
+            val tones = btm.m.auraplayer.ui.rockGrayOneUiTones(isDark)
+            PlayerOneUiColors(
+                dark = isDark,
+                background = Color(tones.background),
+                card = Color(tones.card),
+                cardAlt = Color(tones.cardAlt),
+                text = Color(tones.text),
+                subText = Color(tones.subText),
+                divider = Color(tones.divider),
+                accent = Color(tones.accent),
+                accentDeep = Color(tones.accentDeep),
+                onAccent = Color(tones.onAccent),
+                chip = Color(tones.chip),
+                onChip = Color(tones.onChip),
+                track = Color(tones.track),
+            )
+        } else if (useOklab) {
             val scheme = btm.m.auraplayer.ui.OklabThemeEngine.generateScheme(seed, isDark, paletteIndex)
             PlayerOneUiColors(
                 dark = scheme.dark,

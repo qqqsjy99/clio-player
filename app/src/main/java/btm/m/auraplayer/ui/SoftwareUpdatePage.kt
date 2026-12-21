@@ -145,6 +145,7 @@ fun SoftwareUpdatePage(
     val updateInfo = (state as? UpdateState.Ready)?.info
     val hasUpdate = updateInfo?.versionCode?.let { it > BuildConfig.VERSION_CODE.toLong() } == true
     val useThemePrimary = LocalAuraColorStyle.current.isDynamicEnabled ||
+        LocalAuraColorStyle.current.usesMobileRockGrayTheme() ||
         LocalAppUiStyle.current != AppUiStyle.HYPER ||
         LocalAuraOklabScheme.current != null
     val downloadCoordinator = remember(updateInfo?.apkUrl) {
@@ -637,6 +638,7 @@ internal fun UpdateToolbarButton(
     }
     val colorStyle = LocalAuraColorStyle.current
     val useThemePrimary = colorStyle.isDynamicEnabled ||
+        colorStyle.usesMobileRockGrayTheme() ||
         LocalAppUiStyle.current != AppUiStyle.HYPER ||
         LocalAuraOklabScheme.current != null
     val tint = surfaceColor ?: if (primary) {

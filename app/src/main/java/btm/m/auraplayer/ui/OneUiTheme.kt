@@ -250,13 +250,23 @@ internal fun rememberOneUiPalette(
     durationMillis: Int = THEME_COLOR_TRANSITION_MS,
 ): OneUiPalette {
     val context = LocalContext.current
-    val target = remember(context, isDark, useMonet, customSeed) {
-        OneUiPalette(
-            context = context,
-            forceDark = isDark,
-            useMonet = useMonet,
-            customSeed = customSeed,
-        )
+    val rockGray = LocalAuraColorStyle.current.usesMobileRockGrayTheme()
+    val target = remember(context, isDark, useMonet, customSeed, rockGray) {
+        if (rockGray) {
+            OneUiPalette(
+                context = context,
+                forceDark = isDark,
+                useMonet = true,
+                overrideTones = rockGrayOneUiTones(isDark),
+            )
+        } else {
+            OneUiPalette(
+                context = context,
+                forceDark = isDark,
+                useMonet = useMonet,
+                customSeed = customSeed,
+            )
+        }
     }
     return rememberAnimatedOneUiPalette(target, durationMillis = durationMillis)
 }
@@ -270,6 +280,12 @@ internal fun rememberActiveOneUiPalette(): OneUiPalette {
     val colorStyle = LocalAuraColorStyle.current
     if (colorStyle.isOklab && oklabScheme != null) {
         val tones = remember(oklabScheme) { oklabScheme.toOneUiMonetTones() }
+        return remember(context, isDark, tones) {
+            OneUiPalette(context = context, forceDark = isDark, useMonet = true, overrideTones = tones)
+        }
+    }
+    if (colorStyle.usesMobileRockGrayTheme()) {
+        val tones = rockGrayOneUiTones(isDark)
         return remember(context, isDark, tones) {
             OneUiPalette(context = context, forceDark = isDark, useMonet = true, overrideTones = tones)
         }
@@ -877,8 +893,16 @@ internal fun OneUiNavigationBar(
     val density = LocalDensity.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val palette = LocalAuraOneUiPalette.current ?: remember(context, isDarkTheme) {
-        OneUiPalette(context = context, forceDark = isDarkTheme, useMonet = false)
+    val palette = LocalAuraOneUiPalette.current ?: run {
+        val rockGray = LocalAuraColorStyle.current.usesMobileRockGrayTheme()
+        remember(context, isDarkTheme, rockGray) {
+            OneUiPalette(
+                context = context,
+                forceDark = isDarkTheme,
+                useMonet = false,
+                overrideTones = if (rockGray) rockGrayOneUiTones(isDarkTheme) else null,
+            )
+        }
     }
     val tabCount = tabs.size.coerceAtLeast(1)
     val currentSelected = selectedIndex.intValue.coerceIn(0, tabCount - 1)
