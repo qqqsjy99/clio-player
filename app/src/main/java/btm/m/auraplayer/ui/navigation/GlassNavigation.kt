@@ -388,11 +388,8 @@ internal fun CustomNavigation(
                         }
                     ) {
                         if (effectiveMode != LabelMode.TEXT_ONLY || tab.iconOnly || compactAnchor) {
-                            val iconAlpha = if (effectiveMode == LabelMode.TEXT_ONLY && !tab.iconOnly && scrollMotion != null) {
-                                dockPhase(scrollMotion.progress, .25f, .65f)
-                            } else 1f
-                            val iconModifier = if (effectiveMode == LabelMode.TEXT_ONLY && !tab.iconOnly) {
-                                Modifier.graphicsLayer { alpha = iconAlpha }
+                            val iconModifier = if (effectiveMode == LabelMode.TEXT_ONLY && !tab.iconOnly && scrollMotion != null) {
+                                Modifier.graphicsLayer { alpha = dockPhase(scrollMotion.progress, .25f, .65f) }
                             } else if (effectiveMode == LabelMode.ICON_AND_TEXT && scrollMotion != null) {
                                 Modifier.graphicsLayer { translationY = 6.dp.toPx() * dockPhase(scrollMotion.progress, .14f, .72f) }
                             } else Modifier

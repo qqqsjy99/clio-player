@@ -2,6 +2,10 @@
 package btm.m.auraplayer.ui.player
 
 import btm.m.auraplayer.ui.ClioMoreHorizontalIcon
+import android.graphics.Paint as AndroidPaint
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
+import android.graphics.RuntimeShader
 import android.media.AudioManager
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -25,6 +29,8 @@ import androidx.compose.ui.*
 import androidx.compose.ui.draw.*
 import androidx.compose.ui.geometry.*
 import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.*
@@ -124,6 +130,66 @@ internal fun shouldPreparePlayerBackground(canPrepare: Boolean, prepared: Boolea
 /** Hidden expansion-chrome prewarm is only needed while the mini player is showing. */
 internal fun shouldPrewarmPlayerChrome(prepareStage: Boolean, chromeVisible: Boolean): Boolean =
     prepareStage && !chromeVisible
+
+/** 羽化封面使用离屏圆角裁剪，仅当存在非零圆角半径时启用圆角计算。 */
+internal fun shouldCutFeatheredCoverCorners(
+    topStartPx: Float,
+    topEndPx: Float,
+    bottomEndPx: Float,
+    bottomStartPx: Float,
+): Boolean = topStartPx > 0f || topEndPx > 0f || bottomEndPx > 0f || bottomStartPx > 0f
+
+private const val COVER_FEATHER_MASK_AGSL = """
+uniform float2 uSize;
+uniform float4 uRadii;
+uniform float uFeather;
+uniform float uHorizontal;
+
+half4 main(float2 fragCoord) {
+    float2 size = max(uSize, float2(1.0));
+    float2 halfSize = size * 0.5;
+    float2 p = fragCoord - halfSize;
+    float2 lr = (p.x >= 0.0) ? float2(uRadii.y, uRadii.z) : float2(uRadii.x, uRadii.w);
+    float r = (p.y >= 0.0) ? lr.y : lr.x;
+    r = clamp(r, 0.0, min(halfSize.x, halfSize.y));
+    float cornerAlpha = 1.0;
+    if (r > 0.0) {
+        float2 q = abs(p) - halfSize + r;
+        float dist = min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - r;
+        cornerAlpha = clamp(0.5 - dist, 0.0, 1.0);
+    }
+    float t = (uHorizontal > 0.5)
+        ? clamp(fragCoord.x / size.x, 0.0, 1.0)
+        : clamp(fragCoord.y / size.y, 0.0, 1.0);
+    float fadeStart = 1.0 - 0.42 * uFeather;
+    float mid1 = 1.0 - 0.28 * uFeather;
+    float mid2 = 1.0 - 0.13 * uFeather;
+    float a1 = 1.0 - 0.26 * uFeather;
+    float a2 = 1.0 - 0.76 * uFeather;
+    float endA = 1.0 - uFeather;
+    float featherAlpha = 1.0;
+    if (t > fadeStart) {
+        if (t <= mid1) {
+            featherAlpha = mix(1.0, a1, (t - fadeStart) / max(mid1 - fadeStart, 0.0001));
+        } else if (t <= mid2) {
+            featherAlpha = mix(a1, a2, (t - mid1) / max(mid2 - mid1, 0.0001));
+        } else {
+            featherAlpha = mix(a2, endA, (t - mid2) / max(1.0 - mid2, 0.0001));
+        }
+    }
+    return half4(0.0, 0.0, 0.0, half(cornerAlpha * featherAlpha));
+}
+"""
+
+private class CoverFeatherMaskPainter {
+    val shader: RuntimeShader? = runCatching { RuntimeShader(COVER_FEATHER_MASK_AGSL) }.getOrNull()
+    val paint: AndroidPaint? = shader?.let { s ->
+        AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply {
+            shader = s
+            xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN)
+        }
+    }
+}
 
 @Immutable
 internal data class PlayerSurfaceStyle(
@@ -2137,7 +2203,11 @@ private fun FullPlayerChromeAndLyricsLayer(
                 .align(Alignment.TopCenter)
                 .offset(y = handleY)
                 .size(104.dp, 28.dp)
-                .graphicsLayer { this.alpha = handleAlpha * tiledChromeAlpha }
+                .graphicsLayer {
+                    this.alpha = handleAlpha * tiledChromeAlpha
+                    // 单一实心胶囊子节点：直接调制 alpha，避免每帧分配离屏 saveLayer。
+                    compositingStrategy = CompositingStrategy.ModulateAlpha
+                }
                 .clip(RoundedCornerShape(50))
                 .semantics { contentDescription = tr("collapse_player", "收起播放器") }
                 .playerSurfaceClick(onClose),
@@ -3657,42 +3727,71 @@ internal fun Cover(uri: String, modifier: Modifier, radius: Dp, bottomRadius: Dp
     val feather = immersiveFeather.coerceIn(0f, 1f)
     val coverBackdrop = rememberMiuixBackdrop { drawContent() }
     val coverShape = RoundedCornerShape(topStart = radius, topEnd = topEndRadius, bottomStart = bottomRadius, bottomEnd = bottomEndRadius)
+    val featherMaskPainter = remember { CoverFeatherMaskPainter() }
+    val cornerClipPath = remember { Path() }
     val featherMask = if (feather > 0.001f) {
         Modifier
             .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
             .drawWithContent {
-                drawContent()
-                val fadeStart = 1f - 0.42f * feather
-                val mid1 = 1f - 0.28f * feather
-                val mid2 = 1f - 0.13f * feather
-                val endAlpha = 1f - feather
-                val stops = arrayOf(
-                    0f to Color.Black,
-                    fadeStart to Color.Black,
-                    mid1 to Color.Black.copy(alpha = 1f - 0.26f * feather),
-                    mid2 to Color.Black.copy(alpha = 1f - 0.76f * feather),
-                    1f to Color.Black.copy(alpha = endAlpha),
-                )
-                val mask = Path().apply {
-                    addRoundRect(
-                        RoundRect(
-                            0f, 0f, size.width, size.height,
-                            topLeftCornerRadius = CornerRadius(radius.toPx()),
-                            topRightCornerRadius = CornerRadius(topEndRadius.toPx()),
-                            bottomRightCornerRadius = CornerRadius(bottomEndRadius.toPx()),
-                            bottomLeftCornerRadius = CornerRadius(bottomRadius.toPx()),
-                        ),
+                val rtl = layoutDirection == LayoutDirection.Rtl
+                val tl = (if (rtl) topEndRadius else radius).toPx()
+                val tr = (if (rtl) radius else topEndRadius).toPx()
+                val br = (if (rtl) bottomRadius else bottomEndRadius).toPx()
+                val bl = (if (rtl) bottomEndRadius else bottomRadius).toPx()
+                val activeShader = featherMaskPainter.shader
+                val activePaint = featherMaskPainter.paint
+                if (activeShader != null && activePaint != null) {
+                    // 单次 AGSL DstIn 着色器同时完成四角抗锯齿圆角 SDF 裁切与 5 段羽化渐变：
+                    // 覆盖整块区域（含四角外部像素置零），既保证展开/收起/取消每一帧四角严格圆角，
+                    // 又完全无需 RenderNode outline clip 或 clipPath 软光栅掩码，消除每帧整图 Texture upload。
+                    drawContent()
+                    if (size.width > 0f && size.height > 0f) {
+                        activeShader.setFloatUniform("uSize", size.width, size.height)
+                        activeShader.setFloatUniform("uRadii", tl, tr, br, bl)
+                        activeShader.setFloatUniform("uFeather", feather)
+                        activeShader.setFloatUniform("uHorizontal", if (immersiveHorizontal) 1f else 0f)
+                        drawIntoCanvas { canvas ->
+                            canvas.nativeCanvas.drawRect(0f, 0f, size.width, size.height, activePaint)
+                        }
+                    }
+                } else {
+                    if (size.width > 0f && size.height > 0f && shouldCutFeatheredCoverCorners(tl, tr, br, bl)) {
+                        cornerClipPath.rewind()
+                        cornerClipPath.addRoundRect(
+                            RoundRect(
+                                0f, 0f, size.width, size.height,
+                                topLeftCornerRadius = CornerRadius(tl),
+                                topRightCornerRadius = CornerRadius(tr),
+                                bottomRightCornerRadius = CornerRadius(br),
+                                bottomLeftCornerRadius = CornerRadius(bl),
+                            ),
+                        )
+                        clipPath(cornerClipPath) {
+                            this@drawWithContent.drawContent()
+                        }
+                    } else {
+                        drawContent()
+                    }
+                    val fadeStart = 1f - 0.42f * feather
+                    val mid1 = 1f - 0.28f * feather
+                    val mid2 = 1f - 0.13f * feather
+                    val endAlpha = 1f - feather
+                    val stops = arrayOf(
+                        0f to Color.Black,
+                        fadeStart to Color.Black,
+                        mid1 to Color.Black.copy(alpha = 1f - 0.26f * feather),
+                        mid2 to Color.Black.copy(alpha = 1f - 0.76f * feather),
+                        1f to Color.Black.copy(alpha = endAlpha),
+                    )
+                    drawRect(
+                        brush = if (immersiveHorizontal) {
+                            Brush.horizontalGradient(*stops)
+                        } else {
+                            Brush.verticalGradient(*stops)
+                        },
+                        blendMode = BlendMode.DstIn,
                     )
                 }
-                drawPath(
-                    path = mask,
-                    brush = if (immersiveHorizontal) {
-                        Brush.horizontalGradient(*stops)
-                    } else {
-                        Brush.verticalGradient(*stops)
-                    },
-                    blendMode = BlendMode.DstIn,
-                )
             }
     } else {
         Modifier
@@ -3708,12 +3807,9 @@ internal fun Cover(uri: String, modifier: Modifier, radius: Dp, bottomRadius: Dp
     ) {
         Box(
             Modifier
-                // Keep the actual artwork clipped for every morph frame. The feather mask
-                // below is a color/blur transition and cannot be the only corner guard because
-                // its DstIn draw does not touch pixels outside the rounded path. During collapse
-                // the feather threshold and AsyncImage layer can otherwise expose one straight
-                // corner frame before the next recomposition installs the shape clip.
-                .clip(coverShape)
+                // 羽化态（feather > 0.001f）由下方 featherMask 在 Offscreen 层内通过简单
+                // RoundRect clipPath 裁剪四角；非羽化态由 AnimatedPlayerArtwork(clipToShape=true)
+                // 与各子分支裁剪，避免在 Offscreen 层外叠加 RenderNode outline clip 导致每帧整图纹理上传。
                 .then(if (adaptIrregular) Modifier.fitCoverAspectRatio(coverAspectRatio) else Modifier.fillMaxSize())
                 .then(if (onClick == null) Modifier else Modifier.playerSurfaceClick(onClick, coverShape))
                 .then(featherMask),

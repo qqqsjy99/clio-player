@@ -1805,6 +1805,9 @@ internal fun AuraBottomBar(selected: MutableIntState, model: AuraViewModel, back
             heightEnabled = true,
             heightHundredths = ((heightFactor - 1f) * 10000f).roundToInt(),
         )
+        val compactNavAnchorEnabled by remember(capsuleMotion) {
+            derivedStateOf { capsuleMotion.progress >= .88f }
+        }
         Layout(
             modifier = Modifier.offset(y = -navOffsetY).then(modifier)
                 .fillMaxWidth().height(112.dp + navInset),
@@ -1850,7 +1853,7 @@ internal fun AuraBottomBar(selected: MutableIntState, model: AuraViewModel, back
                 // 紧凑态越位回弹期间保持左侧外层稳定触控区（仅视觉轮廓弹性收放，触控位置不偏移）。
                 Box(
                     Modifier.clickable(
-                        enabled = capsuleHasMini && tabsEnabled && navExit < .01f && capsuleMotion.progress >= .88f,
+                        enabled = capsuleHasMini && tabsEnabled && navExit < .01f && compactNavAnchorEnabled,
                         interactionSource = null,
                         indication = null,
                     ) { capsuleMotion.expand() },

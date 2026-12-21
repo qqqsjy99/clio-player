@@ -78,8 +78,11 @@ class AuraApplication : Application(), SingletonImageLoader.Factory {
         qqAccountsState = MultiAccountStateCodec.migrateLegacyAccount(MultiAccountStateCodec.decode(session.readQq()), legacyQq)
         qqCookie = qqAccountsState.activeCookie
         qqAccountsState.activeAccount?.let { qqUin = it.userId.toString() }
-        session.saveQq(MultiAccountStateCodec.encode(qqAccountsState))
-        qqPrefs.edit().remove("qqUserId").remove("qqNickname").remove("qqAvatar").apply()
+        // 仅在存在旧版 QQ 账号迁移时写回 Keystore，避免每次冷启动在主线程触发 AES-GCM 加密与磁盘写入。
+        if (legacyQq != null) {
+            session.saveQq(MultiAccountStateCodec.encode(qqAccountsState))
+            qqPrefs.edit().remove("qqUserId").remove("qqNickname").remove("qqAvatar").apply()
+        }
         qq = QqMusicApi({ qqEndpoint }, { qqUin }, { qqCookie }, metadataCache = sharedMetadataCache)
         providers = btm.m.auraplayer.provider.AuraProviderRuntime(this)
         if (!BuildConfig.CLIO_CAR_EDITION) {

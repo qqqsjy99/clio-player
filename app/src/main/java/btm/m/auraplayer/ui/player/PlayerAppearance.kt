@@ -17,6 +17,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
@@ -283,6 +284,10 @@ internal fun PlayerThemeBackground(
                             rotationZ = sin(phase * .22f) * maxRotDeg
                             // Let the moving dynamic colors show through the blurred artwork.
                             alpha = if (isDark) .38f else .30f
+                            // 无跨曲叠化时仅包含单一模糊封面图层，使用 ModulateAlpha 避免每帧整屏 saveLayer。
+                            if (previousBackground == null) {
+                                compositingStrategy = CompositingStrategy.ModulateAlpha
+                            }
                         } else {
                             scaleX = if (full) 1.04f else 1.22f
                             scaleY = scaleX

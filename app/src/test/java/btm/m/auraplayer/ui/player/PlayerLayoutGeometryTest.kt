@@ -196,4 +196,14 @@ class PlayerLayoutGeometryTest {
         for (e in listOf(.001f, .12f, .34f, 1f)) assertTrue(playerMorphBackgroundVisible(e))
     }
 
+    @Test fun featheredCoverCornerCutoutOnlyDrawsWhenAnyCornerIsRounded() {
+        assertFalse(shouldCutFeatheredCoverCorners(0f, 0f, 0f, 0f))
+        assertFalse(shouldCutFeatheredCoverCorners(-1f, 0f, 0f, 0f))
+        assertTrue(shouldCutFeatheredCoverCorners(12f, 0f, 0f, 0f))
+        assertTrue(shouldCutFeatheredCoverCorners(0f, 12f, 0f, 0f))
+        assertTrue(shouldCutFeatheredCoverCorners(0f, 0f, 12f, 0f))
+        assertTrue(shouldCutFeatheredCoverCorners(0f, 0f, 0f, 12f))
+        assertTrue(shouldCutFeatheredCoverCorners(24f, 24f, 13f, 13f))
+    }
+
 }
