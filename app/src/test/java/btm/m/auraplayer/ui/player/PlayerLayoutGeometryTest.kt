@@ -206,4 +206,37 @@ class PlayerLayoutGeometryTest {
         assertTrue(shouldCutFeatheredCoverCorners(24f, 24f, 13f, 13f))
     }
 
+    @Test fun immersiveCoverCounterZoomCancelsTheFullPlayerOpeningOvershoot() {
+        val screenW = 1080f
+        val screenH = 2352f
+        for ((coverX, coverY, coverW, coverH) in listOf(
+            listOf(0f, 0f, screenW, 1600f),
+            listOf(24f, 40f, 320f, 320f),
+        )) {
+            for (position in listOf(1.003f, 1.041f, 1.089f, 1.25f, 2f)) {
+                val openScale = playerOpenOvershootScale(position)
+                val t = playerImmersiveCoverOvershootTransform(
+                    openScale, screenW, screenH, coverX, coverY, coverW, coverH,
+                )
+                assertEquals(1f / openScale, t.scale, 1e-6f)
+                val pivotLocalX = t.pivotX * coverW
+                val pivotLocalY = t.pivotY * coverH
+                for ((qx, qy) in listOf(0f to 0f, 12f to 12f, 23.8f to 23.8f,
+                        coverW * .5f to coverH * .69f, coverW to coverH)) {
+                    // Cover layer inverse zoom, then the full-player zoom around the screen center.
+                    val preX = coverX + pivotLocalX + (qx - pivotLocalX) * t.scale
+                    val preY = coverY + pivotLocalY + (qy - pivotLocalY) * t.scale
+                    val outX = screenW * .5f + openScale * (preX - screenW * .5f)
+                    val outY = screenH * .5f + openScale * (preY - screenH * .5f)
+                    assertEquals(coverX + qx, outX, .001f)
+                    assertEquals(coverY + qy, outY, .001f)
+                }
+            }
+        }
+        val idle = playerImmersiveCoverOvershootTransform(1f, screenW, screenH, 0f, 0f, screenW, 1600f)
+        assertEquals(.5f, idle.pivotX, 0f)
+        assertEquals(.5f, idle.pivotY, 0f)
+        assertEquals(1f, idle.scale, 0f)
+    }
+
 }

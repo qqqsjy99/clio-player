@@ -418,4 +418,15 @@ class PlayerExpansionMotionTest {
         assertEquals(1f, immediate.position, 0f)
         assertNull(immediate.destination)
     }
+
+    @Test fun openingOvershootZoomOnlyRaisedAfterProgressCrossesOne() {
+        for (position in listOf(-.2f, 0f, .5f, .99f, 1f)) {
+            assertEquals(1f, playerOpenOvershootScale(position), 0f)
+        }
+        val tapOvershoot = playerOpenOvershootScale(1.089f)
+        val flingOvershoot = playerOpenOvershootScale(1.25f)
+        assertTrue(tapOvershoot > 1f && tapOvershoot < 1f + PlayerOpenOvershootZoom)
+        assertTrue(flingOvershoot > tapOvershoot && flingOvershoot < 1f + PlayerOpenOvershootZoom)
+        assertEquals(1f + PlayerOpenOvershootZoom * .875f, playerOpenOvershootScale(10f), .0001f)
+    }
 }
