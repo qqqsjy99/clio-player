@@ -109,7 +109,8 @@ class HyperCeilerBrandView(context: Context) : FrameLayout(context) {
     }
 
     init {
-        alpha = .85f
+        wordmark.alpha = .85f
+        version.alpha = .85f
         clipChildren = false
         clipToPadding = false
         content.clipChildren = false
@@ -128,7 +129,6 @@ class HyperCeilerBrandView(context: Context) : FrameLayout(context) {
         onVersionClick: () -> Unit = {},
     ) {
         enableRootBlur()
-        logo.setImageResource(R.drawable.ic_clio_logo)
         logo.layoutParams = LinearLayout.LayoutParams(logoSize, logoSize)
         logo.setOnClickListener { onLogoClick() }
         val textHeight = (textWidth * 105f / 623f).toInt()

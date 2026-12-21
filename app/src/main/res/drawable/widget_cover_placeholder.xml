@@ -6,8 +6,6 @@
             <corners android:radius="@dimen/widget_inner_radius" />
         </shape>
     </item>
-    <!-- 必须用 <item android:drawable>：ic_clio_logo 是 vector，
-         包在 <bitmap> 里会在 RemoteViews inflate 时抛异常，桌面显示「载入窗口小部件时出现问题」。 -->
     <item
         android:width="32dp"
         android:height="32dp"

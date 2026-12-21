@@ -7,7 +7,6 @@ import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PorterDuff
-import android.graphics.PorterDuffColorFilter
 import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
@@ -44,7 +43,6 @@ internal data class WidgetThemeColors(
     val secondaryIconColor: Int,
     val queueCardBgColor: Int,
     val placeholderBgColor: Int,
-    val placeholderIconColor: Int,
     val coverCornerDp: Float,
     val isDarkSurface: Boolean,
 )
@@ -92,7 +90,6 @@ internal object WidgetThemeEngine {
         secondaryIconColor = 0xF2FFFFFF.toInt(),
         queueCardBgColor = 0x1FFFFFFF.toInt(),
         placeholderBgColor = 0x33FFFFFF.toInt(),
-        placeholderIconColor = 0xCCFFFFFF.toInt(),
         coverCornerDp = 12f,
         isDarkSurface = true,
     )
@@ -164,7 +161,6 @@ internal object WidgetThemeEngine {
                         secondaryIconColor = oklabScheme.onSecondaryContainer.toArgb(),
                         queueCardBgColor = queueBg,
                         placeholderBgColor = oklabScheme.surfaceContainerHighest.toArgb(),
-                        placeholderIconColor = oklabScheme.onSurfaceVariant.toArgb(),
                         coverCornerDp = 12f,
                         isDarkSurface = effectiveDark,
                     )
@@ -192,7 +188,6 @@ internal object WidgetThemeEngine {
                         secondaryIconColor = scheme.onSecondaryContainer,
                         queueCardBgColor = queueBg,
                         placeholderBgColor = scheme.surfaceContainerHighest,
-                        placeholderIconColor = scheme.onSurfaceVariant,
                         coverCornerDp = 12f,
                         isDarkSurface = effectiveDark,
                     )
@@ -213,7 +208,6 @@ internal object WidgetThemeEngine {
                     secondaryIconColor = monet.text,
                     queueCardBgColor = monet.card,
                     placeholderBgColor = monet.cardAlt,
-                    placeholderIconColor = monet.subText,
                     coverCornerDp = 12f,
                     isDarkSurface = effectiveDark,
                 )
@@ -239,7 +233,6 @@ internal object WidgetThemeEngine {
                     secondaryIconColor = fg,
                     queueCardBgColor = withAlpha(cardBase, cardAlpha + 0.14f),
                     placeholderBgColor = oklabAmbient?.surface?.toArgb() ?: palette.a2.tone(if (effectiveDark) 24 else 88),
-                    placeholderIconColor = withAlpha(fg, 0.72f),
                     coverCornerDp = 12f,
                     isDarkSurface = effectiveDark,
                 )
@@ -267,7 +260,6 @@ internal object WidgetThemeEngine {
                     secondaryIconColor = fg,
                     queueCardBgColor = withAlpha(fg, if (effectiveDark) 0.13f else 0.08f),
                     placeholderBgColor = oklabAmbient?.surface?.toArgb() ?: palette.a2.tone(if (effectiveDark) 24 else 88),
-                    placeholderIconColor = withAlpha(fg, 0.72f),
                     coverCornerDp = 12f,
                     isDarkSurface = effectiveDark,
                 )
@@ -461,7 +453,6 @@ internal object WidgetThemeEngine {
         heightPx: Int = widthPx,
         cornerRadiusPx: Float,
         placeholderBg: Int,
-        placeholderIconColor: Int,
         brandDrawable: Drawable?,
     ): Bitmap {
         val w = widthPx.coerceAtLeast(24)
@@ -485,10 +476,8 @@ internal object WidgetThemeEngine {
                 val iconSize = (min(w, h) * 0.42f).roundToInt().coerceAtLeast(12)
                 val left = (w - iconSize) / 2
                 val top = (h - iconSize) / 2
-                val copy = brandDrawable.mutate()
-                copy.colorFilter = PorterDuffColorFilter(placeholderIconColor, PorterDuff.Mode.SRC_IN)
-                copy.setBounds(left, top, left + iconSize, top + iconSize)
-                copy.draw(canvas)
+                brandDrawable.setBounds(left, top, left + iconSize, top + iconSize)
+                brandDrawable.draw(canvas)
             }
         }
         canvas.restore()

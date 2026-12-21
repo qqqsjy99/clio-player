@@ -235,7 +235,7 @@ internal object WidgetUpdateCoordinator {
             emptyList()
         }
 
-        val brandDrawable = ContextCompat.getDrawable(context, R.drawable.ic_clio)
+        val brandDrawable = ContextCompat.getDrawable(context, R.drawable.ic_clio_logo)
 
         if (activePlayerGroups.isNotEmpty()) {
             val tierViewsCache = HashMap<WidgetLayoutTier, RemoteViews>()
@@ -601,7 +601,6 @@ internal object WidgetUpdateCoordinator {
                 heightPx = 180,
                 cornerRadiusPx = colors.coverCornerDp * (180f / 56f),
                 placeholderBg = colors.placeholderBgColor,
-                placeholderIconColor = colors.placeholderIconColor,
                 brandDrawable = brandDrawable,
             )
             WidgetLayoutTier.SIZE_4X1 -> WidgetThemeEngine.renderRoundedCoverBitmap(
@@ -610,7 +609,6 @@ internal object WidgetUpdateCoordinator {
                 heightPx = 132,
                 cornerRadiusPx = colors.coverCornerDp * (132f / 52f),
                 placeholderBg = colors.placeholderBgColor,
-                placeholderIconColor = colors.placeholderIconColor,
                 brandDrawable = brandDrawable,
             )
             WidgetLayoutTier.SIZE_4X2 -> WidgetThemeEngine.renderRoundedCoverBitmap(
@@ -619,7 +617,6 @@ internal object WidgetUpdateCoordinator {
                 heightPx = 224,
                 cornerRadiusPx = colors.coverCornerDp * (224f / 112f),
                 placeholderBg = colors.placeholderBgColor,
-                placeholderIconColor = colors.placeholderIconColor,
                 brandDrawable = brandDrawable,
             )
             WidgetLayoutTier.SIZE_4X3 -> WidgetThemeEngine.renderRoundedCoverBitmap(
@@ -628,7 +625,6 @@ internal object WidgetUpdateCoordinator {
                 heightPx = 176,
                 cornerRadiusPx = colors.coverCornerDp * (176f / 80f),
                 placeholderBg = colors.placeholderBgColor,
-                placeholderIconColor = colors.placeholderIconColor,
                 brandDrawable = brandDrawable,
             )
             WidgetLayoutTier.SIZE_4X4 -> WidgetThemeEngine.renderRoundedCoverBitmap(
@@ -637,7 +633,6 @@ internal object WidgetUpdateCoordinator {
                 heightPx = 192,
                 cornerRadiusPx = colors.coverCornerDp * (192f / 88f),
                 placeholderBg = colors.placeholderBgColor,
-                placeholderIconColor = colors.placeholderIconColor,
                 brandDrawable = brandDrawable,
             )
         }
@@ -773,7 +768,6 @@ internal object WidgetUpdateCoordinator {
             heightPx = 252,
             cornerRadiusPx = colors.coverCornerDp * (360f / 312f),
             placeholderBg = colors.placeholderBgColor,
-            placeholderIconColor = colors.placeholderIconColor,
             brandDrawable = brandDrawable,
         )
         views.setImageViewBitmap(R.id.widget_cover, coverBitmap)
@@ -908,7 +902,6 @@ internal object WidgetUpdateCoordinator {
             heightPx = 96,
             cornerRadiusPx = 18f,
             placeholderBg = colors.placeholderBgColor,
-            placeholderIconColor = colors.placeholderIconColor,
             brandDrawable = brandDrawable,
         )
         views.setImageViewBitmap(coverId, coverBitmap)
