@@ -53,6 +53,13 @@ internal fun playerDragOpens(
 internal fun playerOvershoot(distance: Float): Float =
     .875f * (1f - exp(-distance.coerceAtLeast(0f) / .048f))
 
+/** Peak zoom of the full player layer while an opening spring overshoots past progress 1. */
+internal const val PlayerOpenOvershootZoom = .026f
+
+/** Uniform zoom the full player layer draws with while the opening spring overshoots. */
+internal fun playerOpenOvershootScale(position: Float): Float =
+    1f + PlayerOpenOvershootZoom * playerOvershoot(position - 1f)
+
 private const val SwipeDamping = .61f
 private const val SwipeStiffness = 255f
 private const val SwipeVisibilityThreshold = .0005f

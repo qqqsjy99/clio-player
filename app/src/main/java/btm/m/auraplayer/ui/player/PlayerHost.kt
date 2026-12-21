@@ -250,6 +250,11 @@ internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, song: Song?,
     }
     val scope = rememberCoroutineScope()
     val expansion = remember(scope) { PlayerExpansionMotion(scope, open) }
+    // Draw-phase only: the opening overshoot zoom is applied to the full player layer and
+    // canceled for the full-bleed immersive cover so its display-corner rounding stays put.
+    val overshootScale = remember(expansion) {
+        derivedStateOf { playerOpenOvershootScale(expansion.position) }
+    }
     var lyricsOpen by rememberSaveable { mutableStateOf(false) }
     var queueOpen by rememberSaveable { mutableStateOf(false) }
     val compactOpen = lyricsOpen || queueOpen
@@ -276,11 +281,11 @@ internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, song: Song?,
     val onExpandStable = remember { { currentOnOpenChange.value(true) } }
     val onCloseStable = remember { { currentOnOpenChange.value(false) } }
     val onLyricMenuExpandedStable = remember { { expanded: Boolean -> lyricMenuOpen = expanded } }
-    val fullPlayerModifier = remember(expansion) {
+    val fullPlayerModifier = remember(expansion, overshootScale) {
         Modifier.drawWithContent {
-            val rebound = playerOvershoot(expansion.position - 1f)
-            if (rebound == 0f) drawContent()
-            else withTransform({ scale(1f + .026f * rebound, 1f + .026f * rebound, center) }) {
+            val zoom = overshootScale.value
+            if (zoom <= 1f) drawContent()
+            else withTransform({ scale(zoom, zoom, center) }) {
                 this@drawWithContent.drawContent()
             }
         }
@@ -871,7 +876,7 @@ internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, song: Song?,
                         oklabPaletteIndex = colorStyle.palette,
                         seed = coverSeed)
                     CompositionLocalProvider(LocalPlayerSurfaceStyle provides surfaceStyle) {
-                    FullPlayer(model, lyricProgress.value, expansion = morphProgress, miniColor = miniColor, miniTrackMotion = miniTrackMotion,
+                    FullPlayer(model, lyricProgress.value, expansion = morphProgress, overshootScale = overshootScale, miniColor = miniColor, miniTrackMotion = miniTrackMotion,
                         modifier = fullPlayerModifier,
                         miniTrackPreview = miniTrackPreview.takeIf { e == 0f },
                         miniWidth = miniWidth, miniHeight = miniHeight,
@@ -990,7 +995,7 @@ private fun PlayerMorphContent(progress: State<Float>, content: @Composable (Flo
 }
 
 @Composable
-private fun FullPlayer(model: AuraViewModel, progress: Float, expansion: State<Float>, modifier: Modifier,
+private fun FullPlayer(model: AuraViewModel, progress: Float, expansion: State<Float>, overshootScale: State<Float>, modifier: Modifier,
                        appearance: NowPlayingConfig, active: Boolean, controlsUnobscured: Boolean,
                        landscapeDock: Boolean,
                        spatialTilt: State<Offset>,
@@ -1132,6 +1137,7 @@ private fun FullPlayer(model: AuraViewModel, progress: Float, expansion: State<F
             appearance = appearance,
             p = p,
             expansion = expansion,
+            overshootScale = overshootScale,
             controlsVisibility = controlsVisibility,
             effectiveLeftInset = effectiveLeftInset,
             effectiveStatus = effectiveStatus,
@@ -1316,6 +1322,7 @@ private class FullPlayerMetrics(
     val smallX: Dp,
     val p: Float,
     private val expansion: State<Float>,
+    val overshootScale: State<Float>,
     val controlsVisibility: Float,
     val effectiveLeftInset: Dp,
     val effectiveStatus: Dp,
@@ -1397,6 +1404,7 @@ private fun rememberFullPlayerMetrics(
     appearance: NowPlayingConfig,
     p: Float,
     expansion: State<Float>,
+    overshootScale: State<Float>,
     controlsVisibility: Float,
     effectiveLeftInset: Dp,
     effectiveStatus: Dp,
@@ -1648,6 +1656,7 @@ private fun rememberFullPlayerMetrics(
         smallX = smallX,
         p = p,
         expansion = expansion,
+        overshootScale = overshootScale,
         controlsVisibility = controlsVisibility,
         effectiveLeftInset = effectiveLeftInset,
         effectiveStatus = effectiveStatus,
@@ -1911,6 +1920,18 @@ private fun FullPlayerImmersiveArtworkMorph(
                     val motion = if (m.e == 0f) m.miniTrackMotion.value else 0f
                     translationX = motion * MiniTrackTravel.toPx()
                     this.alpha = (1f - miniTrackIncomingAlpha(motion)) * (1f - m.coverflowReveal) * m.shareChromeAlpha
+                    val overshoot = playerImmersiveCoverOvershootTransform(
+                        openScale = m.overshootScale.value,
+                        screenWidth = m.w.toPx(),
+                        screenHeight = m.h.toPx(),
+                        coverX = immCurX.toPx(),
+                        coverY = immCurY.toPx(),
+                        coverWidth = immCurW.toPx(),
+                        coverHeight = immCurH.toPx(),
+                    )
+                    transformOrigin = TransformOrigin(overshoot.pivotX, overshoot.pivotY)
+                    scaleX = overshoot.scale
+                    scaleY = overshoot.scale
                 }
                 .then(if (m.shareChromeBlur > 0.dp) Modifier.blur(m.shareChromeBlur, BlurredEdgeTreatment.Unbounded) else Modifier)
                 .playerTrackSwipe(appearance.swipeTracks && active && m.p < .01f && !m.coverflowActive, model::next, model::previous),

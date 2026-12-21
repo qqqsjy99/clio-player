@@ -39,6 +39,33 @@ internal fun playerMorphCornerRadius(expansion: Float, miniRadius: Dp, screenRad
     return miniRadius * (1f - progress) + screenRadius * progress
 }
 
+/**
+ * Layer transform (pivot as fractions of the cover layer, reciprocal zoom) that cancels the full
+ * player's opening-overshoot zoom for the full-bleed immersive cover. The cover's rounded corners
+ * are authored to sit on the display corners in screen space; without this cancelation the zoom
+ * pushes them off-screen and the corners flash square for the whole overshoot.
+ */
+internal data class CoverOvershootTransform(val pivotX: Float, val pivotY: Float, val scale: Float)
+
+internal fun playerImmersiveCoverOvershootTransform(
+    openScale: Float,
+    screenWidth: Float,
+    screenHeight: Float,
+    coverX: Float,
+    coverY: Float,
+    coverWidth: Float,
+    coverHeight: Float,
+): CoverOvershootTransform {
+    if (openScale <= 1f || coverWidth <= 0f || coverHeight <= 0f) {
+        return CoverOvershootTransform(.5f, .5f, 1f)
+    }
+    return CoverOvershootTransform(
+        pivotX = (screenWidth * .5f - coverX) / coverWidth,
+        pivotY = (screenHeight * .5f - coverY) / coverHeight,
+        scale = 1f / openScale,
+    )
+}
+
 internal data class FullscreenPlayerCard(val left: Dp, val top: Dp, val width: Dp, val height: Dp)
 
 /** Landscape 4:3, bottom-centered, with a readable cover area above and bounded tablet width. */
