@@ -3708,6 +3708,12 @@ internal fun Cover(uri: String, modifier: Modifier, radius: Dp, bottomRadius: Dp
     ) {
         Box(
             Modifier
+                // Keep the actual artwork clipped for every morph frame. The feather mask
+                // below is a color/blur transition and cannot be the only corner guard because
+                // its DstIn draw does not touch pixels outside the rounded path. During collapse
+                // the feather threshold and AsyncImage layer can otherwise expose one straight
+                // corner frame before the next recomposition installs the shape clip.
+                .clip(coverShape)
                 .then(if (adaptIrregular) Modifier.fitCoverAspectRatio(coverAspectRatio) else Modifier.fillMaxSize())
                 .then(if (onClick == null) Modifier else Modifier.playerSurfaceClick(onClick, coverShape))
                 .then(featherMask),
