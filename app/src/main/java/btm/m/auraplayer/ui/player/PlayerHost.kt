@@ -342,8 +342,8 @@ internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, song: Song?,
     LaunchedEffect(open) {
         if (shouldSettleForOpenChange(open, expansion.position, expansion.destination)) {
             val spec: AnimationSpec<Float> = if (open && !BuildConfig.CLIO_CAR_EDITION) {
-                // 手机版展开去掉弹性过冲，平滑到位；收起仍保留原有弹性回弹。
-                playerOpenSpring()
+                // 手机版展开沿用原 spring 速度参数，仅在首次到达目标时停住、去掉弹性过冲与回弹；收起保持原样。
+                playerOpenSpring(.88f, 300f)
             } else {
                 spring(.88f, 300f, visibilityThreshold = .0005f)
             }
@@ -452,7 +452,7 @@ internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, song: Song?,
                     scope.launch { lyricProgress.animateTo(1f, spring(.88f, 320f)) }
                 } else if (restoreOpenOnCancel) {
                     val restoreSpec: AnimationSpec<Float> =
-                        if (BuildConfig.CLIO_CAR_EDITION) spring(.88f, 320f) else playerOpenSpring()
+                        if (BuildConfig.CLIO_CAR_EDITION) spring(.88f, 320f) else playerOpenSpring(.88f, 320f)
                     expansion.settle(true, restoreSpec) {
                         onOpenChange(true)
                     }

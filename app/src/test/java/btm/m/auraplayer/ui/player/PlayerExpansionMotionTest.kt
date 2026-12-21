@@ -1,5 +1,6 @@
 package btm.m.auraplayer.ui.player
 
+import androidx.compose.animation.core.FloatSpringSpec
 import androidx.compose.animation.core.spring
 import androidx.compose.runtime.MonotonicFrameClock
 import androidx.compose.ui.MotionDurationScale
@@ -420,35 +421,54 @@ class PlayerExpansionMotionTest {
         assertNull(immediate.destination)
     }
 
-    @Test fun craftOpenSpringLandsMonotonicallyWithoutOvershootOrRebound() {
-        val spec = playerOpenSpring()
-        for (start in listOf(0f, .06f, .2f, .5f, .9f, .99f)) {
-            for (velocity in listOf(-3.4f, -1f, 0f, 1.4f, 3.4f)) {
-                val durationNanos = spec.getDurationNanos(start, 1f, velocity)
-                assertTrue(durationNanos > 0L)
-                var previous = spec.getValueFromNanos(0L, start, 1f, velocity)
-                assertEquals(start, previous, .0001f)
-                val maxMonotonic = sqrt(300.0).toFloat() * (1f - start) * .999f
-                val expectedVelocity = if (velocity > 0f && velocity > maxMonotonic) maxMonotonic else velocity
-                assertEquals(expectedVelocity,
-                    spec.getVelocityFromNanos(0L, start, 1f, velocity), .01f)
-                var atEnd = previous
-                for (ms in 1L..(durationNanos / 1_000_000L + 30L)) {
-                    val value = spec.getValueFromNanos(ms * 1_000_000L, start, 1f, velocity)
-                    assertTrue("open must never overshoot past 1 (start=$start v=$velocity ms=$ms value=$value)",
-                        value <= 1f + .0001f)
-                    if (velocity >= 0f) {
-                        assertTrue("craft opening must approach monotonically (start=$start v=$velocity ms=$ms $previous->$value)",
-                            value >= previous - .0001f)
+    @Test fun craftOpenSpringKeepsOriginalCurveAndVelocityButStopsAtFirstArrival() {
+        for ((damping, stiffness) in listOf(.61f to 255f, .88f to 300f, .88f to 320f)) {
+            val spec = playerOpenSpring(damping, stiffness)
+            val baseline = FloatSpringSpec(damping, stiffness, .0005f)
+            for (start in listOf(0f, .06f, .2f, .5f, .9f, .99f)) {
+                for (velocity in listOf(-3.4f, -1f, 0f, 1.4f, 3.4f)) {
+                    val durationNanos = spec.getDurationNanos(start, 1f, velocity)
+                    assertTrue(durationNanos > 0L)
+                    var previous = spec.getValueFromNanos(0L, start, 1f, velocity)
+                    assertEquals(start, previous, .0001f)
+                    // The release velocity is handed to the original spring unchanged (no clamp).
+                    assertEquals(velocity, spec.getVelocityFromNanos(0L, start, 1f, velocity), .01f)
+                    var arrivedAt = -1L
+                    val baselineDurationMs = baseline.getDurationNanos(start, 1f, velocity) / 1_000_000L
+                    for (ms in 1L..(baselineDurationMs + 30L)) {
+                        val t = ms * 1_000_000L
+                        val value = spec.getValueFromNanos(t, start, 1f, velocity)
+                        assertTrue("open must never overshoot past 1 (start=$start v=$velocity ms=$ms value=$value)",
+                            value <= 1f + .0001f)
+                        if (t < durationNanos) {
+                            // Identical to the original spring before arrival: same speed and responsiveness.
+                            assertEquals(baseline.getValueFromNanos(t, start, 1f, velocity), value, .0001f)
+                            if (velocity >= 0f) {
+                                assertTrue("craft opening must approach monotonically (start=$start v=$velocity ms=$ms $previous->$value)",
+                                    value >= previous - .0001f)
+                            }
+                        } else {
+                            assertEquals(1f, value, 0f)
+                            assertEquals(0f, spec.getVelocityFromNanos(t, start, 1f, velocity), 0f)
+                            if (arrivedAt < 0) arrivedAt = ms
+                        }
+                        previous = value
                     }
-                    previous = value
-                    atEnd = value
+                    assertTrue(arrivedAt > 0)
+                    // Stops on the first crossing of the original spring: same arrival time, no rebound.
+                    assertEquals(arrivedAt, durationNanos / 1_000_000L)
+                    assertTrue(baseline.getValueFromNanos(durationNanos, start, 1f, velocity) >= 1f - .0005f)
+                    if (durationNanos > 1_000_000L) {
+                        assertTrue(baseline.getValueFromNanos(durationNanos - 1_000_000L, start, 1f, velocity) < 1f)
+                    }
+                    val baselineDuration = baseline.getDurationNanos(start, 1f, velocity)
+                    assertTrue("arrival must not outlast baseline (start=$start v=$velocity)",
+                        durationNanos <= baselineDuration)
                 }
-                assertEquals(1f, atEnd, .001f)
             }
         }
-        // Ordinary release keeps its hand-off velocity; only a hard shove near the target is bounded.
-        assertEquals(3.4f, spec.getVelocityFromNanos(0L, .06f, 1f, 3.4f), .01f)
+        // A hard flick right before the target keeps its full hand-off velocity instead of being clipped.
+        assertEquals(3.4f, playerOpenSpring().getVelocityFromNanos(0L, .9f, 1f, 3.4f), .01f)
     }
 
     @Test fun craftDragOpenNeverCrossesOneWhileCarOpeningKeepsItsElasticOvershoot() {

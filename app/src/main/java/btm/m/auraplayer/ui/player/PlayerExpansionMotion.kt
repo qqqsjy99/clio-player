@@ -23,11 +23,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlin.coroutines.coroutineContext
 import kotlin.math.PI
-import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.ceil
 import kotlin.math.exp
-import kotlin.math.sign
 import kotlin.math.sqrt
 
 internal fun playerDragProgress(progress: Float, deltaY: Float, travel: Float): Float =
@@ -65,7 +63,6 @@ internal fun playerOpenOvershootScale(position: Float): Float =
 
 private const val SwipeDamping = .61f
 private const val SwipeStiffness = 255f
-private const val OpenStiffness = 300f
 private const val SwipeVisibilityThreshold = .0005f
 private const val NanosPerMillisecond = 1_000_000L
 
@@ -83,62 +80,67 @@ internal fun playerSwipeSpring(): FloatAnimationSpec =
     FloatSpringSpec(SwipeDamping, SwipeStiffness, SwipeVisibilityThreshold)
 
 /**
- * Phone (craft) opening settle. Critically damped so a released pull-up lands on the full player
- * monotonically, without elastic overshoot or rebound. Release velocity is kept for a smooth
- * hand-off from the gesture, but is bounded when it would carry an already-nearly-open player
- * past the target, since a critically damped spring can still cross when shoved hard.
- * The car edition keeps [playerSwipeSpring].
+ * Phone (craft) opening settle. Keeps the original opening spring curve and its release velocity
+ * exactly as-is until the first arrival at the target, then holds the target instead of crossing
+ * it and rebounding. So the hand-off speed, responsiveness and settle timing match the original
+ * spring, with the elastic overshoot removed at the very end only. The car edition keeps the raw
+ * spring (with its overshoot) via [playerSwipeSpring] and `spring(.88f, ...)`.
  */
-internal fun playerOpenSpring(): FloatAnimationSpec =
-    PlayerOpenSpringSpec(OpenStiffness, SwipeVisibilityThreshold)
+internal fun playerOpenSpring(
+    dampingRatio: Float = SwipeDamping,
+    stiffness: Float = SwipeStiffness,
+): FloatAnimationSpec {
+    val spring = FloatSpringSpec(dampingRatio, stiffness, SwipeVisibilityThreshold)
+    val naturalFrequency = sqrt(stiffness.toDouble())
+    val decay = dampingRatio * naturalFrequency
+    val oscillationSq = stiffness - decay * decay
+    if (oscillationSq <= 0.0) return spring
+    val oscillation = sqrt(oscillationSq)
+    return object : FloatAnimationSpec {
+        private fun joinNanos(initialValue: Float, targetValue: Float, initialVelocity: Float): Long {
+            val displacement = initialValue - targetValue
+            if (displacement >= 0f) return 0L
+            // First crossing of targetValue for the original underdamped spring (Compose samples ms).
+            val sinCoeff = (initialVelocity + decay * displacement) / oscillation
+            val phase = atan2(sinCoeff, displacement.toDouble())
+            val turns = ceil((-phase - PI / 2) / PI)
+            val crossing = (phase + PI / 2 + turns * PI) / oscillation
+            val join = ceil(crossing * 1000).toLong().coerceAtLeast(0L) * NanosPerMillisecond
+            // Never outlast the original spring's own duration estimate (it can be a millisecond or
+            // two earlier when the release is already within the visibility threshold).
+            return minOf(join, spring.getDurationNanos(initialValue, targetValue, initialVelocity))
+        }
 
-private class PlayerOpenSpringSpec(
-    private val stiffness: Float,
-    private val visibilityThreshold: Float,
-) : FloatAnimationSpec {
-    private val spring = FloatSpringSpec(1f, stiffness, visibilityThreshold)
-    private val maxSpeedPerDistance = sqrt(stiffness.toDouble()).toFloat() * .999f
+        override fun getValueFromNanos(
+            playTimeNanos: Long,
+            initialValue: Float,
+            targetValue: Float,
+            initialVelocity: Float,
+        ): Float {
+            val join = joinNanos(initialValue, targetValue, initialVelocity)
+            return if (playTimeNanos < join) {
+                spring.getValueFromNanos(playTimeNanos, initialValue, targetValue, initialVelocity)
+            } else {
+                targetValue
+            }
+        }
 
-    private fun velocityFor(initialValue: Float, targetValue: Float, initialVelocity: Float): Float {
-        val distance = targetValue - initialValue
-        if (distance == 0f) return 0f
-        val direction = sign(distance)
-        // Critical damping without overshoot requires the toward-target speed <= w * distance.
-        val maxMonotonic = maxSpeedPerDistance * abs(distance)
-        val toward = initialVelocity * direction
-        return if (toward > maxMonotonic) direction * maxMonotonic else initialVelocity
-    }
+        override fun getVelocityFromNanos(
+            playTimeNanos: Long,
+            initialValue: Float,
+            targetValue: Float,
+            initialVelocity: Float,
+        ): Float {
+            val join = joinNanos(initialValue, targetValue, initialVelocity)
+            return if (playTimeNanos < join) {
+                spring.getVelocityFromNanos(playTimeNanos, initialValue, targetValue, initialVelocity)
+            } else {
+                0f
+            }
+        }
 
-    private fun specFor(velocity: Float, requestedVelocity: Float): FloatAnimationSpec =
-        if (velocity == requestedVelocity) spring else FloatSpringSpec(1f, stiffness, visibilityThreshold)
-
-    override fun getValueFromNanos(
-        playTimeNanos: Long,
-        initialValue: Float,
-        targetValue: Float,
-        initialVelocity: Float,
-    ): Float {
-        val velocity = velocityFor(initialValue, targetValue, initialVelocity)
-        return specFor(velocity, initialVelocity).getValueFromNanos(
-            playTimeNanos, initialValue, targetValue, velocity,
-        )
-    }
-
-    override fun getVelocityFromNanos(
-        playTimeNanos: Long,
-        initialValue: Float,
-        targetValue: Float,
-        initialVelocity: Float,
-    ): Float {
-        val velocity = velocityFor(initialValue, targetValue, initialVelocity)
-        return specFor(velocity, initialVelocity).getVelocityFromNanos(
-            playTimeNanos, initialValue, targetValue, velocity,
-        )
-    }
-
-    override fun getDurationNanos(initialValue: Float, targetValue: Float, initialVelocity: Float): Long {
-        val velocity = velocityFor(initialValue, targetValue, initialVelocity)
-        return specFor(velocity, initialVelocity).getDurationNanos(initialValue, targetValue, velocity)
+        override fun getDurationNanos(initialValue: Float, targetValue: Float, initialVelocity: Float): Long =
+            joinNanos(initialValue, targetValue, initialVelocity)
     }
 }
 
