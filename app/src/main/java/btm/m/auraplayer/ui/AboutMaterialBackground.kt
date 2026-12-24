@@ -20,8 +20,36 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
+import btm.m.auraplayer.BuildConfig
 import kotlinx.coroutines.isActive
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+
+/**
+ * 判断关于页动态背景是否走动态取色色板。
+ *
+ * 手机版关于页固定使用白灰 / 深岩灰中性光影色板，避免跟随壁纸或默认色产生粉紫/彩色偏色；
+ * 车机版保持既有行为不变。
+ */
+internal fun shouldUseMonetAboutPalette(
+    monetEnabled: Boolean,
+    carEdition: Boolean = BuildConfig.CLIO_CAR_EDITION,
+): Boolean = carEdition && monetEnabled
+
+/**
+ * 解析关于页静态光影色板（4 个光斑的 RGBA 浮点数组）。
+ *
+ * - 手机版浅色：纯净白、亮雾白、浅银灰、微岩灰中性层次，兼顾通透白灰基调与肉眼可感知的流动光影；
+ * - 手机版深色：深岩灰、石墨灰、曜石灰与微亮银灰光影层次，彻底去除粉紫蓝彩度；
+ * - 车机版：沿用既有色板，不影响车机端视觉。
+ */
+internal fun resolveAboutStaticPalette(
+    dark: Boolean,
+    carEdition: Boolean = BuildConfig.CLIO_CAR_EDITION,
+): FloatArray = if (carEdition) {
+    if (dark) ABOUT_CAR_DARK_COLORS else ABOUT_CAR_LIGHT_COLORS
+} else {
+    if (dark) ABOUT_PHONE_DARK_COLORS else ABOUT_PHONE_LIGHT_COLORS
+}
 
 @Composable
 internal fun AboutMaterialBackground(modifier: Modifier = Modifier, monetEnabled: Boolean = false) {
@@ -31,7 +59,7 @@ internal fun AboutMaterialBackground(modifier: Modifier = Modifier, monetEnabled
         return
     }
     val dark = scheme.surface.luminance() < .5f
-    val colors = if (monetEnabled) {
+    val colors = if (shouldUseMonetAboutPalette(monetEnabled)) {
         // Use the resolved theme so wallpaper, presets, custom and monochrome colors
         // all follow the same palette and light/dark mode as the rest of the app.
         val targets = listOf(
@@ -54,7 +82,7 @@ internal fun AboutMaterialBackground(modifier: Modifier = Modifier, monetEnabled
             }
         }
     } else {
-        if (dark) ABOUT_DARK_COLORS else ABOUT_LIGHT_COLORS
+        resolveAboutStaticPalette(dark)
     }
     val shader = remember { RuntimeShader(ABOUT_BACKGROUND_SHADER) }
     val paint = remember { Paint(Paint.ANTI_ALIAS_FLAG).apply { this.shader = shader } }
@@ -84,12 +112,30 @@ internal fun AboutMaterialBackground(modifier: Modifier = Modifier, monetEnabled
     }
 }
 
-private val ABOUT_POINTS = floatArrayOf(.8f, .2f, 1f, .8f, .9f, 1f, .2f, .9f, 1f, .2f, .2f, 1f)
-private val ABOUT_LIGHT_COLORS = floatArrayOf(
+internal val ABOUT_POINTS = floatArrayOf(.8f, .2f, 1f, .8f, .9f, 1f, .2f, .9f, 1f, .2f, .2f, 1f)
+
+// 手机版浅色白灰光影色板：右下微岩灰、右上纯净白、左上浅银灰、左下亮雾白（对角明暗交错，无彩度偏色）
+internal val ABOUT_PHONE_LIGHT_COLORS = floatArrayOf(
+    .69f, .695f, .70f, 1f,
+    .97f, .972f, .975f, 1f,
+    .75f, .754f, .758f, 1f,
+    .89f, .892f, .895f, 1f,
+)
+
+// 手机版深色岩灰光影色板：右下深岩灰、右上微亮银灰、左上石墨灰、左下曜石灰
+internal val ABOUT_PHONE_DARK_COLORS = floatArrayOf(
+    .14f, .144f, .148f, .5f,
+    .38f, .385f, .392f, .5f,
+    .24f, .244f, .250f, .5f,
+    .09f, .093f, .096f, .5f,
+)
+
+// 车机版保留既有默认色板，避免影响车机端视觉
+private val ABOUT_CAR_LIGHT_COLORS = floatArrayOf(
     .58f, .74f, 1f, 1f, 1f, .9f, .93f, 1f,
     .74f, .76f, 1f, 1f, .97f, .77f, .84f, 1f,
 )
-private val ABOUT_DARK_COLORS = floatArrayOf(
+private val ABOUT_CAR_DARK_COLORS = floatArrayOf(
     .07f, .15f, .79f, .5f, .62f, .21f, .67f, .5f,
     .06f, .25f, .84f, .5f, 0f, .2f, .78f, .5f,
 )
