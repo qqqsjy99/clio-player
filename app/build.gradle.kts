@@ -206,9 +206,19 @@ android {
         }
     }
     sourceSets {
+        // 手机版专属品牌图标与桌面图标资源，避免影响车机版 (car) 的既有图标资源。
+        named("debug") {
+            res.directories.add("src/phone/res")
+        }
+        named("release") {
+            res.directories.add("src/phone/res")
+        }
+        named("craft") {
+            res.directories.add("src/phone/res")
+        }
         named("car") {
             if (carSourceAssetsDir.isNotEmpty()) {
-                assets.srcDir(file(carSourceAssetsDir))
+                assets.directories.add(carSourceAssetsDir)
             }
         }
     }
