@@ -405,4 +405,59 @@ class AppleMusicSearchMotionAndStateTest {
         val pastSearch = computePullSearchPreviewProgress(TwoStageMaxVisualOffsetDp, searchEnabled = true)
         assertTrue("Preview past search threshold should approach 1f, got $pastSearch", pastSearch in 0.9f..1f)
     }
+
+    @Test
+    fun liquidPullMorph_restingToPullingToSearch_continuousAndSmooth() {
+        // 1. 静止态在页面顶部：纤细液态玻璃拉手，无内容文字，无顶部羽化遮罩
+        val resting = computeLiquidPullMorphSpec(
+            visualOffsetDp = 0f,
+            stage = TwoStagePullState.IDLE,
+            searchEnabled = true,
+            restingVisible = true,
+        )
+        assertEquals(LiquidPullRestingWidthDp, resting.widthDp, 0.01f)
+        assertEquals(LiquidPullRestingHeightDp, resting.heightDp, 0.01f)
+        assertEquals(0f, resting.contentAlpha, 0.001f)
+        assertEquals(0f, resting.topFeatherAlpha, 0.001f)
+        assertTrue("Resting hint should be gently visible at top", resting.pillAlpha in 0.7f..1f)
+
+        // 2. 列表滚离顶部时，静止拉手必须淡出至 0 绝不遮挡滚动内容
+        val scrolledAway = computeLiquidPullMorphSpec(
+            visualOffsetDp = 0f,
+            stage = TwoStagePullState.IDLE,
+            searchEnabled = true,
+            restingVisible = false,
+        )
+        assertEquals(0f, scrolledAway.pillAlpha, 0.001f)
+
+        // 3. 从 0 -> 140dp 下拉全程：宽高严格单调增长，内容与顶部羽化平滑浮现
+        var prevW = resting.widthDp
+        var prevH = resting.heightDp
+        for (offset in listOf(12f, 28f, 48f, 64f, 92f, 122f, 145f)) {
+            val st = resolveTwoStagePullState(offset, isRefreshing = false, searchEnabled = true)
+            val m = computeLiquidPullMorphSpec(offset, st, searchEnabled = true, restingVisible = true)
+            assertTrue("Width must grow monotonically at offset=$offset", m.widthDp >= prevW)
+            assertTrue("Height must grow monotonically at offset=$offset", m.heightDp >= prevH)
+            assertEquals(1f, m.pillAlpha, 0.001f)
+            prevW = m.widthDp
+            prevH = m.heightDp
+        }
+
+        // 4. 短拉刷新段应展现第二行「继续下拉打开搜索」，进入搜索段后隐藏第二行并拉伸至搜索胶囊尺度
+        val refreshStage = computeLiquidPullMorphSpec(68f, TwoStagePullState.READY_TO_REFRESH, true, true)
+        assertTrue("Refresh stage should show content", refreshStage.contentAlpha >= 0.99f)
+        assertTrue("Refresh stage should show sub-hint", refreshStage.subHintAlpha > 0.7f)
+        assertTrue("Refresh stage should apply top feather blend", refreshStage.topFeatherAlpha > 0.5f)
+
+        val searchStage = computeLiquidPullMorphSpec(128f, TwoStagePullState.READY_TO_SEARCH, true, true)
+        assertTrue("Search stage should be wider than refresh stage", searchStage.widthDp > refreshStage.widthDp + 30f)
+        assertEquals(0f, searchStage.subHintAlpha, 0.001f)
+        assertTrue("Search stage optical glass strength should reach 1f", searchStage.glassOpticalStrength >= 0.99f)
+
+        // 5. 正在刷新态：紧凑液态胶囊且顶部保留柔和背景融合羽化
+        val refreshing = computeLiquidPullMorphSpec(56f, TwoStagePullState.REFRESHING, true, true)
+        assertEquals(1f, refreshing.contentAlpha, 0.001f)
+        assertEquals(0f, refreshing.subHintAlpha, 0.001f)
+        assertTrue("Refreshing should preserve top feather blend", refreshing.topFeatherAlpha > 0.5f)
+    }
 }

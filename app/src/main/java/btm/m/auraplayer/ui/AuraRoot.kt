@@ -475,7 +475,18 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
             enabled = phoneAppleSearch && rootTabsAvailable && !activeSearchVisible && !localSelectionMode,
             overlayMounted = phoneAppleSearch && searchController.isMounted,
             onPreviewProgress = { progress -> if (phoneAppleSearch) searchController.updatePullPreview(progress) },
-            onIndicatorSnapshot = { snapshot -> pullIndicatorSnapshot = snapshot },
+            onIndicatorSnapshot = { snapshot ->
+                val current = pullIndicatorSnapshot
+                // 活跃下拉/刷新态优先独占；静止态仅在无其他页面正在下拉时更新
+                if (snapshot.active || !current.active || current.ownerId === snapshot.ownerId) {
+                    pullIndicatorSnapshot = snapshot
+                }
+            },
+            onClearOwner = { owner ->
+                if (pullIndicatorSnapshot.ownerId === owner) {
+                    pullIndicatorSnapshot = TwoStagePullIndicatorSnapshot()
+                }
+            },
             previewBoundsProvider = { pullPreviewBounds },
             onOpenSearch = { previewBounds -> if (phoneAppleSearch) searchController.openFromPullAnchor(previewBounds) },
         )
@@ -1003,10 +1014,13 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                 } else {
                     bottomBar()
                 }
-                if (phoneAppleSearch && pullIndicatorSnapshot.visible && !searchController.isMounted) {
+                if (phoneAppleSearch) {
                     TwoStagePullIndicatorOverlay(
                         snapshot = pullIndicatorSnapshot,
+                        backdrop = if (bypassShellBackdropLayer) null else backdrop,
+                        navigationStyle = settings.navigation,
                         overlayMounted = searchController.isMounted,
+                        allowRestingHint = rootTabsAvailable && !localSelectionMode && !landscapeHomeSplit,
                         onSearchPreviewBounds = { bounds -> pullPreviewBounds = bounds },
                         modifier = Modifier.fillMaxSize().zIndex(9f),
                     )
