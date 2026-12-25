@@ -17,10 +17,12 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
@@ -29,6 +31,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -64,14 +68,13 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -84,6 +87,9 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -118,10 +124,15 @@ import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -134,6 +145,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import btm.m.auraplayer.BuildConfig
@@ -144,6 +156,7 @@ import btm.m.auraplayer.ui.navigation.DampedDragAnimation
 import btm.m.auraplayer.ui.navigation.InteractiveHighlight
 import btm.m.auraplayer.ui.navigation.NavigationMaterial
 import btm.m.auraplayer.ui.navigation.TabPagerSpring
+import btm.m.auraplayer.ui.navigation.performLightNavigationTick
 import btm.m.auraplayer.ui.player.PlayerNavigationGeometry
 import btm.m.auraplayer.ui.player.safeLiquidLensAmountPx
 import btm.m.auraplayer.ui.player.safeLiquidLensHeightPx
@@ -160,6 +173,7 @@ import com.kyant.backdrop.effects.vibrancy
 import com.kyant.backdrop.highlight.Highlight
 import com.kyant.backdrop.shadow.Shadow
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
@@ -177,6 +191,11 @@ import kotlin.math.sin
 internal val SEARCH_GLASS_BLUR = 8.dp
 internal val SEARCH_GLASS_REFRACTION = 40.dp
 
+private val SearchCardRadius = SearchDesignTokens.CardCornerRadiusDp.dp
+private val SearchCardShape = RoundedCornerShape(SearchCardRadius)
+private val SearchArtworkRadius = SearchDesignTokens.ConcentricArtworkRadiusDp.dp
+private val SearchIconBoxRadius = SearchDesignTokens.ConcentricIconBoxRadiusDp.dp
+
 internal data class HomeSearchResult(
     val key: String,
     val title: String,
@@ -187,6 +206,7 @@ internal data class HomeSearchResult(
     val showVipBadge: Boolean = false,
     val requiresService: Boolean = true,
     val category: SearchCategory? = null,
+    val songKey: String? = null,
     val onClick: () -> Unit,
     val onMore: (() -> Unit)? = null,
 )
@@ -214,19 +234,26 @@ private val SearchFilterSpring = spring(
     visibilityThreshold = IntOffset(1, 1),
 )
 
+private val LiquidTabSpring = spring<Float>(
+    dampingRatio = 0.78f,
+    stiffness = 460f,
+    visibilityThreshold = 0.001f,
+)
+
 private data class SearchResultsState(val query: String, val searching: Boolean, val results: List<HomeSearchResult>)
 private data class SearchPanelState(val filters: SearchFilterSelection, val results: SearchResultsState)
 
 /**
- * 手机版搜索界面入口（参考 Apple Music 悬浮胶囊形变 + 清晰分层状态机）。
- * 车机版保持既有 [HomeSearchOverlay] 分支不变。
+ * 手机版搜索界面入口（v1.0.52）：
+ * - 参考 Apple Music 悬浮胶囊连续形变 + 统一液态滑动轨道分栏；
+ * - 搜索期间底部导航与迷你播放底栏同帧协同优雅退让，零突兀悬浮；
+ * - 统一 22dp/12dp 同心圆角视觉语言，主体区平滑跟随 IME 动画并带柔和底部渐隐承接。
  */
 @Composable
 internal fun PhoneAppleMusicSearchOverlay(
     controller: SearchTransitionController,
     navigationStyle: String,
     cloudEnabled: Boolean,
-    bottomChromeInset: Dp,
     query: String,
     onQueryChange: (String) -> Unit,
     onSubmitQuery: (String) -> Unit,
@@ -248,6 +275,8 @@ internal fun PhoneAppleMusicSearchOverlay(
     localSongs: List<Song>,
     quickShortcuts: List<SearchQuickShortcut>,
     localLibrarySummary: String,
+    currentPlayingKey: String? = null,
+    isPlaybackActive: Boolean = false,
     onDismiss: () -> Unit,
 ) {
     val expanded = controller.isExpanded
@@ -271,7 +300,7 @@ internal fun PhoneAppleMusicSearchOverlay(
         onDismiss()
     }
 
-    // 收起时立即释放焦点并收键盘；展开时交由输入框挂载后即时聚焦，保证每次展开 100% 稳定弹起键盘。
+    // 收起时立即释放焦点并收键盘；展开时在输入框挂载后即时聚焦，保证每次展开稳定弹起键盘。
     LaunchedEffect(expanded) {
         if (!expanded) {
             focusManager.clearFocus(force = true)
@@ -295,8 +324,7 @@ internal fun PhoneAppleMusicSearchOverlay(
 
     val topInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val navInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val imeBottom = WindowInsets.ime.asPaddingValues().calculateBottomPadding()
-    val listBottomPadding = maxOf(bottomChromeInset + 16.dp, imeBottom + 16.dp)
+    val imeBottomInsets = WindowInsets.ime.union(WindowInsets.navigationBars).only(WindowInsetsSides.Bottom)
 
     BoxWithConstraints(
         Modifier
@@ -352,12 +380,9 @@ internal fun PhoneAppleMusicSearchOverlay(
             }
         }
 
-        // 1. 柔和通透的整页背景层（深浅色与关闭取色岩灰模式均保持纯净易读）
-        val backdropColor = if (dark) {
-            scheme.surface.copy(alpha = 0.90f * frame.scrimAlpha)
-        } else {
-            scheme.surface.copy(alpha = 0.92f * frame.scrimAlpha)
-        }
+        // 1. 柔和通透的整页背景层（深浅色与岩灰主题一致纯净）
+        val backdropSurfaceAlpha = if (dark) 0.93f else 0.95f
+        val backdropColor = scheme.surface.copy(alpha = backdropSurfaceAlpha * frame.scrimAlpha)
         Box(
             Modifier
                 .fillMaxSize()
@@ -371,22 +396,23 @@ internal fun PhoneAppleMusicSearchOverlay(
                 .clearAndSetSemantics {},
         )
 
-        // 2. 搜索页主体区域（筛选条 + 状态机内容区，与顶部形变胶囊同步平滑入场/退场）
+        // 2. 搜索页主体区域：顶部液态分栏固定稳固，下方内容区随 IME 平滑伸缩并柔和渐隐承接
         if (frame.contentAlpha > 0.002f) {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(top = barTop + barHeight + if (layout.landscape) 8.dp else 10.dp)
+                    .padding(top = barTop + barHeight + if (layout.landscape) 8.dp else 12.dp)
                     .graphicsLayer {
                         alpha = frame.contentAlpha
                         translationY = frame.contentTranslationY
                     },
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                // 分层筛选控制区：一级（云端|本地） -> 二级（云端音源平台） -> 三级（搜索分类）
-                AppleMusicSearchFilterHeader(
+                // 统一液态滑动分栏头部（空态清爽两层，输入后平滑展开可横滑液态分类条）
+                LiquidSearchFilterHeader(
                     cloudEnabled = cloudEnabled,
                     filters = filters,
+                    query = query,
                     compactLandscape = layout.landscape,
                     onScopeChange = onScopeChange,
                     onCategoryChange = onCategoryChange,
@@ -394,9 +420,8 @@ internal fun PhoneAppleMusicSearchOverlay(
                     modifier = Modifier.width(maxContentWidth),
                 )
 
-                Spacer(Modifier.height(if (layout.landscape) 6.dp else 8.dp))
+                Spacer(Modifier.height(if (layout.landscape) 6.dp else 10.dp))
 
-                // 主内容状态机区域
                 val uiState = resolveSearchUiState(
                     query = query,
                     searching = searching,
@@ -407,10 +432,12 @@ internal fun PhoneAppleMusicSearchOverlay(
                     if (query.isBlank()) emptyList() else buildSearchSuggestions(query, history, localSongs, limit = 4)
                 }
 
+                // 仅内容区跟随软键盘（IME）与底部导航栏平滑伸缩，顶栏与液态分栏纹丝不动
                 Box(
-                    Modifier
+                    modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f)
+                        .windowInsetsPadding(imeBottomInsets)
                         .nestedScroll(scrollDismissKeyboard),
                     contentAlignment = Alignment.TopCenter,
                 ) {
@@ -436,7 +463,6 @@ internal fun PhoneAppleMusicSearchOverlay(
                                     quickShortcuts = quickShortcuts,
                                     localLibrarySummary = localLibrarySummary,
                                     listState = listState,
-                                    bottomPadding = listBottomPadding,
                                     enabled = interactive,
                                     onSelectHistory = { term ->
                                         focusManager.clearFocus()
@@ -456,7 +482,6 @@ internal fun PhoneAppleMusicSearchOverlay(
                             SearchUiState.LOADING -> {
                                 SearchLoadingContent(
                                     suggestions = suggestions,
-                                    bottomPadding = listBottomPadding,
                                     onSelectSuggestion = { term ->
                                         focusManager.clearFocus()
                                         keyboard?.hide()
@@ -468,7 +493,6 @@ internal fun PhoneAppleMusicSearchOverlay(
                             SearchUiState.ERROR -> {
                                 SearchErrorContent(
                                     message = searchError ?: tr("cloud_search_failed", "云端搜索失败，请重试"),
-                                    bottomPadding = listBottomPadding,
                                     onRetry = onRetry,
                                 )
                             }
@@ -479,15 +503,12 @@ internal fun PhoneAppleMusicSearchOverlay(
                                     cloud = filters.cloud,
                                     cloudEnabled = cloudEnabled,
                                     suggestions = suggestions,
-                                    bottomPadding = listBottomPadding,
                                     onSelectSuggestion = { term ->
                                         focusManager.clearFocus()
                                         keyboard?.hide()
                                         onSubmitQuery(term)
                                     },
-                                    onSwitchScope = { targetCloud ->
-                                        onScopeChange(targetCloud)
-                                    },
+                                    onSwitchScope = onScopeChange,
                                 )
                             }
 
@@ -497,8 +518,9 @@ internal fun PhoneAppleMusicSearchOverlay(
                                     results = results,
                                     hasMore = hasMore,
                                     loadingMore = loadingMore,
+                                    currentPlayingKey = currentPlayingKey,
+                                    isPlaybackActive = isPlaybackActive,
                                     listState = listState,
-                                    bottomPadding = listBottomPadding,
                                     enabled = interactive,
                                     onResultClick = { result ->
                                         focusManager.clearFocus()
@@ -519,6 +541,20 @@ internal fun PhoneAppleMusicSearchOverlay(
                             }
                         }
                     }
+
+                    // 输入法 / 底部安全区上沿的柔和垂直渐隐承接层，让内容自然融入键盘边缘不生硬截断
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .height(22.dp)
+                            .background(
+                                Brush.verticalGradient(
+                                    0f to scheme.surface.copy(alpha = 0f),
+                                    1f to scheme.surface.copy(alpha = backdropSurfaceAlpha),
+                                ),
+                            ),
+                    )
                 }
             }
         }
@@ -613,7 +649,7 @@ private fun MorphingSearchBarCapsule(
     val useBackdrop = advancedMaterial && isRuntimeShaderSupported() &&
         uiStyle == AppUiStyle.HYPER && navigationStyle != "material" && navigationStyle != "one"
 
-    val borderStrokeColor = if (dark) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.08f)
+    val borderStrokeColor = if (dark) Color.White.copy(alpha = 0.13f) else Color.Black.copy(alpha = 0.07f)
     val surfaceModifier = when {
         uiStyle == AppUiStyle.ONE || navigationStyle == "one" -> {
             val palette = rememberActiveOneUiPalette()
@@ -633,7 +669,7 @@ private fun MorphingSearchBarCapsule(
             val tintBase = if (dark) Color(0xFF1F2125) else Color(0xFFF6F7F9)
             val tintAlpha = searchLerp(
                 if (liquid) (if (dark) 0.44f else 0.56f) else spec.surfaceAlpha,
-                if (dark) 0.72f else 0.86f,
+                if (dark) 0.74f else 0.88f,
                 searchSmoothstep(0.10f, 0.85f, progress.coerceIn(0f, 1f)),
             )
             Modifier
@@ -652,7 +688,7 @@ private fun MorphingSearchBarCapsule(
                         )
                     },
                     highlight = { Highlight.Default.copy(alpha = spec.highlightAlpha * 0.85f) },
-                    shadow = { Shadow.Default.copy(radius = 10.dp, alpha = if (dark) 0.24f else 0.14f) },
+                    shadow = { Shadow.Default.copy(radius = 10.dp, alpha = if (dark) 0.24f else 0.13f) },
                     innerShadow = null,
                     onDrawSurface = { drawRect(tintBase.copy(alpha = tintAlpha)) },
                 )
@@ -680,7 +716,6 @@ private fun MorphingSearchBarCapsule(
             .then(surfaceModifier)
             .clip(shape),
     ) {
-        // 放大镜图标：起点与圆形按钮光学中心 1:1 重合，展开过程平滑滑至输入框左侧
         Icon(
             imageVector = ClioSearchIcon,
             contentDescription = null,
@@ -691,7 +726,6 @@ private fun MorphingSearchBarCapsule(
                 .size(iconSizeDp),
         )
 
-        // 输入文本域与清除按钮：仅在胶囊拉宽后显形，收起时抢先淡出防止窄胶囊截断闪烁
         if (frame.fieldContentAlpha > 0.01f) {
             Row(
                 modifier = Modifier
@@ -745,7 +779,7 @@ private fun MorphingSearchBarCapsule(
                         modifier = Modifier
                             .size(28.dp)
                             .clip(CircleShape)
-                            .background(scheme.onSurface.copy(alpha = if (dark) 0.16f else 0.12f))
+                            .background(scheme.onSurface.copy(alpha = if (dark) 0.16f else 0.11f))
                             .clickable(
                                 enabled = enabled,
                                 interactionSource = remember { MutableInteractionSource() },
@@ -769,15 +803,16 @@ private fun MorphingSearchBarCapsule(
 }
 
 /**
- * Apple Music 风格分层搜索筛选头部：
- * - 一级：紧凑分段控制器（左「云端」/ 右「本地」）
- * - 二级（云端）：横滑音源平台芯片（网易云 / QQ音乐 / 酷我音乐 / 酷狗音乐 / 全部平台）
- * - 三级：轻量化搜索分类标签条（随作用域与平台动态适配）
+ * 统一液态滑动分栏头部：
+ * - 所有分栏统一采用「连续液态滑块轨道」语言，支持点击与横向拖滑 + 速度驱动液态拉伸；
+ * - 云端空态仅呈现 2 层清爽对齐轨道（作用域 + 5 大音源平台），输入关键词后平滑展开第 3 层自适应宽度可滑分类轨；
+ * - 本地模式呈 2 层等高轨道（作用域 + 本地 4 分类），切换云端↔本地时头部高度严格稳定不跳动。
  */
 @Composable
-private fun AppleMusicSearchFilterHeader(
+private fun LiquidSearchFilterHeader(
     cloudEnabled: Boolean,
     filters: SearchFilterSelection,
+    query: String,
     compactLandscape: Boolean,
     onScopeChange: (Boolean) -> Unit,
     onCategoryChange: (SearchCategory) -> Unit,
@@ -789,6 +824,7 @@ private fun AppleMusicSearchFilterHeader(
         SearchCloudSources[filters.sourceIndex] != "netease" -> listOf(SearchCategory.ALL, SearchCategory.SONG)
         else -> SearchCategory.entries
     }
+    val scopeLabels = listOf(tr("cloud", "云端"), tr("local", "本地"))
     val sourceLabels = listOf(
         tr("netease_short", "网易云"),
         tr("qq_short", "QQ"),
@@ -796,6 +832,7 @@ private fun AppleMusicSearchFilterHeader(
         tr("kugou_short", "酷狗"),
         tr("search_source_all_short", "全部"),
     )
+    val showCloudCategories = filters.cloud && shouldShowSearchCategoryTrack(cloud = true, query = query)
 
     Column(
         modifier = modifier,
@@ -808,120 +845,273 @@ private fun AppleMusicSearchFilterHeader(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (cloudEnabled) {
-                    AppleMusicScopeSegmented(
-                        cloudSelected = filters.cloud,
-                        onScopeChange = onScopeChange,
-                        modifier = Modifier.width(172.dp),
+                    LiquidSlidingSegmentedBar(
+                        labels = scopeLabels,
+                        selectedIndex = if (filters.cloud) 0 else 1,
+                        height = 36.dp,
+                        primaryStyle = true,
+                        onSelect = { idx ->
+                            val targetCloud = idx == 0
+                            if (targetCloud != filters.cloud) onScopeChange(targetCloud)
+                        },
+                        modifier = Modifier.width(168.dp),
                     )
                 }
                 if (filters.cloud) {
-                    SearchChipStrip(
+                    LiquidSlidingSegmentedBar(
                         labels = sourceLabels,
                         selectedIndex = filters.sourceIndex,
-                        emphasized = true,
+                        height = 36.dp,
+                        primaryStyle = false,
                         onSelect = onCloudSourceChange,
                         modifier = Modifier.weight(1f),
                     )
                 } else {
-                    SearchChipStrip(
+                    LiquidSlidingSegmentedBar(
                         labels = categories.map { searchCategoryLabel(it) },
                         selectedIndex = categories.indexOf(filters.category).coerceAtLeast(0),
-                        emphasized = false,
+                        height = 36.dp,
+                        primaryStyle = false,
                         onSelect = { idx -> categories.getOrNull(idx)?.let(onCategoryChange) },
                         modifier = Modifier.weight(1f),
                     )
                 }
             }
-            if (filters.cloud) {
-                SearchChipStrip(
+            AnimatedVisibility(
+                visible = showCloudCategories,
+                enter = expandVertically(tween(200, easing = FastOutSlowInEasing)) + fadeIn(tween(160)),
+                exit = shrinkVertically(tween(160, easing = FastOutSlowInEasing)) + fadeOut(tween(110)),
+            ) {
+                ScrollableLiquidTabBar(
                     labels = categories.map { searchCategoryLabel(it) },
                     selectedIndex = categories.indexOf(filters.category).coerceAtLeast(0),
-                    emphasized = false,
                     onSelect = { idx -> categories.getOrNull(idx)?.let(onCategoryChange) },
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
         } else {
+            // 第一层：主作用域液态轨道（严格左「云端」右「本地」）
             if (cloudEnabled) {
-                AppleMusicScopeSegmented(
-                    cloudSelected = filters.cloud,
-                    onScopeChange = onScopeChange,
+                LiquidSlidingSegmentedBar(
+                    labels = scopeLabels,
+                    selectedIndex = if (filters.cloud) 0 else 1,
+                    height = 38.dp,
+                    primaryStyle = true,
+                    onSelect = { idx ->
+                        val targetCloud = idx == 0
+                        if (targetCloud != filters.cloud) onScopeChange(targetCloud)
+                    },
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
-            if (filters.cloud) {
-                SearchChipStrip(
-                    labels = sourceLabels,
-                    selectedIndex = filters.sourceIndex,
-                    emphasized = true,
-                    onSelect = onCloudSourceChange,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-            SearchChipStrip(
-                labels = categories.map { searchCategoryLabel(it) },
-                selectedIndex = categories.indexOf(filters.category).coerceAtLeast(0),
-                emphasized = false,
-                onSelect = { idx -> categories.getOrNull(idx)?.let(onCategoryChange) },
+            // 第二层：云端 5 大音源平台液态轨道 / 本地 4 分类液态轨道（等高 34dp，切源不跳动）
+            AnimatedContent(
+                targetState = filters.cloud,
+                transitionSpec = {
+                    fadeIn(tween(180, easing = FastOutSlowInEasing)) togetherWith
+                        fadeOut(tween(120, easing = FastOutSlowInEasing))
+                },
+                label = "searchSecondaryLiquidTrack",
                 modifier = Modifier.fillMaxWidth(),
-            )
+            ) { isCloud ->
+                if (isCloud) {
+                    LiquidSlidingSegmentedBar(
+                        labels = sourceLabels,
+                        selectedIndex = filters.sourceIndex,
+                        height = 34.dp,
+                        primaryStyle = false,
+                        onSelect = onCloudSourceChange,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                } else {
+                    val localCategories = SearchCategory.entries.take(4)
+                    LiquidSlidingSegmentedBar(
+                        labels = localCategories.map { searchCategoryLabel(it) },
+                        selectedIndex = localCategories.indexOf(filters.category).coerceAtLeast(0),
+                        height = 34.dp,
+                        primaryStyle = false,
+                        onSelect = { idx -> localCategories.getOrNull(idx)?.let(onCategoryChange) },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+            // 第三层（仅云端输入关键词后平滑展开）：自适应宽度可横滑液态分类轨道
+            AnimatedVisibility(
+                visible = showCloudCategories,
+                enter = expandVertically(tween(220, easing = FastOutSlowInEasing)) + fadeIn(tween(180)),
+                exit = shrinkVertically(tween(180, easing = FastOutSlowInEasing)) + fadeOut(tween(120)),
+            ) {
+                ScrollableLiquidTabBar(
+                    labels = categories.map { searchCategoryLabel(it) },
+                    selectedIndex = categories.indexOf(filters.category).coerceAtLeast(0),
+                    onSelect = { idx -> categories.getOrNull(idx)?.let(onCategoryChange) },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
         }
     }
 }
 
-/** Apple Music 风格二级作用域分段控制（严格保持左「云端」、右「本地」）。 */
+/**
+ * 等宽液态滑动分栏轨道（支持点击 + 横向手指拖拽切换 + 速度驱动液态弹性拉伸 + 轻触感反馈）。
+ */
 @Composable
-private fun AppleMusicScopeSegmented(
-    cloudSelected: Boolean,
-    onScopeChange: (Boolean) -> Unit,
+private fun LiquidSlidingSegmentedBar(
+    labels: List<String>,
+    selectedIndex: Int,
+    height: Dp,
+    primaryStyle: Boolean,
+    onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    if (labels.isEmpty()) return
     val scheme = MiuixTheme.colorScheme
     val dark = scheme.surface.luminance() < .5f
-    val trackColor = if (dark) Color.White.copy(alpha = 0.09f) else Color.Black.copy(alpha = 0.06f)
-    val thumbColor = if (dark) scheme.surfaceContainerHigh else Color.White
-    val thumbBorder = if (dark) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.06f)
-    val selectedIndex = if (cloudSelected) 0 else 1
-    val thumbFraction by animateFloatAsState(
-        targetValue = selectedIndex.toFloat(),
-        animationSpec = spring(dampingRatio = 0.82f, stiffness = 520f),
-        label = "searchScopeThumb",
-    )
-    val labels = listOf(tr("cloud", "云端"), tr("local", "本地"))
+    val view = LocalView.current
+    val scope = rememberCoroutineScope()
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val count = labels.size
+    val safeSelected = selectedIndex.coerceIn(0, count - 1)
+    val latestOnSelect by rememberUpdatedState(onSelect)
 
+    val positionAnim = remember(count) { Animatable(safeSelected.toFloat(), 0.001f) }
+    var directPosition by remember(count) { mutableFloatStateOf(Float.NaN) }
+    var lastHapticIndex by remember(count) { mutableIntStateOf(safeSelected) }
+
+    LaunchedEffect(safeSelected, count) {
+        if (directPosition.isNaN()) {
+            positionAnim.animateTo(safeSelected.toFloat(), LiquidTabSpring)
+        }
+    }
+
+    val currentPosition = (if (!directPosition.isNaN()) directPosition else positionAnim.value)
+        .coerceIn(0f, (count - 1).toFloat())
+
+    val trackBackground = when {
+        primaryStyle -> if (dark) Color.White.copy(alpha = 0.09f) else Color.Black.copy(alpha = 0.055f)
+        else -> if (dark) Color.White.copy(alpha = 0.06f) else Color.Black.copy(alpha = 0.04f)
+    }
+    val trackBorder = if (dark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.045f)
+    val pillColor = when {
+        primaryStyle -> if (dark) scheme.surfaceContainerHigh else Color.White
+        else -> scheme.primary
+    }
+    val pillBorder = when {
+        primaryStyle -> if (dark) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.06f)
+        else -> Color.White.copy(alpha = if (dark) 0.18f else 0.24f)
+    }
+    val selectedTextColor = if (primaryStyle) scheme.onSurface else scheme.onPrimary
+    val unselectedTextColor = scheme.onSurfaceVariantSummary
+
+    val dragModifier = if (count >= 2) {
+        Modifier.pointerInput(count, rtl) {
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                if (down.isConsumed || size.width <= 0) return@awaitEachGesture
+                val slop = viewConfiguration.touchSlop
+                var dragging = false
+                try {
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if (change.isConsumed || event.changes.any { it.id != down.id && it.pressed }) break
+                        val delta = change.position - down.position
+                        if (!dragging && change.pressed) {
+                            if (abs(delta.y) > slop && abs(delta.y) > abs(delta.x)) break
+                            dragging = abs(delta.x) >= slop
+                        }
+                        if (dragging) {
+                            val x = if (rtl) size.width - change.position.x else change.position.x
+                            val pos = (x * count / size.width - 0.5f).coerceIn(0f, (count - 1).toFloat())
+                            directPosition = pos
+                            val preview = pos.roundToInt().coerceIn(0, count - 1)
+                            if (preview != lastHapticIndex) {
+                                lastHapticIndex = preview
+                                view.performLightNavigationTick()
+                            }
+                            change.consume()
+                        }
+                        if (!change.pressed) {
+                            if (dragging) {
+                                val target = directPosition.roundToInt().coerceIn(0, count - 1)
+                                val snapStart = directPosition
+                                directPosition = Float.NaN
+                                scope.launch {
+                                    positionAnim.snapTo(snapStart)
+                                    positionAnim.animateTo(target.toFloat(), LiquidTabSpring)
+                                }
+                                latestOnSelect(target)
+                            }
+                            break
+                        }
+                    }
+                } finally {
+                    if (!directPosition.isNaN()) {
+                        val snapStart = directPosition
+                        directPosition = Float.NaN
+                        scope.launch {
+                            positionAnim.snapTo(snapStart)
+                            positionAnim.animateTo(safeSelected.toFloat(), LiquidTabSpring)
+                        }
+                    }
+                }
+            }
+        }
+    } else Modifier
+
+    val innerPad = SearchDesignTokens.TrackInnerPaddingDp.dp
     BoxWithConstraints(
         modifier = modifier
-            .height(36.dp)
+            .height(height)
             .clip(CircleShape)
-            .background(trackColor)
-            .padding(3.dp),
+            .background(trackBackground)
+            .border(0.5.dp, trackBorder, CircleShape)
+            .padding(innerPad)
+            .then(dragModifier),
     ) {
-        val segmentWidth = maxWidth / 2f
-        val thumbOffsetX = segmentWidth * thumbFraction
+        val density = LocalDensity.current
+        val trackWidthPx = with(density) { maxWidth.toPx().coerceAtLeast(1f) }
+        val segmentWidthPx = trackWidthPx / count
+        val velocityPxPerSec = if (!directPosition.isNaN()) 0f else positionAnim.velocity * segmentWidthPx
+        val pillGeometry = computeLiquidPillGeometry(
+            leftPx = currentPosition * segmentWidthPx,
+            widthPx = segmentWidthPx,
+            velocityPxPerSec = velocityPxPerSec,
+            trackWidthPx = trackWidthPx,
+        )
+        val pillWidthDp = with(density) { pillGeometry.widthPx.toDp() }
+
+        // 连续液态滑动指示胶囊（带速度拉伸与顶部柔和液态高光）
         Box(
             modifier = Modifier
-                .offset(x = thumbOffsetX)
-                .width(segmentWidth)
+                .offset { IntOffset(pillGeometry.leftPx.roundToInt(), 0) }
+                .width(pillWidthDp)
                 .fillMaxHeight()
+                .graphicsLayer { scaleY = pillGeometry.scaleY }
                 .shadow(
-                    elevation = if (dark) 2.dp else 3.dp,
+                    elevation = if (primaryStyle) (if (dark) 2.dp else 3.dp) else 2.dp,
                     shape = CircleShape,
                     clip = false,
-                    ambientColor = Color.Black.copy(alpha = if (dark) 0.35f else 0.12f),
-                    spotColor = Color.Black.copy(alpha = if (dark) 0.35f else 0.12f),
+                    ambientColor = Color.Black.copy(alpha = if (dark) 0.34f else 0.12f),
+                    spotColor = Color.Black.copy(alpha = if (dark) 0.34f else 0.12f),
                 )
                 .clip(CircleShape)
-                .background(thumbColor)
-                .border(0.5.dp, thumbBorder, CircleShape),
+                .background(pillColor)
+                .background(
+                    Brush.verticalGradient(
+                        0f to Color.White.copy(alpha = if (primaryStyle) (if (dark) 0.10f else 0.45f) else 0.18f),
+                        0.55f to Color.Transparent,
+                        1f to Color.Black.copy(alpha = if (dark) 0.10f else 0.03f),
+                    ),
+                )
+                .border(0.5.dp, pillBorder, CircleShape),
         )
+
         Row(Modifier.fillMaxSize()) {
             labels.forEachIndexed { index, label ->
-                val active = index == selectedIndex
-                val textColor by animateColorAsState(
-                    targetValue = if (active) scheme.onSurface else scheme.onSurfaceVariantSummary,
-                    animationSpec = tween(160),
-                    label = "scopeSegmentText",
-                )
+                val weight = (1f - abs(currentPosition - index)).coerceIn(0f, 1f)
+                val textColor = lerp(unselectedTextColor, selectedTextColor, weight)
+                val active = weight >= 0.5f
                 Box(
                     modifier = Modifier
                         .weight(1f)
@@ -932,14 +1122,17 @@ private fun AppleMusicScopeSegmented(
                             indication = null,
                             role = Role.Tab,
                         ) {
-                            val targetCloud = index == 0
-                            if (targetCloud != cloudSelected) onScopeChange(targetCloud)
+                            if (index != safeSelected) {
+                                lastHapticIndex = index
+                                view.performLightNavigationTick()
+                                onSelect(index)
+                            }
                         },
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
                         text = label,
-                        fontSize = 13.5.sp,
+                        fontSize = if (primaryStyle) 13.5.sp else 12.5.sp,
                         fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
                         color = textColor,
                         maxLines = 1,
@@ -951,97 +1144,158 @@ private fun AppleMusicScopeSegmented(
     }
 }
 
-/** 紧凑横向滚动胶囊芯片条：支持自动滚动至当前选中项可见，区分音源平台与搜索分类两层视觉权重。 */
+/**
+ * 自适应宽度的可横滑液态分类轨道：
+ * - 精准测量每项在轨道内的偏移与宽度，用双弹簧驱动液态高亮胶囊连续滑移与宽幅自适应；
+ * - 滑行过程随实时水平速度产生液态拉伸形变；
+ * - 选中偏右侧标签时自动平滑滚动居中至可视区内，无截断或跳闪。
+ */
 @Composable
-private fun SearchChipStrip(
+private fun ScrollableLiquidTabBar(
     labels: List<String>,
     selectedIndex: Int,
-    emphasized: Boolean,
     onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    if (labels.isEmpty()) return
     val scheme = MiuixTheme.colorScheme
     val dark = scheme.surface.luminance() < .5f
-    val listState = rememberLazyListState()
+    val view = LocalView.current
+    val density = LocalDensity.current
+    val scrollState = rememberScrollState()
+    val safeSelected = selectedIndex.coerceIn(0, labels.lastIndex)
 
-    LaunchedEffect(selectedIndex, labels.size) {
-        if (selectedIndex in labels.indices) {
-            val visible = listState.layoutInfo.visibleItemsInfo
-            val targetInfo = visible.firstOrNull { it.index == selectedIndex }
-            val fullyVisible = targetInfo != null &&
-                targetInfo.offset >= 0 &&
-                targetInfo.offset + targetInfo.size <= listState.layoutInfo.viewportEndOffset
-            if (!fullyVisible) {
-                listState.animateScrollToItem((selectedIndex - 1).coerceAtLeast(0))
+    val itemBounds = remember(labels) { mutableStateMapOf<Int, Pair<Float, Float>>() }
+    var contentWidthPx by remember(labels) { mutableFloatStateOf(0f) }
+    var viewportWidthPx by remember { mutableFloatStateOf(0f) }
+    val leftAnim = remember(labels) { Animatable(0f) }
+    val widthAnim = remember(labels) { Animatable(0f) }
+    var initialized by remember(labels) { mutableStateOf(false) }
+
+    val targetBounds = itemBounds[safeSelected]
+    LaunchedEffect(targetBounds, safeSelected, viewportWidthPx, contentWidthPx) {
+        val (targetLeft, targetWidth) = targetBounds ?: return@LaunchedEffect
+        if (!initialized || widthAnim.value <= 1f) {
+            leftAnim.snapTo(targetLeft)
+            widthAnim.snapTo(targetWidth)
+            initialized = true
+        } else {
+            launch { leftAnim.animateTo(targetLeft, LiquidTabSpring) }
+            launch { widthAnim.animateTo(targetWidth, LiquidTabSpring) }
+        }
+        // 自动平滑滚入可视居中区域
+        if (viewportWidthPx > 1f && contentWidthPx > viewportWidthPx) {
+            val desiredScroll = (targetLeft + targetWidth * 0.5f - viewportWidthPx * 0.5f)
+                .coerceIn(0f, (contentWidthPx - viewportWidthPx).coerceAtLeast(0f))
+                .roundToInt()
+            if (abs(scrollState.value - desiredScroll) > 6) {
+                scrollState.animateScrollTo(desiredScroll, tween(240, easing = FastOutSlowInEasing))
             }
         }
     }
 
-    LazyRow(
-        state = listState,
-        modifier = modifier,
-        horizontalArrangement = Arrangement.spacedBy(if (emphasized) 7.dp else 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
+    val trackBg = if (dark) Color.White.copy(alpha = 0.05f) else Color.Black.copy(alpha = 0.035f)
+    val trackBorder = if (dark) Color.White.copy(alpha = 0.07f) else Color.Black.copy(alpha = 0.045f)
+    val pillBg = scheme.primaryContainer.copy(alpha = if (dark) 0.90f else 0.96f)
+    val pillBorder = scheme.primary.copy(alpha = if (dark) 0.24f else 0.16f)
+    val innerPad = SearchDesignTokens.TrackInnerPaddingDp.dp
+
+    Box(
+        modifier = modifier
+            .height(32.dp)
+            .clip(CircleShape)
+            .background(trackBg)
+            .border(0.5.dp, trackBorder, CircleShape)
+            .onGloballyPositioned { viewportWidthPx = it.size.width.toFloat() }
+            .padding(innerPad),
     ) {
-        itemsIndexed(labels, key = { index, label -> "$index:$label" }) { index, label ->
-            val selected = index == selectedIndex
-            val containerColor by animateColorAsState(
-                targetValue = when {
-                    selected && emphasized -> scheme.primary
-                    selected && !emphasized -> scheme.primaryContainer.copy(alpha = if (dark) 0.85f else 0.92f)
-                    emphasized -> if (dark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.05f)
-                    else -> Color.Transparent
-                },
-                animationSpec = tween(160),
-                label = "searchChipContainer",
-            )
-            val contentColor by animateColorAsState(
-                targetValue = when {
-                    selected && emphasized -> scheme.onPrimary
-                    selected && !emphasized -> scheme.onPrimaryContainer
-                    else -> scheme.onSurfaceVariantSummary
-                },
-                animationSpec = tween(160),
-                label = "searchChipContent",
-            )
-            val borderModifier = if (!selected && !emphasized) {
-                Modifier.border(
-                    width = 0.75.dp,
-                    color = if (dark) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.09f),
-                    shape = CircleShape,
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .horizontalScroll(scrollState)
+                .onGloballyPositioned { contentWidthPx = it.size.width.toFloat() },
+        ) {
+            if (initialized && widthAnim.value > 1f && contentWidthPx > 1f) {
+                val pillGeometry = computeLiquidPillGeometry(
+                    leftPx = leftAnim.value,
+                    widthPx = widthAnim.value,
+                    velocityPxPerSec = leftAnim.velocity,
+                    trackWidthPx = contentWidthPx,
                 )
-            } else {
-                Modifier
+                Box(
+                    modifier = Modifier
+                        .offset { IntOffset(pillGeometry.leftPx.roundToInt(), 0) }
+                        .width(with(density) { pillGeometry.widthPx.toDp() })
+                        .fillMaxHeight()
+                        .graphicsLayer { scaleY = pillGeometry.scaleY }
+                        .clip(CircleShape)
+                        .background(pillBg)
+                        .background(
+                            Brush.verticalGradient(
+                                0f to Color.White.copy(alpha = if (dark) 0.10f else 0.35f),
+                                1f to Color.Transparent,
+                            ),
+                        )
+                        .border(0.5.dp, pillBorder, CircleShape),
+                )
             }
-            Box(
-                modifier = Modifier
-                    .height(if (emphasized) 31.dp else 29.dp)
-                    .clip(CircleShape)
-                    .background(containerColor)
-                    .then(borderModifier)
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        role = Role.Tab,
-                    ) {
-                        if (!selected) onSelect(index)
-                    }
-                    .padding(horizontal = if (emphasized) 13.dp else 11.dp),
-                contentAlignment = Alignment.Center,
+
+            Row(
+                modifier = Modifier.fillMaxHeight(),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    text = label,
-                    fontSize = if (emphasized) 12.5.sp else 12.sp,
-                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                    color = contentColor,
-                    maxLines = 1,
-                )
+                labels.forEachIndexed { index, label ->
+                    val selected = index == safeSelected
+                    val textColor by animateColorAsState(
+                        targetValue = if (selected) scheme.onPrimaryContainer else scheme.onSurfaceVariantSummary,
+                        animationSpec = tween(160),
+                        label = "scrollableLiquidTabText",
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .onGloballyPositioned { coords ->
+                                val left = coords.positionInParent().x
+                                val width = coords.size.width.toFloat()
+                                if (width > 1f && itemBounds[index] != (left to width)) {
+                                    itemBounds[index] = left to width
+                                }
+                            }
+                            .clip(CircleShape)
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                role = Role.Tab,
+                            ) {
+                                if (!selected) {
+                                    view.performLightNavigationTick()
+                                    onSelect(index)
+                                }
+                            }
+                            .padding(horizontal = 13.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = label,
+                            fontSize = 12.sp,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                            color = textColor,
+                            maxLines = 1,
+                        )
+                    }
+                }
             }
         }
     }
 }
 
-/** 空查询态：最近搜索历史 + 快捷浏览 / 严格随当前源切换的空态引导。 */
+/**
+ * 空查询态：
+ * - 统一 22dp 大圆角与 12dp 同心圆角规范；
+ * - 有历史/快捷播放时以整合面板 + 轻盈底部源提示脚注呈现，消除孤立双白卡割裂感；
+ * - 无历史时居中浮于分栏与输入法之间的黄金重心，为输入法留足呼吸空间。
+ */
 @Composable
 private fun SearchIdleContent(
     cloud: Boolean,
@@ -1049,8 +1303,7 @@ private fun SearchIdleContent(
     history: List<String>,
     quickShortcuts: List<SearchQuickShortcut>,
     localLibrarySummary: String,
-    listState: androidx.compose.foundation.lazy.LazyListState,
-    bottomPadding: Dp,
+    listState: LazyListState,
     enabled: Boolean,
     onSelectHistory: (String) -> Unit,
     onRemoveHistory: (String) -> Unit,
@@ -1078,24 +1331,25 @@ private fun SearchIdleContent(
     } else {
         localLibrarySummary
     }
+    val hasContentAboveGuide = history.isNotEmpty() || quickShortcuts.isNotEmpty()
 
     LazyColumn(
         state = listState,
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(top = 6.dp, bottom = bottomPadding),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        contentPadding = PaddingValues(top = 4.dp, bottom = 26.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         if (history.isNotEmpty()) {
             item(key = "history_section") {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
                             text = tr("search_recent_title", "最近搜索"),
                             modifier = Modifier.weight(1f),
-                            fontSize = 15.sp,
+                            fontSize = 14.5.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = scheme.onSurface,
                         )
@@ -1107,22 +1361,23 @@ private fun SearchIdleContent(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(8.dp))
                                 .clickable(enabled = enabled, onClick = onClearHistory)
-                                .padding(horizontal = 6.dp, vertical = 4.dp),
+                                .padding(horizontal = 6.dp, vertical = 3.dp),
                         )
                     }
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(18.dp))
+                            .clip(SearchCardShape)
                             .background(cardColor)
-                            .border(0.5.dp, dividerColor, RoundedCornerShape(18.dp)),
+                            .border(0.6.dp, dividerColor, SearchCardShape),
                     ) {
-                        history.take(8).forEachIndexed { idx, term ->
+                        val visibleHistory = history.take(8)
+                        visibleHistory.forEachIndexed { idx, term ->
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clickable(enabled = enabled) { onSelectHistory(term) }
-                                    .padding(start = 14.dp, end = 6.dp, top = 11.dp, bottom = 11.dp),
+                                    .padding(start = 14.dp, end = 8.dp, top = 11.dp, bottom = 11.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Icon(
@@ -1143,7 +1398,7 @@ private fun SearchIdleContent(
                                 )
                                 Box(
                                     modifier = Modifier
-                                        .size(32.dp)
+                                        .size(30.dp)
                                         .clip(CircleShape)
                                         .clickable(enabled = enabled) { onRemoveHistory(term) },
                                     contentAlignment = Alignment.Center,
@@ -1156,7 +1411,7 @@ private fun SearchIdleContent(
                                     )
                                 }
                             }
-                            if (idx < history.take(8).lastIndex) {
+                            if (idx < visibleHistory.lastIndex) {
                                 Box(
                                     Modifier
                                         .fillMaxWidth()
@@ -1176,31 +1431,31 @@ private fun SearchIdleContent(
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
                         text = if (cloud) tr("search_quick_cloud", "最近听过") else tr("search_quick_local", "本地快捷播放"),
-                        modifier = Modifier.padding(horizontal = 4.dp),
-                        fontSize = 15.sp,
+                        modifier = Modifier.padding(horizontal = 6.dp),
+                        fontSize = 14.5.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = scheme.onSurface,
                     )
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(18.dp))
+                            .clip(SearchCardShape)
                             .background(cardColor)
-                            .border(0.5.dp, dividerColor, RoundedCornerShape(18.dp)),
+                            .border(0.6.dp, dividerColor, SearchCardShape),
                     ) {
                         quickShortcuts.forEachIndexed { idx, item ->
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clickable(enabled = enabled) { onQuickShortcutClick(item) }
-                                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                                    .padding(horizontal = 10.dp, vertical = 9.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 if (item.artwork.isNotBlank()) {
                                     Artwork(
                                         item.artwork,
-                                        Modifier.size(42.dp),
-                                        cornerRadius = 9.dp,
+                                        Modifier.size(44.dp),
+                                        cornerRadius = SearchArtworkRadius,
                                         adaptIrregular = false,
                                         lookupPlaceholder = false,
                                     )
@@ -1248,46 +1503,84 @@ private fun SearchIdleContent(
             }
         }
 
-        // 清晰克制的当前作用域引导卡片（严格区分云端与本地文案）
-        item(key = "scope_guide") {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(cardColor)
-                    .border(0.5.dp, dividerColor, RoundedCornerShape(18.dp))
-                    .padding(horizontal = 16.dp, vertical = 16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Box(
+        if (hasContentAboveGuide) {
+            // 有历史/快捷项时，用轻盈融合的底部源提示替代笨重孤立的第二张白卡，保持整体通透不割裂
+            item(key = "scope_guide_inline") {
+                Column(
                     modifier = Modifier
-                        .size(40.dp)
-                        .clip(CircleShape)
-                        .background(scheme.primaryContainer.copy(alpha = if (dark) 0.75f else 0.90f)),
-                    contentAlignment = Alignment.Center,
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    Icon(
-                        imageVector = ClioSearchIcon,
-                        contentDescription = null,
-                        modifier = Modifier.size(19.dp),
-                        tint = scheme.onPrimaryContainer,
-                    )
-                }
-                Spacer(Modifier.width(14.dp))
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Text(
                         text = guideHeadline,
-                        style = MiuixTheme.textStyles.body1,
-                        fontSize = 14.5.sp,
+                        style = MiuixTheme.textStyles.footnote2,
+                        fontSize = 13.sp,
                         fontWeight = FontWeight.Medium,
-                        color = scheme.onSurface,
+                        color = scheme.onSurfaceVariantSummary,
+                        textAlign = TextAlign.Center,
                     )
                     if (guideSubtitle.isNotBlank()) {
                         Text(
                             text = guideSubtitle,
                             style = MiuixTheme.textStyles.footnote2,
-                            color = scheme.onSurfaceVariantSummary,
+                            fontSize = 12.sp,
+                            color = scheme.onSurfaceVariantSummary.copy(alpha = 0.72f),
+                            textAlign = TextAlign.Center,
                         )
+                    }
+                }
+            }
+        } else {
+            // 干净初始空态：在分栏下方与输入法上方之间以统一 22dp/12dp 同心圆角卡片居中落位
+            item(key = "scope_guide_centered") {
+                Box(
+                    modifier = Modifier
+                        .fillParentMaxHeight(0.86f)
+                        .fillMaxWidth(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(SearchCardShape)
+                            .background(cardColor)
+                            .border(0.6.dp, dividerColor, SearchCardShape)
+                            .padding(horizontal = 14.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(RoundedCornerShape(SearchIconBoxRadius))
+                                .background(scheme.primaryContainer.copy(alpha = if (dark) 0.78f else 0.92f)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = ClioSearchIcon,
+                                contentDescription = null,
+                                modifier = Modifier.size(20.dp),
+                                tint = scheme.onPrimaryContainer,
+                            )
+                        }
+                        Spacer(Modifier.width(14.dp))
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text(
+                                text = guideHeadline,
+                                style = MiuixTheme.textStyles.body1,
+                                fontSize = 14.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = scheme.onSurface,
+                            )
+                            if (guideSubtitle.isNotBlank()) {
+                                Text(
+                                    text = guideSubtitle,
+                                    style = MiuixTheme.textStyles.footnote2,
+                                    color = scheme.onSurfaceVariantSummary,
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -1295,11 +1588,10 @@ private fun SearchIdleContent(
     }
 }
 
-/** 加载态：输入联想建议 + Apple Music 风格轻呼吸骨架占位行。 */
+/** 加载态：输入联想建议 + 统一圆角呼吸骨架占位行。 */
 @Composable
 private fun SearchLoadingContent(
     suggestions: List<SearchSuggestionItem>,
-    bottomPadding: Dp,
     onSelectSuggestion: (String) -> Unit,
 ) {
     val scheme = MiuixTheme.colorScheme
@@ -1320,7 +1612,7 @@ private fun SearchLoadingContent(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(top = 6.dp, bottom = bottomPadding),
+        contentPadding = PaddingValues(top = 4.dp, bottom = 26.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         if (suggestions.isNotEmpty()) {
@@ -1337,19 +1629,19 @@ private fun SearchLoadingContent(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(18.dp))
+                    .clip(SearchCardShape)
                     .background(cardColor)
-                    .border(0.5.dp, dividerColor, RoundedCornerShape(18.dp)),
+                    .border(0.6.dp, dividerColor, SearchCardShape),
             ) {
                 repeat(6) { idx ->
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Box(
                             Modifier
                                 .size(46.dp)
-                                .clip(RoundedCornerShape(10.dp))
+                                .clip(RoundedCornerShape(SearchArtworkRadius))
                                 .background(skeletonTint),
                         )
                         Spacer(Modifier.width(12.dp))
@@ -1358,14 +1650,14 @@ private fun SearchLoadingContent(
                                 Modifier
                                     .fillMaxWidth(if (idx % 2 == 0) 0.62f else 0.48f)
                                     .height(14.dp)
-                                    .clip(RoundedCornerShape(6.dp))
+                                    .clip(RoundedCornerShape(7.dp))
                                     .background(skeletonTint),
                             )
                             Box(
                                 Modifier
                                     .fillMaxWidth(if (idx % 2 == 0) 0.38f else 0.54f)
                                     .height(11.dp)
-                                    .clip(RoundedCornerShape(5.dp))
+                                    .clip(RoundedCornerShape(5.5.dp))
                                     .background(skeletonTint),
                             )
                         }
@@ -1374,7 +1666,7 @@ private fun SearchLoadingContent(
                         Box(
                             Modifier
                                 .fillMaxWidth()
-                                .padding(start = 70.dp, end = 14.dp)
+                                .padding(start = 68.dp, end = 14.dp)
                                 .height(0.5.dp)
                                 .background(dividerColor),
                         )
@@ -1396,9 +1688,9 @@ private fun SearchSuggestionsCard(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
+            .clip(SearchCardShape)
             .background(cardColor)
-            .border(0.5.dp, dividerColor, RoundedCornerShape(18.dp)),
+            .border(0.6.dp, dividerColor, SearchCardShape),
     ) {
         suggestions.forEachIndexed { idx, item ->
             Row(
@@ -1448,11 +1740,10 @@ private fun SearchSuggestionsCard(
     }
 }
 
-/** 错误重试态：清晰克制，无打断式弹窗。 */
+/** 错误重试态：清晰克制、统一 22dp 大圆角，无打断式弹窗。 */
 @Composable
 private fun SearchErrorContent(
     message: String,
-    bottomPadding: Dp,
     onRetry: () -> Unit,
 ) {
     val scheme = MiuixTheme.colorScheme
@@ -1461,16 +1752,16 @@ private fun SearchErrorContent(
     val dividerColor = searchPanelDividerColor(dark)
 
     Box(
-        modifier = Modifier.fillMaxSize().padding(top = 24.dp, bottom = bottomPadding),
-        contentAlignment = Alignment.TopCenter,
+        modifier = Modifier.fillMaxSize().padding(bottom = 26.dp),
+        contentAlignment = Alignment.Center,
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(20.dp))
+                .clip(SearchCardShape)
                 .background(cardColor)
-                .border(0.5.dp, dividerColor, RoundedCornerShape(20.dp))
-                .padding(horizontal = 24.dp, vertical = 28.dp),
+                .border(0.6.dp, dividerColor, SearchCardShape)
+                .padding(horizontal = 24.dp, vertical = 26.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
@@ -1507,14 +1798,13 @@ private fun SearchErrorContent(
     }
 }
 
-/** 空结果态：清晰反馈无结果并提供切换作用域/联想引导。 */
+/** 空结果态：清晰反馈无结果，统一 22dp/12dp 圆角规范并提供跨源切换。 */
 @Composable
 private fun SearchEmptyResultsContent(
     query: String,
     cloud: Boolean,
     cloudEnabled: Boolean,
     suggestions: List<SearchSuggestionItem>,
-    bottomPadding: Dp,
     onSelectSuggestion: (String) -> Unit,
     onSwitchScope: (Boolean) -> Unit,
 ) {
@@ -1525,24 +1815,24 @@ private fun SearchEmptyResultsContent(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(top = 12.dp, bottom = bottomPadding),
+        contentPadding = PaddingValues(top = 8.dp, bottom = 26.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         item(key = "empty_card") {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(20.dp))
+                    .clip(SearchCardShape)
                     .background(cardColor)
-                    .border(0.5.dp, dividerColor, RoundedCornerShape(20.dp))
-                    .padding(horizontal = 24.dp, vertical = 28.dp),
+                    .border(0.6.dp, dividerColor, SearchCardShape)
+                    .padding(horizontal = 22.dp, vertical = 26.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Box(
                     modifier = Modifier
                         .size(48.dp)
-                        .clip(CircleShape)
+                        .clip(RoundedCornerShape(SearchIconBoxRadius))
                         .background(scheme.onSurface.copy(alpha = if (dark) 0.10f else 0.06f)),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -1606,15 +1896,16 @@ private fun SearchEmptyResultsContent(
     }
 }
 
-/** 结果态：Apple Music 风格分组卡片列表 + 原地分页加载更多（零跳顶、零闪烁）。 */
+/** 结果态：Apple Music 风格分组卡片列表（统一 22dp/12dp 同心圆角）+ 当前播歌行内高亮 + 原地分页加载更多。 */
 @Composable
 private fun SearchResultsContent(
     category: SearchCategory,
     results: List<HomeSearchResult>,
     hasMore: Boolean,
     loadingMore: Boolean,
-    listState: androidx.compose.foundation.lazy.LazyListState,
-    bottomPadding: Dp,
+    currentPlayingKey: String?,
+    isPlaybackActive: Boolean,
+    listState: LazyListState,
     enabled: Boolean,
     onResultClick: (HomeSearchResult) -> Unit,
     onResultMore: (HomeSearchResult) -> (() -> Unit)?,
@@ -1630,7 +1921,7 @@ private fun SearchResultsContent(
     LazyColumn(
         state = listState,
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(top = 6.dp, bottom = bottomPadding),
+        contentPadding = PaddingValues(top = 4.dp, bottom = 26.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         sections.forEach { section ->
@@ -1639,7 +1930,7 @@ private fun SearchResultsContent(
                     Text(
                         text = searchCategoryLabel(section.category),
                         modifier = Modifier.padding(start = 6.dp, top = 2.dp),
-                        fontSize = 15.sp,
+                        fontSize = 14.5.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = scheme.onSurface,
                     )
@@ -1649,14 +1940,17 @@ private fun SearchResultsContent(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(18.dp))
+                        .clip(SearchCardShape)
                         .background(cardColor)
-                        .border(0.5.dp, dividerColor, RoundedCornerShape(18.dp)),
+                        .border(0.6.dp, dividerColor, SearchCardShape),
                 ) {
                     section.items.forEachIndexed { idx, result ->
+                        val isPlayingRow = !currentPlayingKey.isNullOrBlank() && result.songKey == currentPlayingKey
                         AppleMusicSearchResultRow(
                             result = result,
                             showScopeTag = !showSectionHeaders && category == SearchCategory.ALL,
+                            isCurrentSong = isPlayingRow,
+                            isPlaybackActive = isPlayingRow && isPlaybackActive,
                             enabled = enabled,
                             onClick = { onResultClick(result) },
                             onMore = onResultMore(result),
@@ -1685,7 +1979,7 @@ private fun SearchResultsContent(
                         modifier = Modifier
                             .clip(CircleShape)
                             .background(cardColor)
-                            .border(0.5.dp, dividerColor, CircleShape)
+                            .border(0.6.dp, dividerColor, CircleShape)
                             .clickable(enabled = enabled && !loadingMore, onClick = onLoadMore)
                             .padding(horizontal = 24.dp, vertical = 10.dp),
                         contentAlignment = Alignment.Center,
@@ -1707,6 +2001,8 @@ private fun SearchResultsContent(
 private fun AppleMusicSearchResultRow(
     result: HomeSearchResult,
     showScopeTag: Boolean,
+    isCurrentSong: Boolean,
+    isPlaybackActive: Boolean,
     enabled: Boolean,
     onClick: () -> Unit,
     onMore: (() -> Unit)?,
@@ -1720,21 +2016,22 @@ private fun AppleMusicSearchResultRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 60.dp)
+            .heightIn(min = 62.dp)
+            .background(if (isCurrentSong) colors.primary.copy(alpha = 0.08f) else Color.Transparent)
             .clickable(
                 interactionSource = rowInteraction,
                 indication = null,
                 enabled = enabled,
                 onClick = onClick,
             )
-            .padding(start = 12.dp, top = 8.dp, end = 6.dp, bottom = 8.dp),
+            .padding(start = 10.dp, top = 8.dp, end = 6.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (result.artwork.isNotBlank()) {
             Artwork(
                 result.artwork,
                 Modifier.size(46.dp),
-                cornerRadius = if (isArtist) 23.dp else 10.dp,
+                cornerRadius = if (isArtist) 23.dp else SearchArtworkRadius,
                 adaptIrregular = false,
                 lookupPlaceholder = false,
             )
@@ -1742,17 +2039,30 @@ private fun AppleMusicSearchResultRow(
         Column(
             modifier = Modifier
                 .weight(1f)
-                .padding(start = if (result.artwork.isNotBlank()) 12.dp else 2.dp, end = 8.dp),
+                .padding(start = if (result.artwork.isNotBlank()) 12.dp else 4.dp, end = 8.dp),
         ) {
-            Text(
-                text = result.title,
-                style = MiuixTheme.textStyles.body1,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Medium,
-                color = colors.onSurface.copy(alpha = alpha),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                if (isCurrentSong) {
+                    Box(
+                        modifier = Modifier
+                            .size(7.dp)
+                            .clip(CircleShape)
+                            .background(colors.primary.copy(alpha = if (isPlaybackActive) 1f else 0.55f)),
+                    )
+                }
+                Text(
+                    text = result.title,
+                    style = MiuixTheme.textStyles.body1,
+                    fontSize = 15.sp,
+                    fontWeight = if (isCurrentSong) FontWeight.SemiBold else FontWeight.Medium,
+                    color = (if (isCurrentSong) colors.primary else colors.onSurface).copy(alpha = alpha),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
             if (result.description.isNotBlank() || result.showVipBadge || (showScopeTag && result.scopes.isNotBlank())) {
                 Row(
                     modifier = Modifier.padding(top = 2.dp),
@@ -1823,7 +2133,7 @@ private fun searchPanelCardColor(dark: Boolean): Color {
     return when (uiStyle) {
         AppUiStyle.ONE -> Color(rememberActiveOneUiPalette().card)
         AppUiStyle.MATERIAL -> rememberActiveExpressiveScheme().surfaceContainerLow
-        AppUiStyle.HYPER -> if (dark) Color(0xFF1E2024).copy(alpha = 0.88f) else Color.White.copy(alpha = 0.90f)
+        AppUiStyle.HYPER -> if (dark) Color(0xFF1E2024).copy(alpha = 0.88f) else Color.White.copy(alpha = 0.92f)
     }
 }
 
@@ -1833,7 +2143,7 @@ private fun searchPanelDividerColor(dark: Boolean): Color {
     return when (uiStyle) {
         AppUiStyle.ONE -> Color(rememberActiveOneUiPalette().divider)
         AppUiStyle.MATERIAL -> rememberActiveExpressiveScheme().outlineVariant.copy(alpha = 0.35f)
-        AppUiStyle.HYPER -> if (dark) Color.White.copy(alpha = 0.09f) else Color.Black.copy(alpha = 0.07f)
+        AppUiStyle.HYPER -> if (dark) Color.White.copy(alpha = 0.09f) else Color.Black.copy(alpha = 0.065f)
     }
 }
 

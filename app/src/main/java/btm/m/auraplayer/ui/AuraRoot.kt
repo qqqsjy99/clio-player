@@ -1001,6 +1001,7 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                                 showVipBadge = hit.song?.shouldShowVipBadge(settings) == true,
                                 requiresService = false,
                                 category = hit.kind,
+                                songKey = hit.song?.key,
                                 onClick = {
                                     if (model.searchQuery.isNotBlank()) model.recordSearchHistory(model.searchQuery)
                                     model.openSearchHit(hit)
@@ -1024,13 +1025,6 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                                 },
                             )
                         }
-                        val navInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-                        val miniInsetHeight = if (playerSong != null) {
-                            PlayerNavigationGeometry.miniHeight + PlayerNavigationGeometry.bottomSpacing + 12.dp
-                        } else {
-                            12.dp
-                        }
-                        val chromeInset = navInset + settings.navigationOffsetDp.dp + miniInsetHeight
                         val searchFilters = SearchFilterSelection(
                             cloud = model.searchCloud,
                             category = model.searchCategory,
@@ -1078,7 +1072,6 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                             controller = searchController,
                             navigationStyle = settings.navigation,
                             cloudEnabled = model.cloudEnabled,
-                            bottomChromeInset = chromeInset,
                             query = model.searchQuery,
                             onQueryChange = model::search,
                             onSubmitQuery = model::submitSearchNow,
@@ -1109,16 +1102,18 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                             localSongs = model.songs,
                             quickShortcuts = quickShortcuts,
                             localLibrarySummary = localLibrarySummary,
+                            currentPlayingKey = model.current?.key,
+                            isPlaybackActive = model.playbackRequested,
                             onDismiss = searchController::close,
                         )
                     }
                 }
-                val imeBottomForPlayer = WindowInsets.ime.asPaddingValues().calculateBottomPadding()
-                val hideMiniForSearchIme by animateFloatAsState(
-                    targetValue = if (phoneAppleSearch && searchController.isMounted && imeBottomForPlayer > 48.dp && !playerOpen && playerExpansion <= .001f) 1f else 0f,
-                    animationSpec = tween(160, easing = FastOutSlowInEasing),
-                    label = "miniPlayerSearchImeHide",
-                )
+                // 搜索展开期间，迷你播放底栏与底部主导航胶囊同帧同步优雅退让，彻底避免突兀悬浮或与键盘冲突。
+                val searchMiniHideProgress = if (phoneAppleSearch) {
+                    searchSmoothstep(0.0f, 0.40f, searchController.progress.coerceIn(0f, 1f))
+                } else {
+                    0f
+                }
                 Box(
                     // 不要在这里做每帧变化的 padding/layout：PlayerHost 根节点是 BoxWithConstraints，
                     // 任何尺寸变化都会触发一次重新测量，拖拽时明显掉帧。
@@ -1127,9 +1122,7 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                         .graphicsLayer {
                             val radius = (bannerOverviewProgress * 18f).dp.toPx()
                             renderEffect = if (radius > .01f) BlurEffect(radius, radius, TileMode.Clamp) else null
-                            val searchImeFade = if (playerExpansion <= .001f) 1f - hideMiniForSearchIme else 1f
-                            alpha = (1f - bannerOverviewProgress * 0.35f) * searchImeFade
-                            translationY = if (playerExpansion <= .001f) hideMiniForSearchIme * 28.dp.toPx() else 0f
+                            alpha = 1f - bannerOverviewProgress * 0.35f
                         },
                 ) {
                     btm.m.auraplayer.ui.player.PlayerHost(model, backdrop, song = playerSong,
@@ -1141,6 +1134,7 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                         miniBottomAlign = landscapeChromeBottom,
                         secondaryProgress = secondaryProgress,
                         chromeExitProgress = materialChromeExit,
+                        searchHideProgress = searchMiniHideProgress,
                         restoreLyricsRequest = restoreLyricsRequest,
                         onExpansionProgress = { playerExpansion = it },
                         open = playerOpen, onOpenChange = { opened ->

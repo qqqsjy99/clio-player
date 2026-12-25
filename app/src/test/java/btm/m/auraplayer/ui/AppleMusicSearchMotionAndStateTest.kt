@@ -44,6 +44,7 @@ class AppleMusicSearchMotionAndStateTest {
         assertEquals(0f, startFrame.contentAlpha, 0.001f)
         assertEquals(1f, startFrame.bottomNavAlpha, 0.001f)
         assertEquals(1f, startFrame.bottomNavScale, 0.001f)
+        assertEquals(0f, startFrame.miniPlayerHideProgress, 0.001f)
 
         val endFrame = computeSearchMorphFrame(
             anchor = anchor,
@@ -67,6 +68,7 @@ class AppleMusicSearchMotionAndStateTest {
         assertEquals(1f, endFrame.scrimAlpha, 0.001f)
         assertEquals(1f, endFrame.contentAlpha, 0.001f)
         assertEquals(0f, endFrame.bottomNavAlpha, 0.001f)
+        assertEquals(1f, endFrame.miniPlayerHideProgress, 0.001f)
 
         // 中段飞行期（p = 0.45f）文字与筛选内容尚未显现，避免飞行胶囊压过下方文字
         val midFlight = computeSearchMorphFrame(
@@ -82,6 +84,7 @@ class AppleMusicSearchMotionAndStateTest {
         assertEquals(0f, midFlight.fieldContentAlpha, 0.001f)
         assertEquals(0f, midFlight.contentAlpha, 0.001f)
         assertEquals(0f, midFlight.bottomNavAlpha, 0.001f)
+        assertEquals(1f, midFlight.miniPlayerHideProgress, 0.001f)
 
         // 全程采样及轻微弹簧过冲均无 NaN、尺寸为正且透明度严格位于 [0, 1]
         val samples = listOf(-0.02f, 0f, 0.12f, 0.25f, 0.45f, 0.65f, 0.85f, 1f, 1.02f)
@@ -176,6 +179,44 @@ class AppleMusicSearchMotionAndStateTest {
         val songOnly = groupSearchResultsByCategory(SearchCategory.SONG, sample)
         assertEquals(1, songOnly.size)
         assertEquals(3, songOnly.first().items.size)
+    }
+
+    @Test
+    fun liquidPillGeometryStretchesWithVelocityAndStaysWithinTrackBounds() {
+        // 静止时与目标位置/宽度严格重合，scaleY = 1
+        val still = computeLiquidPillGeometry(leftPx = 120f, widthPx = 180f, velocityPxPerSec = 0f, trackWidthPx = 900f)
+        assertEquals(120f, still.leftPx, 0.01f)
+        assertEquals(180f, still.widthPx, 0.01f)
+        assertEquals(1f, still.scaleY, 0.001f)
+
+        // 向右高速滑行时水平柔和拉伸、垂直微压扁且绝不越出轨道范围
+        val movingRight = computeLiquidPillGeometry(leftPx = 300f, widthPx = 180f, velocityPxPerSec = 2400f, trackWidthPx = 900f)
+        assertTrue(movingRight.widthPx > 180f)
+        assertTrue(movingRight.widthPx <= 180f * 1.161f)
+        assertTrue(movingRight.scaleY in 0.92f..0.999f)
+        assertTrue(movingRight.leftPx >= 0f && movingRight.leftPx + movingRight.widthPx <= 900.01f)
+
+        // 轨道极右端也绝不越界
+        val rightEdge = computeLiquidPillGeometry(leftPx = 720f, widthPx = 180f, velocityPxPerSec = 4000f, trackWidthPx = 900f)
+        assertTrue(rightEdge.leftPx >= 0f)
+        assertTrue(rightEdge.leftPx + rightEdge.widthPx <= 900.01f)
+    }
+
+    @Test
+    fun categoryTrackVisibilityAndConcentricRadiiFollowDesignSpec() {
+        // 云端空查询态隐藏第 3 层分类轨以保持 2 层清爽布局；输入关键词后立即展示
+        assertFalse(shouldShowSearchCategoryTrack(cloud = true, query = ""))
+        assertFalse(shouldShowSearchCategoryTrack(cloud = true, query = "   "))
+        assertTrue(shouldShowSearchCategoryTrack(cloud = true, query = "Jay"))
+        // 本地模式无云端 5 平台轨，始终展示分类轨以与云端空态等高
+        assertTrue(shouldShowSearchCategoryTrack(cloud = false, query = ""))
+        assertTrue(shouldShowSearchCategoryTrack(cloud = false, query = "晴天"))
+        // 同心圆角检验：innerRadius == outerRadius - innerPadding
+        assertEquals(
+            SearchDesignTokens.CardCornerRadiusDp - SearchDesignTokens.CardInnerPaddingDp,
+            SearchDesignTokens.ConcentricArtworkRadiusDp,
+            0.01f,
+        )
     }
 
     @Test

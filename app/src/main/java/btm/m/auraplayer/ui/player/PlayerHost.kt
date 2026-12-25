@@ -228,6 +228,7 @@ private data class MiniTrackPreview(val song: Song, val direction: Float)
 internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, song: Song?,
                         secondaryProgress: Float = 0f,
                         chromeExitProgress: Float = 0f,
+                        searchHideProgress: Float = 0f,
                         restoreLyricsRequest: Int = 0,
                         landscapeMiniWidth: Dp? = null,
                         capsuleMotion: CapsuleScrollMotion? = null,
@@ -660,13 +661,25 @@ internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, song: Song?,
     }
     val chromeExitDistance = PlayerNavigationGeometry.barHeight +
         WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 24.dp
-    BoxWithConstraints(Modifier.fillMaxSize().graphicsLayer {
-        val exit = chromeExitProgress * (1f - expansion.progress)
-        alpha = 1f - exit
-        translationY = exit * chromeExitDistance.toPx()
-        val radius = (exit * 10f).dp.toPx()
-        renderEffect = if (radius > .01f) BlurEffect(radius, radius, TileMode.Clamp) else null
-    }) {
+    val miniActiveForSearch = searchHideProgress < 0.02f
+    BoxWithConstraints(
+        Modifier.fillMaxSize().graphicsLayer {
+            val exit = chromeExitProgress * (1f - expansion.progress)
+            val searchHide = searchHideProgress * (1f - expansion.progress)
+            val combinedHide = maxOf(exit, searchHide)
+            val searchScale = 1f - 0.06f * searchHide
+            alpha = (1f - combinedHide).coerceIn(0f, 1f)
+            scaleX = searchScale
+            scaleY = searchScale
+            translationY = exit * chromeExitDistance.toPx() + searchHide * 22.dp.toPx()
+            val radius = (exit * 10f).dp.toPx()
+            renderEffect = if (radius > .01f) BlurEffect(radius, radius, TileMode.Clamp) else null
+        }.drawWithContent {
+            if (maxOf(chromeExitProgress, searchHideProgress) * (1f - expansion.progress) < 0.999f) {
+                drawContent()
+            }
+        },
+    ) {
         val screenWidth = maxWidth; val screenHeight = maxHeight
         val nav = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
         val metrics = PlayerNavigationGeometry
@@ -786,10 +799,10 @@ internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, song: Song?,
             .then(if (shareActive && e > .995f) Modifier else Modifier.miniPlayerMaterial(backdrop, style, shape, e, playerBaseColor))
             .clip(shape)
             .playerDragGesture(
-                canExpand = canDrag && (!open || canRegrab),
+                canExpand = canDrag && miniActiveForSearch && (!open || canRegrab),
                 canCollapse = canDrag && (open || canRegrab),
                 headerBottom = dragHeader,
-                allowTrackSwipe = canDrag && !open && !canRegrab && appearance.swipeTracks,
+                allowTrackSwipe = canDrag && miniActiveForSearch && !open && !canRegrab && appearance.swipeTracks,
                 onStart = { axis ->
                     if (axis == PlayerDragAxis.EXPANSION) {
                         expansion.beginDrag(open, swipeRange)
@@ -917,9 +930,9 @@ internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, song: Song?,
                 }
             }
             val miniAlpha = (1f - e / .34f).coerceIn(0f, 1f)
-            if (miniAlpha > 0f) {
+            if (miniAlpha > 0f && miniActiveForSearch) {
                 Box(Modifier.matchParentSize()
-                    .clickable(enabled = !open && !shareOpening, interactionSource = remember { MutableInteractionSource() }, indication = null,
+                    .clickable(enabled = !open && !shareOpening && miniActiveForSearch, interactionSource = remember { MutableInteractionSource() }, indication = null,
                         role = if (capsuleMotion != null) Role.Button else null,
                         onClickLabel = if (capsuleMotion != null) tr("now_playing_page", "播放页") else null,
                         onClick = { onOpenChange(true) })
@@ -931,7 +944,7 @@ internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, song: Song?,
             val playOffsetX = if (capsuleMotion != null) -lerp(50.dp, 38.dp, compact) * (1f - transportDock) else (-50.dp) * (1f - transportDock)
             val transportIconSize = if (capsuleMotion != null) lerp(38.dp * .8f * .92f, 23.dp, capsuleCompact) else 38.dp * .8f * .92f
             val transportTouchSize = if (capsuleMotion != null) lerp(40.dp, 38.dp, capsuleCompact) else 40.dp
-            if (miniAlpha > 0f) Box(Modifier.fillMaxWidth().height(miniHeight)
+            if (miniAlpha > 0f && miniActiveForSearch) Box(Modifier.fillMaxWidth().height(miniHeight)
                 .graphicsLayer {
                     val progress = morphProgress.value
                     alpha = (1f - progress / .34f).coerceIn(0f, 1f)

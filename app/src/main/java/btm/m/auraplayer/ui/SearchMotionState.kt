@@ -18,6 +18,64 @@ import btm.m.auraplayer.data.Song
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlin.math.abs
+import kotlin.math.exp
+import kotlin.math.sign
+
+/** 手机版搜索界面统一圆角与间距设计 Token（遵循同心圆角规律：inner = outer - padding）。 */
+internal object SearchDesignTokens {
+    const val CardCornerRadiusDp = 22f
+    const val CardInnerPaddingDp = 10f
+    const val ConcentricArtworkRadiusDp = 12f
+    const val ConcentricIconBoxRadiusDp = 12f
+    const val TrackInnerPaddingDp = 3f
+}
+
+/** 液态滑动指示胶囊的逐帧几何（含速度驱动的水平拉伸与近似面积守恒的纵向微压缩）。 */
+internal data class LiquidPillGeometry(
+    val leftPx: Float,
+    val widthPx: Float,
+    val scaleY: Float,
+)
+
+/**
+ * 计算液态滑动指示器在轨道中的实时形变几何：
+ * - 静止（velocity = 0）时严格对齐 [leftPx] 与 [widthPx]，[scaleY] = 1f；
+ * - 滑行时随实时水平速度 [velocityPxPerSec] 沿运动方向柔和拉伸，并做指数饱和限幅；
+ * - 全程严格约束在 `[0f, trackWidthPx]` 轨道范围内，绝不越界或穿帮。
+ */
+internal fun computeLiquidPillGeometry(
+    leftPx: Float,
+    widthPx: Float,
+    velocityPxPerSec: Float,
+    trackWidthPx: Float,
+): LiquidPillGeometry {
+    val safeTrack = trackWidthPx.coerceAtLeast(1f)
+    val safeWidth = widthPx.coerceIn(1f, safeTrack)
+    val safeLeft = leftPx.coerceIn(0f, (safeTrack - safeWidth).coerceAtLeast(0f))
+    val speed = abs(velocityPxPerSec)
+    if (speed < 1f) {
+        return LiquidPillGeometry(safeLeft, safeWidth, 1f)
+    }
+    // 饱和拉伸：速度越快拉长越明显，上限约 +16% 宽度，保持优雅果冻张力不过度变形
+    val stretchFactor = 0.16f * (1f - exp(-speed / 1800f))
+    val extraWidth = (safeWidth * stretchFactor).coerceAtMost(safeTrack - safeWidth)
+    val stretchedWidth = (safeWidth + extraWidth).coerceAtMost(safeTrack)
+    // 沿运动方向偏置伸展，尾部轻拖产生液态流动感
+    val shift = if (velocityPxPerSec > 0f) -extraWidth * 0.62f else -extraWidth * 0.38f
+    val finalLeft = (safeLeft + shift).coerceIn(0f, (safeTrack - stretchedWidth).coerceAtLeast(0f))
+    val scaleY = (1f - stretchFactor * 0.42f).coerceIn(0.92f, 1f)
+    return LiquidPillGeometry(finalLeft, stretchedWidth, scaleY)
+}
+
+/**
+ * 顶部分栏按场景精简策略：
+ * - 云端空查询态只展示 2 层统一液态轨道（作用域 + 5 大音源平台），把可视空间留给历史与输入法；
+ * - 云端输入关键词后平滑展开第 3 层分类液态轨道；
+ * - 本地模式无平台行，始终展示 2 层统一液态轨道（作用域 + 本地 4 分类），切源时头部等高不跳动。
+ */
+internal fun shouldShowSearchCategoryTrack(cloud: Boolean, query: String): Boolean =
+    !cloud || query.isNotBlank()
 
 /** 根容器坐标系中的矩形几何（像素单位）。 */
 internal data class SearchRectPx(
@@ -48,6 +106,7 @@ internal data class SearchMorphFrame(
     val bottomNavAlpha: Float,
     val bottomNavTranslationY: Float,
     val bottomNavScale: Float,
+    val miniPlayerHideProgress: Float,
 )
 
 /**
@@ -132,6 +191,7 @@ internal fun computeSearchMorphFrame(
         bottomNavAlpha = 1f - navHide,
         bottomNavTranslationY = navHide * bottomNavSlideDistancePx,
         bottomNavScale = searchLerp(1f, 0.93f, navHide),
+        miniPlayerHideProgress = navHide,
     )
 }
 
