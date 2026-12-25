@@ -1169,7 +1169,6 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                             currentPlayingKey = model.current?.key,
                             isPlaybackActive = model.playbackRequested,
                             hasMiniPlayer = playerSong != null,
-                            miniBottomExtraInset = settings.navigationOffsetDp.coerceAtLeast(0).dp,
                             backEnabled = !playerOpen && playerExpansion <= .001f,
                             onDismiss = searchController::close,
                         )

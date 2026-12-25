@@ -559,4 +559,16 @@ class AppleMusicSearchMotionAndStateTest {
         )
         assertEquals(1f, closingFromIme.hideProgress, 0.001f)
     }
+
+    @Test
+    fun searchDockedMiniBottom_alignsTightlyAboveGestureBarWithoutFloatingGap() {
+        // 隐藏手势条全屏（nav=0dp）：贴合屏幕底部安全区 14dp
+        assertEquals(14f, computeSearchDockedMiniBottomDp(0f), 0.01f)
+        // 一加等矮手势条（nav=16dp，小白条顶在 ~11dp）：落于 22dp（距小白条约 11dp）
+        assertEquals(22f, computeSearchDockedMiniBottomDp(16f), 0.01f)
+        // 标准手势导航（nav=24dp，小白条顶在 ~11dp）：落于 24dp（距小白条约 13dp，不叠加额外 navigationOffset）
+        assertEquals(24f, computeSearchDockedMiniBottomDp(24f), 0.01f)
+        // 经典三键导航栏（nav=48dp）：导航栏上沿额外保留 8dp 呼吸间距
+        assertEquals(56f, computeSearchDockedMiniBottomDp(48f), 0.01f)
+    }
 }

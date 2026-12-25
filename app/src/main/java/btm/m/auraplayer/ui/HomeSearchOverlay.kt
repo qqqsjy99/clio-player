@@ -280,7 +280,6 @@ internal fun PhoneAppleMusicSearchOverlay(
     currentPlayingKey: String? = null,
     isPlaybackActive: Boolean = false,
     hasMiniPlayer: Boolean = false,
-    miniBottomExtraInset: Dp = 0.dp,
     backEnabled: Boolean = true,
     onDismiss: () -> Unit,
 ) {
@@ -482,12 +481,12 @@ internal fun PhoneAppleMusicSearchOverlay(
                         // 彻底杜绝手指上滑与惯性滑行时因 contentPadding.bottom 塌缩引发的卡顿、拉扯与强行弹回；
                         // 收起键盘且存在底部停靠迷你播放底栏时预留充足净空，保证最后一条结果可完整滚至迷你底栏上方。
                         val latchedImeBufferDp = rememberLatchedImeBufferDp(listState, query)
-                        val miniPlayerReserve = if (hasMiniPlayer) {
-                            PlayerNavigationGeometry.barHeight + PlayerNavigationGeometry.bottomSpacing + miniBottomExtraInset + 18.dp
+                        val miniPlayerBottomClearance = if (hasMiniPlayer) {
+                            computeSearchDockedMiniBottomDp(navInset.value).dp + PlayerNavigationGeometry.barHeight + 20.dp
                         } else {
-                            28.dp
+                            navInset + 28.dp
                         }
-                        val scrollBottomPadding = maxOf(navInset + miniPlayerReserve, latchedImeBufferDp + 28.dp)
+                        val scrollBottomPadding = maxOf(miniPlayerBottomClearance, latchedImeBufferDp + 28.dp)
                         val interactive = expanded && progress > 0.72f
                         when (state) {
                             SearchUiState.IDLE -> {

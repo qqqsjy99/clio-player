@@ -767,21 +767,32 @@ internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, song: Song?,
             110.dp - 50.dp * transportDock
         }
         val miniWidthPx = with(density) { miniWidth.toPx() }
-        val baseMiniY = when {
-            landscapeMini -> screenHeight - maxOf(nav, miniBottomAlign ?: 12.dp) - baseMiniHeight
-            baseCapsuleMini != null -> {
-                val bottom = lerp(baseCapsuleMini.bottom, metrics.bottomSpacing, verticalDock)
-                screenHeight - nav - navigationOffset - bottom - baseMiniHeight
+        // 搜索页底部停靠黄金位：直接贴合底部安全区/手势小白条上方约 11~13dp，不重复叠加主页 navigationOffsetDp；
+        // 退出搜索时随 searchDock (1 -> 0) 从该贴底位平滑无缝上移归位至主页导航栏上方原位。
+        val searchBottomMargin = computeSearchDockedMiniBottomDp(nav.value).dp
+        val baseMiniY = if (landscapeMini) {
+            screenHeight - maxOf(nav, miniBottomAlign ?: 12.dp) - baseMiniHeight
+        } else {
+            val normalBaseY = when {
+                baseCapsuleMini != null -> {
+                    val bottom = lerp(baseCapsuleMini.bottom, metrics.bottomSpacing, dock)
+                    screenHeight - nav - navigationOffset - bottom - baseMiniHeight
+                }
+                else -> screenHeight - nav - metrics.topInset(dock, hasMiniPlayer = true) - navigationOffset
             }
-            else -> screenHeight - nav - metrics.topInset(verticalDock, hasMiniPlayer = true) - navigationOffset
+            lerp(normalBaseY, screenHeight - searchBottomMargin - baseMiniHeight, searchDock)
         }
-        val miniY = when {
-            landscapeMini -> screenHeight - maxOf(nav, miniBottomAlign ?: 12.dp) - miniHeight
-            capsuleMini != null -> {
-                val bottom = lerp(capsuleMini.bottom, metrics.bottomSpacing, verticalDock)
-                screenHeight - nav - navigationOffset - bottom - miniHeight
+        val miniY = if (landscapeMini) {
+            screenHeight - maxOf(nav, miniBottomAlign ?: 12.dp) - miniHeight
+        } else {
+            val normalY = when {
+                capsuleMini != null -> {
+                    val bottom = lerp(capsuleMini.bottom, metrics.bottomSpacing, dock)
+                    screenHeight - nav - navigationOffset - bottom - miniHeight
+                }
+                else -> screenHeight - nav - metrics.topInset(dock, hasMiniPlayer = true) - navigationOffset
             }
-            else -> screenHeight - nav - metrics.topInset(verticalDock, hasMiniPlayer = true) - navigationOffset
+            lerp(normalY, screenHeight - searchBottomMargin - miniHeight, searchDock)
         }
         // 上滑展开手势行程绑定稳定 [0, 1] 锚点，避免弹性越位期间手势阈值漂移。
         val swipeRange = with(density) { baseMiniY.toPx().coerceAtLeast(1f) }

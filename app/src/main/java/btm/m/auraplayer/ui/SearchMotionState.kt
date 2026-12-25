@@ -191,6 +191,23 @@ internal fun resolveSearchMiniPlayerState(
 }
 
 /**
+ * 计算手机版搜索页底部停靠迷你播放底栏的下沿距屏幕底边距离（dp）：
+ * - 隐藏手势条全屏（nav <= 0.5dp）：距底边 14dp，贴合屏幕圆角安全区；
+ * - 全面屏手势导航（0.5dp < nav <= 32dp，如一加 ColorOS 16dp / 标准 Android 24dp，小白条顶边约 10~11dp）：
+ *   对齐至 max(nav, 22dp)，稳稳坐落在小白条上方约 11~13dp 的屏幕最底部黄金位，
+ *   不重复叠加主页 navigationOffsetDp 与额外间距，彻底消除悬空感与底部夹露整行歌曲；
+ * - 经典三键导航栏（nav > 32dp，如 48dp）：在导航栏上沿额外留出 8dp 呼吸间距，不紧贴按键边缘。
+ */
+internal fun computeSearchDockedMiniBottomDp(navInsetDp: Float): Float {
+    val nav = navInsetDp.coerceAtLeast(0f)
+    return when {
+        nav <= 0.5f -> 14f
+        nav > 32f -> nav + 8f
+        else -> maxOf(nav, 22f)
+    }
+}
+
+/**
  * 参考 Apple Music / iOS 流体响应的悬浮胶囊搜索形变曲线（v1.0.53 舒缓调校）：
  * 展开采用 response≈0.41s 的柔和阻尼弹簧（stiffness = 235, dampingRatio = 0.90），
  * 告别过快冲顶的「傻快」感；收起略紧实利落（stiffness = 265, dampingRatio = 0.93），
