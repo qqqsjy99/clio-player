@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="app/src/main/res/mipmap-xxxhdpi/ic_launcher.png" alt="Clio Player アイコン" width="128">
+  <img src="app/src/phone/res/mipmap-xxxhdpi/ic_launcher.png" alt="Clio Player アイコン" width="128">
 </p>
 
 <h1 align="center"><strong>Clio Player</strong></h1>
