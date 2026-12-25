@@ -1,0 +1,353 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+package btm.m.auraplayer.ui
+
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.SpringSpec
+import androidx.compose.animation.core.spring
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import btm.m.auraplayer.data.SearchCategory
+import btm.m.auraplayer.data.Song
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+
+/** 根容器坐标系中的矩形几何（像素单位）。 */
+internal data class SearchRectPx(
+    val left: Float,
+    val top: Float,
+    val width: Float,
+    val height: Float,
+) {
+    val right: Float get() = left + width
+    val bottom: Float get() = top + height
+    val isValid: Boolean get() = width > 1f && height > 1f
+}
+
+/** 单一连续进度 [progress] 下，搜索形变胶囊、底栏退让与搜索页内容的逐帧几何与透明度。 */
+internal data class SearchMorphFrame(
+    val left: Float,
+    val top: Float,
+    val width: Float,
+    val height: Float,
+    val cornerRadius: Float,
+    val iconLeftOffset: Float,
+    val fieldContentAlpha: Float,
+    val cancelAlpha: Float,
+    val cancelTranslationX: Float,
+    val scrimAlpha: Float,
+    val contentAlpha: Float,
+    val contentTranslationY: Float,
+    val bottomNavAlpha: Float,
+    val bottomNavTranslationY: Float,
+    val bottomNavScale: Float,
+)
+
+/**
+ * 参考 Apple Music 的悬浮胶囊搜索形变曲线：
+ * 展开带极克制的弹性阻尼到位，收起干脆紧实回位，并支持中途打断平滑反向。
+ */
+internal fun searchMorphSpring(expanding: Boolean): SpringSpec<Float> =
+    if (expanding) {
+        spring(dampingRatio = 0.86f, stiffness = 420f, visibilityThreshold = 0.001f)
+    } else {
+        spring(dampingRatio = 0.94f, stiffness = 390f, visibilityThreshold = 0.001f)
+    }
+
+internal fun searchSmoothstep(edge0: Float, edge1: Float, x: Float): Float {
+    if (edge1 <= edge0) return if (x >= edge1) 1f else 0f
+    val t = ((x - edge0) / (edge1 - edge0)).coerceIn(0f, 1f)
+    return t * t * (3f - 2f * t)
+}
+
+internal fun searchLerp(start: Float, stop: Float, fraction: Float): Float =
+    start + (stop - start) * fraction
+
+/**
+ * 计算搜索按钮形变为顶部搜索栏的精确逐帧参数。
+ *
+ * 关键保证：
+ * - `progress == 0f` 时输出几何与 [anchor] 像素级完全重合，图标精确居中，便于与底部圆钮无缝交接；
+ * - `progress == 1f` 时输出几何与 [target] 像素级完全重合，输入框与取消键满不透明度就绪；
+ * - 弹簧极微小过冲只作用于位置与尺寸并做下界保护，圆角、透明度严格钳制在合法范围。
+ */
+internal fun computeSearchMorphFrame(
+    anchor: SearchRectPx,
+    target: SearchRectPx,
+    progress: Float,
+    iconSizePx: Float,
+    fieldIconStartPaddingPx: Float,
+    cancelSlideDistancePx: Float,
+    contentSlideDistancePx: Float,
+    bottomNavSlideDistancePx: Float,
+): SearchMorphFrame {
+    val safeAnchor = if (anchor.isValid) anchor else target
+    val clamped = progress.coerceIn(0f, 1f)
+    val morph = progress.coerceIn(-0.02f, 1.025f)
+
+    val width = searchLerp(safeAnchor.width, target.width, morph).coerceAtLeast(minOf(safeAnchor.width, target.width) * 0.85f)
+    val height = searchLerp(safeAnchor.height, target.height, morph).coerceAtLeast(minOf(safeAnchor.height, target.height) * 0.85f)
+    // 使用中心点插值避免宽高度变化与左上角偏移相互抵消产生折线轨迹。
+    val anchorCenterX = safeAnchor.left + safeAnchor.width * 0.5f
+    val anchorCenterY = safeAnchor.top + safeAnchor.height * 0.5f
+    val targetCenterX = target.left + target.width * 0.5f
+    val targetCenterY = target.top + target.height * 0.5f
+    val centerX = searchLerp(anchorCenterX, targetCenterX, morph)
+    val centerY = searchLerp(anchorCenterY, targetCenterY, morph)
+    val left = centerX - width * 0.5f
+    val top = centerY - height * 0.5f
+    val cornerRadius = (minOf(width, height) * 0.5f).coerceAtLeast(1f)
+
+    val startIconLeft = ((safeAnchor.width - iconSizePx) * 0.5f).coerceAtLeast(0f)
+    val iconLeftOffset = searchLerp(startIconLeft, fieldIconStartPaddingPx, searchSmoothstep(0.05f, 0.78f, clamped))
+
+    // 胶囊拉宽到位后再淡入文字与清除键，收起时抢先淡出避免被窄胶囊挤压截断；
+    // 筛选条与内容区同样在胶囊飞抵顶部前错峰进出，避免飞行中的胶囊压过文字。
+    val fieldContentAlpha = searchSmoothstep(0.52f, 0.88f, clamped)
+    val cancelPhase = searchSmoothstep(0.55f, 0.94f, clamped)
+    val scrimAlpha = searchSmoothstep(0.0f, 0.72f, clamped)
+    val contentAlpha = searchSmoothstep(0.58f, 0.96f, clamped)
+    val navHide = searchSmoothstep(0.0f, 0.40f, clamped)
+
+    return SearchMorphFrame(
+        left = left,
+        top = top,
+        width = width,
+        height = height,
+        cornerRadius = cornerRadius,
+        iconLeftOffset = iconLeftOffset,
+        fieldContentAlpha = fieldContentAlpha,
+        cancelAlpha = cancelPhase,
+        cancelTranslationX = (1f - cancelPhase) * cancelSlideDistancePx,
+        scrimAlpha = scrimAlpha,
+        contentAlpha = contentAlpha,
+        contentTranslationY = (1f - contentAlpha) * contentSlideDistancePx,
+        bottomNavAlpha = 1f - navHide,
+        bottomNavTranslationY = navHide * bottomNavSlideDistancePx,
+        bottomNavScale = searchLerp(1f, 0.93f, navHide),
+    )
+}
+
+/**
+ * 统一协调搜索入口按钮、底栏退让、背景模糊与搜索形变胶囊的单一状态源。
+ *
+ * 消除原来 Overlay -> SideEffect -> AuraRoot 的跨帧滞后：
+ * - [isMounted] 为 true 时由形变胶囊全权接管渲染，底部原圆钮在同帧隐藏；
+ * - 关闭动画彻底归零后才将 [isMounted] 置 false，同帧把渲染权交还给底部原圆钮，彻底杜绝末端闪烁或双影。
+ */
+@Stable
+internal class SearchTransitionController(
+    private val scope: CoroutineScope,
+) {
+    private val animatable = Animatable(0f)
+    private var activeJob: Job? = null
+
+    var isExpanded by mutableStateOf(false)
+        private set
+
+    var isMounted by mutableStateOf(false)
+        private set
+
+    /** 当前连续动效进度（实时读取 Animatable，零帧滞后）。 */
+    val progress: Float
+        get() = animatable.value
+
+    /** 根容器在窗口中的左上角坐标。 */
+    var rootOriginInWindow by mutableStateOf(Offset.Zero)
+        private set
+
+    /** 触发搜索的入口按钮在窗口中的边界。 */
+    var anchorBoundsInWindow by mutableStateOf<Rect?>(null)
+        private set
+
+    /** 将触发按钮坐标换算到根容器坐标系中。 */
+    val anchorRectInRoot: SearchRectPx?
+        get() {
+            val rect = anchorBoundsInWindow ?: return null
+            val candidate = SearchRectPx(
+                left = rect.left - rootOriginInWindow.x,
+                top = rect.top - rootOriginInWindow.y,
+                width = rect.width,
+                height = rect.height,
+            )
+            return candidate.takeIf { it.isValid }
+        }
+
+    fun updateRootOrigin(origin: Offset) {
+        if (rootOriginInWindow != origin) {
+            rootOriginInWindow = origin
+        }
+    }
+
+    fun updateAnchorBounds(bounds: Rect) {
+        if (bounds.width > 1f && bounds.height > 1f && anchorBoundsInWindow != bounds) {
+            anchorBoundsInWindow = bounds
+        }
+    }
+
+    fun open() {
+        isMounted = true
+        isExpanded = true
+        activeJob?.cancel()
+        activeJob = scope.launch {
+            animatable.animateTo(1f, searchMorphSpring(expanding = true))
+            animatable.snapTo(1f)
+        }
+    }
+
+    fun close() {
+        if (!isMounted && !isExpanded) return
+        isExpanded = false
+        activeJob?.cancel()
+        activeJob = scope.launch {
+            animatable.animateTo(0f, searchMorphSpring(expanding = false))
+            animatable.snapTo(0f)
+            if (!isExpanded) {
+                isMounted = false
+            }
+        }
+    }
+
+    fun toggle() {
+        if (isExpanded) close() else open()
+    }
+
+    fun closeImmediately() {
+        activeJob?.cancel()
+        isExpanded = false
+        isMounted = false
+        scope.launch {
+            animatable.snapTo(0f)
+        }
+    }
+}
+
+@Composable
+internal fun rememberSearchTransitionController(): SearchTransitionController {
+    val scope = rememberCoroutineScope()
+    return remember(scope) { SearchTransitionController(scope) }
+}
+
+/** 搜索界面主内容区清晰状态机。 */
+internal enum class SearchUiState {
+    IDLE,
+    LOADING,
+    ERROR,
+    EMPTY_RESULTS,
+    RESULTS,
+}
+
+internal fun resolveSearchUiState(
+    query: String,
+    searching: Boolean,
+    error: String?,
+    resultCount: Int,
+): SearchUiState = when {
+    query.isBlank() -> SearchUiState.IDLE
+    searching -> SearchUiState.LOADING
+    !error.isNullOrBlank() && resultCount == 0 -> SearchUiState.ERROR
+    resultCount == 0 -> SearchUiState.EMPTY_RESULTS
+    else -> SearchUiState.RESULTS
+}
+
+internal enum class SearchSuggestionKind {
+    HISTORY,
+    LOCAL_TRACK,
+    LOCAL_ARTIST,
+    LOCAL_ALBUM,
+}
+
+internal data class SearchSuggestionItem(
+    val text: String,
+    val subtitle: String,
+    val kind: SearchSuggestionKind,
+)
+
+/**
+ * 结合搜索历史与本地曲库元数据生成的轻量化实时联想建议：
+ * 优先历史前缀/包含匹配，再补足本地艺人、专辑与曲目标题，保证去重与顺序稳定。
+ */
+internal fun buildSearchSuggestions(
+    query: String,
+    history: List<String>,
+    localSongs: List<Song>,
+    limit: Int = 5,
+): List<SearchSuggestionItem> {
+    val trimmed = query.trim()
+    if (trimmed.isEmpty() || limit <= 0) return emptyList()
+    val results = ArrayList<SearchSuggestionItem>(limit)
+    val seen = HashSet<String>()
+    fun tryAdd(text: String, subtitle: String, kind: SearchSuggestionKind): Boolean {
+        val clean = text.trim()
+        if (clean.isEmpty() || clean.equals(trimmed, ignoreCase = true)) return false
+        if (!seen.add(clean.lowercase())) return false
+        results.add(SearchSuggestionItem(clean, subtitle, kind))
+        return results.size >= limit
+    }
+
+    // 1. 历史记录优先（前缀匹配排在子串匹配之前）
+    val historyMatches = history.filter { it.contains(trimmed, ignoreCase = true) }
+        .sortedBy { if (it.startsWith(trimmed, ignoreCase = true)) 0 else 1 }
+    for (item in historyMatches) {
+        if (tryAdd(item, "", SearchSuggestionKind.HISTORY)) return results
+    }
+
+    // 2. 本地艺人 / 专辑 / 曲目标题快速联想
+    for (song in localSongs) {
+        if (song.artist.contains(trimmed, ignoreCase = true)) {
+            if (tryAdd(song.artist, "", SearchSuggestionKind.LOCAL_ARTIST)) return results
+        }
+        if (song.album.contains(trimmed, ignoreCase = true)) {
+            if (tryAdd(song.album, song.artist, SearchSuggestionKind.LOCAL_ALBUM)) return results
+        }
+        if (song.title.contains(trimmed, ignoreCase = true)) {
+            if (tryAdd(song.title, song.artist, SearchSuggestionKind.LOCAL_TRACK)) return results
+        }
+    }
+    return results
+}
+
+internal data class SearchResultSection(
+    val category: SearchCategory,
+    val items: List<HomeSearchResult>,
+)
+
+/**
+ * 当处于「综合」分类且结果包含多种类型时，按 Apple Music 搜索结果层级分组：
+ * 艺人 -> 专辑 -> 单曲 -> 歌词 -> 声音 -> 博客。
+ * 若结果只有单一类别或明确选择了具体分类，则保持扁平顺序不额外加分组头。
+ */
+internal fun groupSearchResultsByCategory(
+    category: SearchCategory,
+    results: List<HomeSearchResult>,
+): List<SearchResultSection> {
+    if (results.isEmpty()) return emptyList()
+    val actionable = results.filterNot { it.key == "more" }
+    if (category != SearchCategory.ALL) {
+        return listOf(SearchResultSection(category, actionable))
+    }
+    val distinctKinds = actionable.mapNotNull { it.category }.distinct()
+    if (distinctKinds.size <= 1) {
+        return listOf(SearchResultSection(distinctKinds.firstOrNull() ?: SearchCategory.SONG, actionable))
+    }
+    val order = listOf(
+        SearchCategory.ARTIST,
+        SearchCategory.ALBUM,
+        SearchCategory.SONG,
+        SearchCategory.LYRICS,
+        SearchCategory.VOICE,
+        SearchCategory.BLOG,
+        SearchCategory.ALL,
+    )
+    return order.mapNotNull { kind ->
+        val matching = actionable.filter { (it.category ?: SearchCategory.SONG) == kind }
+        if (matching.isEmpty()) null else SearchResultSection(kind, matching)
+    }
+}

@@ -286,10 +286,17 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
     val collectionDestinationIds get() = collectionDestinations.keys.toSet()
     fun collectionDestination(id: Long) = collectionDestinations[id]
     var directory by mutableStateOf<MusicDirectory?>(null); private set
+    private data class PendingSearchRequest(
+        val request: MusicSearchRequest = MusicSearchRequest(),
+        val immediate: Boolean = false,
+    )
     var searchQuery by mutableStateOf(""); private set
     var searchResults by mutableStateOf<List<Song>>(emptyList()); private set
     var searching by mutableStateOf(false); private set
+    var searchLoadingMore by mutableStateOf(false); private set
     var searchHasMore by mutableStateOf(false); private set
+    var searchError by mutableStateOf<String?>(null); private set
+    var searchHistory by mutableStateOf(app.searchHistory.read()); private set
     var sourceSwitching by mutableStateOf(false); private set
     var dlnaDevices by mutableStateOf<List<btm.m.auraplayer.cast.dlna.DlnaDevice>>(emptyList()); private set
     var dlnaDiscovering by mutableStateOf(false); private set
@@ -305,7 +312,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
     var searchCloud by mutableStateOf(!app.settings.value.cloudDisabled); private set
     var searchCategory by mutableStateOf(SearchCategory.ALL); private set
     var searchHits by mutableStateOf<List<MusicSearchHit>>(emptyList()); private set
-    private val queries = MutableStateFlow(MusicSearchRequest())
+    private val queries = MutableStateFlow(PendingSearchRequest())
     private var searchRevision = 0
     var cloudLikedIds by mutableStateOf<Set<Long>>(emptySet()); private set
     var cloudLikesReady by mutableStateOf(false); private set
@@ -566,7 +573,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         leaveHeartbeat()
         cloudGeneration++
         cloudJob?.cancel(); qqGeneration++; qqAccountJob?.cancel(); qqJob?.cancel(); qqLoading = false; qqBusy = false
-        queries.value.takeIf { it.cloud }?.let { searchCloud = false; submitSearch() }
+        queries.value.request.takeIf { it.cloud }?.let { searchCloud = false; submitSearch(immediate = true) }
         controller?.let { player ->
             val keep = (0 until player.mediaItemCount).filter { !songFor(player.getMediaItemAt(it)).cloud }
             if (keep.size != player.mediaItemCount) {
@@ -838,24 +845,44 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch {
             @OptIn(FlowPreview::class)
-            queries.debounce(300).collectLatest { request ->
+            queries.debounce { pending ->
+                when {
+                    pending.immediate || pending.request.query.isBlank() -> 0L
+                    !pending.request.cloud -> 60L
+                    else -> 260L
+                }
+            }.collectLatest { pending ->
+                val request = pending.request
                 searchJob?.cancel()
+                searchLoadingMore = false
+                searchError = null
                 searching = request.query.isNotBlank()
                 try {
-                    if (request.query.isBlank()) { searchHits = emptyList(); searchResults = emptyList(); searchHasMore = false }
-                    else {
+                    if (request.query.isBlank()) {
+                        searchHits = emptyList()
+                        searchResults = emptyList()
+                        searchHasMore = false
+                    } else {
                         val page = if (request.cloud) cloudSearch(request.query, request.category, 0, request.source) else localSearch(request)
                         ensureActive()
-                        if (request != queries.value) return@collectLatest
-                        searchHits = page.items; searchHasMore = page.hasMore; cloudSearchOffset = page.nextOffset
+                        if (request != queries.value.request) return@collectLatest
+                        searchHits = page.items
+                        searchHasMore = page.hasMore
+                        cloudSearchOffset = page.nextOffset
                         searchResults = page.items.filter { it.kind == SearchCategory.SONG || it.kind == SearchCategory.LYRICS }.mapNotNull { it.song }
                         knownSongs.putAll(searchResults.associateBy { it.key })
                         if (request.cloud && lastCloudError != null && loginMessage == lastCloudError) loginMessage = ""
                         if (request.cloud) lastCloudError = null
                     }
-                } catch (e: CancellationException) { throw e }
-                catch (_: Exception) { error = tr("cloud_search_failed", "云端搜索失败，请重试") }
-                finally { if (queries.value == request) searching = false }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    if (request == queries.value.request) {
+                        searchError = tr("cloud_search_failed", "云端搜索失败，请重试")
+                    }
+                } finally {
+                    if (queries.value.request == request) searching = false
+                }
             }
         }
     }
@@ -990,7 +1017,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
             if (after.cloudSearchSource in setOf("all", PROVIDER_QQ, PROVIDER_KUWO, PROVIDER_KUGOU) &&
                 searchCategory !in listOf(SearchCategory.ALL, SearchCategory.SONG)
             ) searchCategory = SearchCategory.ALL
-            submitSearch()
+            submitSearch(immediate = true)
         }
         if (before.whitelist != after.whitelist || before.blacklist != after.blacklist || before.filenameBlockRules != after.filenameBlockRules ||
             before.durationFilter != after.durationFilter || before.minimumSeconds != after.minimumSeconds) refreshLibrary(debounce = true)
@@ -2307,37 +2334,94 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         localMusicSearch(songs, request)
     }
 
-    fun search(query: String) { if (query != searchQuery) { searchQuery = query; submitSearch() } }
+    fun search(query: String) {
+        if (query != searchQuery) {
+            searchQuery = query
+            submitSearch(immediate = query.isBlank())
+        }
+    }
+
+    /** 键盘提交、点击历史或点击联想词时立即执行搜索，并记录至本地搜索历史。 */
+    fun submitSearchNow(query: String = searchQuery) {
+        val normalized = query.trim()
+        if (query != searchQuery) {
+            searchQuery = query
+        }
+        if (normalized.isNotEmpty()) {
+            recordSearchHistory(normalized)
+        }
+        submitSearch(immediate = true)
+    }
+
+    fun retrySearch() {
+        if (searchQuery.isNotBlank()) {
+            submitSearch(immediate = true)
+        }
+    }
+
+    fun recordSearchHistory(query: String) {
+        searchHistory = app.searchHistory.record(query)
+    }
+
+    fun removeSearchHistory(query: String) {
+        searchHistory = app.searchHistory.remove(query)
+    }
+
+    fun clearSearchHistory() {
+        searchHistory = app.searchHistory.clear()
+    }
+
     fun changeSearchScope(cloud: Boolean) {
         searchCloud = cloud
         if (cloud && settings.value.cloudSearchSource in setOf("all", PROVIDER_QQ, PROVIDER_KUWO, PROVIDER_KUGOU) &&
             searchCategory !in listOf(SearchCategory.ALL, SearchCategory.SONG)
         ) searchCategory = SearchCategory.ALL
         if (!cloud && searchCategory.apiType > 100) searchCategory = SearchCategory.ALL
-        submitSearch()
+        submitSearch(immediate = true)
     }
-    fun changeSearchCategory(category: SearchCategory) { searchCategory = category; submitSearch() }
-    private fun submitSearch() {
-        searchJob?.cancel(); searchHits = emptyList(); searchResults = emptyList(); searchHasMore = false
+
+    fun changeSearchCategory(category: SearchCategory) {
+        searchCategory = category
+        submitSearch(immediate = true)
+    }
+
+    private fun submitSearch(immediate: Boolean = false) {
+        searchJob?.cancel()
+        searchHits = emptyList()
+        searchResults = emptyList()
+        searchHasMore = false
+        searchLoadingMore = false
+        searchError = null
         searching = searchQuery.isNotBlank()
-        queries.value = MusicSearchRequest(searchQuery, searchCloud, searchCategory, settings.value.cloudSearchSource, ++searchRevision)
+        queries.value = PendingSearchRequest(
+            request = MusicSearchRequest(searchQuery, searchCloud, searchCategory, settings.value.cloudSearchSource, ++searchRevision),
+            immediate = immediate,
+        )
     }
+
     fun loadMoreSearch() {
-        if (searching || !searchHasMore || !searchCloud) return
-        val request = queries.value
+        if (searching || searchLoadingMore || !searchHasMore || !searchCloud) return
+        val request = queries.value.request
         searchJob = viewModelScope.launch {
-            searching = true
+            searchLoadingMore = true
             try {
                 val page = cloudSearch(request.query, request.category, cloudSearchOffset, request.source)
-                if (request == queries.value) {
-                    cloudSearchOffset = page.nextOffset; searchHasMore = page.hasMore
+                if (request == queries.value.request) {
+                    cloudSearchOffset = page.nextOffset
+                    searchHasMore = page.hasMore
                     searchHits = (searchHits + page.items).distinctBy { it.key }
                     searchResults = searchHits.filter { it.kind == SearchCategory.SONG || it.kind == SearchCategory.LYRICS }.mapNotNull { it.song }
                     knownSongs.putAll(searchResults.associateBy { it.key })
                 }
-            } catch (e: CancellationException) { throw e }
-            catch (_: Exception) { error = tr("cloud_search_failed", "云端搜索失败，请重试") }
-            finally { if (queries.value == request) searching = false }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                if (request == queries.value.request) {
+                    searchError = tr("cloud_search_failed", "云端搜索失败，请重试")
+                }
+            } finally {
+                if (queries.value.request == request) searchLoadingMore = false
+            }
         }
     }
     fun openSearchHit(hit: MusicSearchHit) {

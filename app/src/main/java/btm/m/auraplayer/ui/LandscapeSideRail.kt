@@ -18,9 +18,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -48,6 +51,7 @@ fun LandscapeSideRail(
     selectedTab: Int,
     onSettings: () -> Unit,
     onSearch: () -> Unit,
+    onSearchAnchorBounds: ((Rect) -> Unit)? = null,
     pager: PagerState?,
     onPage: (Int) -> Unit,
     open: (String) -> Unit,
@@ -96,7 +100,16 @@ fun LandscapeSideRail(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            RailIconButton(MiuixIcons.Regular.Search, tr("search", "搜索"), onSearch)
+            RailIconButton(
+                MiuixIcons.Regular.Search,
+                tr("search", "搜索"),
+                onSearch,
+                modifier = if (onSearchAnchorBounds != null) {
+                    Modifier.onGloballyPositioned { onSearchAnchorBounds(it.boundsInWindow()) }
+                } else {
+                    Modifier
+                },
+            )
             RailIconButton(MiuixIcons.Regular.Settings, tr("settings", "设置"), onSettings)
         }
 
@@ -326,10 +339,10 @@ private fun RailQueueRow(song: Song, isCurrent: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-private fun RailIconButton(icon: ImageVector, label: String, onClick: () -> Unit) {
+private fun RailIconButton(icon: ImageVector, label: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val car = BuildConfig.CLIO_CAR_EDITION
     Box(
-        Modifier.size(if (car) 48.dp else 34.dp).clip(RoundedCornerShape(if (car) 12.dp else 10.dp)).clickable(onClick = onClick),
+        modifier.size(if (car) 48.dp else 34.dp).clip(RoundedCornerShape(if (car) 12.dp else 10.dp)).clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Icon(icon, contentDescription = label, tint = MiuixTheme.colorScheme.onSurfaceVariantSummary, modifier = Modifier.size(if (car) 22.dp else 19.dp))

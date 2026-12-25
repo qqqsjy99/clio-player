@@ -2,52 +2,135 @@
 package btm.m.auraplayer.ui
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.*
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedContentTransitionScope
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterExitState
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
-import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.runtime.*
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.blur as contentBlur
 import androidx.compose.ui.draw.BlurredEdgeTreatment
+import androidx.compose.ui.draw.blur as contentBlur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
-import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
@@ -55,16 +138,19 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import btm.m.auraplayer.BuildConfig
 import btm.m.auraplayer.data.SearchCategory
-import btm.m.auraplayer.ui.navigation.InteractiveHighlight
+import btm.m.auraplayer.data.Song
+import btm.m.auraplayer.ui.SeamlessCard as Card
 import btm.m.auraplayer.ui.navigation.DampedDragAnimation
+import btm.m.auraplayer.ui.navigation.InteractiveHighlight
 import btm.m.auraplayer.ui.navigation.NavigationMaterial
 import btm.m.auraplayer.ui.navigation.TabPagerSpring
+import btm.m.auraplayer.ui.player.PlayerNavigationGeometry
 import btm.m.auraplayer.ui.player.safeLiquidLensAmountPx
 import btm.m.auraplayer.ui.player.safeLiquidLensHeightPx
 import com.kyant.backdrop.Backdrop
 import com.kyant.backdrop.backdrops.layerBackdrop
-import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.kyant.backdrop.backdrops.rememberCombinedBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.kyant.backdrop.drawBackdrop
 import com.kyant.backdrop.drawPlainBackdrop
 import com.kyant.backdrop.effects.blur
@@ -73,17 +159,19 @@ import com.kyant.backdrop.effects.runtimeShaderEffect
 import com.kyant.backdrop.effects.vibrancy
 import com.kyant.backdrop.highlight.Highlight
 import com.kyant.backdrop.shadow.Shadow
-import btm.m.auraplayer.ui.SeamlessCard as Card
+import kotlinx.coroutines.delay
 import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.extended.ChevronForward
 import top.yukonga.miuix.kmp.icon.extended.Close
 import top.yukonga.miuix.kmp.icon.extended.Search
-import top.yukonga.miuix.kmp.icon.extended.ChevronForward
 import top.yukonga.miuix.kmp.shader.isRuntimeShaderSupported
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 internal val SEARCH_GLASS_BLUR = 8.dp
@@ -98,13 +186,22 @@ internal data class HomeSearchResult(
     val artwork: String = "",
     val showVipBadge: Boolean = false,
     val requiresService: Boolean = true,
+    val category: SearchCategory? = null,
     val onClick: () -> Unit,
     val onMore: (() -> Unit)? = null,
 )
 
+internal data class SearchQuickShortcut(
+    val key: String,
+    val title: String,
+    val subtitle: String,
+    val artwork: String = "",
+    val onClick: () -> Unit,
+)
+
 internal data class SearchFilterSelection(val cloud: Boolean, val category: SearchCategory, val sourceIndex: Int) {
     fun isAfter(previous: SearchFilterSelection): Boolean = when {
-        // Visual order is cloud (left) then local (right), so moving to local is "after".
+        // 视觉顺序为左「云端」、右「本地」，因此切向本地为向右推进。
         cloud != previous.cloud -> !cloud
         sourceIndex != previous.sourceIndex -> sourceIndex > previous.sourceIndex
         else -> category.ordinal > previous.category.ordinal
@@ -120,7 +217,1627 @@ private val SearchFilterSpring = spring(
 private data class SearchResultsState(val query: String, val searching: Boolean, val results: List<HomeSearchResult>)
 private data class SearchPanelState(val filters: SearchFilterSelection, val results: SearchResultsState)
 
-/** Only the result layer is recorded for the search header. */
+/**
+ * 手机版搜索界面入口（参考 Apple Music 悬浮胶囊形变 + 清晰分层状态机）。
+ * 车机版保持既有 [HomeSearchOverlay] 分支不变。
+ */
+@Composable
+internal fun PhoneAppleMusicSearchOverlay(
+    controller: SearchTransitionController,
+    navigationStyle: String,
+    cloudEnabled: Boolean,
+    bottomChromeInset: Dp,
+    query: String,
+    onQueryChange: (String) -> Unit,
+    onSubmitQuery: (String) -> Unit,
+    results: List<HomeSearchResult>,
+    searching: Boolean,
+    loadingMore: Boolean,
+    hasMore: Boolean,
+    onLoadMore: () -> Unit,
+    searchError: String?,
+    onRetry: () -> Unit,
+    filters: SearchFilterSelection,
+    onScopeChange: (Boolean) -> Unit,
+    onCategoryChange: (SearchCategory) -> Unit,
+    onCloudSourceChange: (Int) -> Unit,
+    history: List<String>,
+    onSelectHistory: (String) -> Unit,
+    onRemoveHistory: (String) -> Unit,
+    onClearHistory: () -> Unit,
+    localSongs: List<Song>,
+    quickShortcuts: List<SearchQuickShortcut>,
+    localLibrarySummary: String,
+    onDismiss: () -> Unit,
+) {
+    val expanded = controller.isExpanded
+    val progress = controller.progress
+    val focusManager = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    val focusRequester = remember { FocusRequester() }
+    val density = LocalDensity.current
+    val layout = LocalAuraLayout.current
+    val scheme = MiuixTheme.colorScheme
+    val dark = scheme.surface.luminance() < .5f
+    val colorStyle = LocalAppInterfaceStyle.current == AppInterfaceStyle.COLOR
+    val material = rememberModuleNavigationMaterial(navigationStyle)
+    val baseBackdrop = LocalToolbarBackdrop.current ?: rememberLayerBackdrop()
+    val searchTitle = tr("category_search_title", "搜索")
+    val cancelLabel = tr("cancel", "取消")
+
+    val dismissWithKeyboard: () -> Unit = {
+        focusManager.clearFocus(force = true)
+        keyboard?.hide()
+        onDismiss()
+    }
+
+    // 收起时立即释放焦点并收键盘；展开时交由输入框挂载后即时聚焦，保证每次展开 100% 稳定弹起键盘。
+    LaunchedEffect(expanded) {
+        if (!expanded) {
+            focusManager.clearFocus(force = true)
+            keyboard?.hide()
+        }
+    }
+
+    BackHandler(enabled = expanded) { dismissWithKeyboard() }
+
+    val scrollDismissKeyboard = remember(focusManager, keyboard) {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (source == NestedScrollSource.UserInput && abs(available.y) > 2f) {
+                    focusManager.clearFocus()
+                    keyboard?.hide()
+                }
+                return Offset.Zero
+            }
+        }
+    }
+
+    val topInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val navInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val imeBottom = WindowInsets.ime.asPaddingValues().calculateBottomPadding()
+    val listBottomPadding = maxOf(bottomChromeInset + 16.dp, imeBottom + 16.dp)
+
+    BoxWithConstraints(
+        Modifier
+            .fillMaxSize()
+            .semantics { paneTitle = searchTitle },
+    ) {
+        val horizontalMargin = layout.pageMargin
+        val maxContentWidth = if (layout.landscape) minOf(maxWidth - horizontalMargin * 2, 720.dp) else minOf(maxWidth - horizontalMargin * 2, 560.dp)
+        val contentStart = (maxWidth - maxContentWidth) / 2f
+        val barTop = topInset + if (layout.landscape) 8.dp else 10.dp
+        val barHeight = if (layout.landscape) 44.dp else 48.dp
+        val cancelSlotWidth = 64.dp
+        val cancelGap = 8.dp
+        val targetFieldWidth = (maxContentWidth - cancelSlotWidth - cancelGap).coerceAtLeast(160.dp)
+
+        val fallbackAnchor = remember(maxWidth, maxHeight, navInset, density) {
+            with(density) {
+                val sizePx = PlayerNavigationGeometry.barHeight.toPx()
+                val leftPx = (maxWidth - PlayerNavigationGeometry.outerInset - PlayerNavigationGeometry.barHeight).toPx()
+                val topPx = (maxHeight - navInset - PlayerNavigationGeometry.bottomSpacing - PlayerNavigationGeometry.barHeight).toPx()
+                SearchRectPx(leftPx, topPx, sizePx, sizePx)
+            }
+        }
+        val anchorRect = controller.anchorRectInRoot ?: fallbackAnchor
+        val targetRect = with(density) {
+            SearchRectPx(
+                left = contentStart.toPx(),
+                top = barTop.toPx(),
+                width = targetFieldWidth.toPx(),
+                height = barHeight.toPx(),
+            )
+        }
+        val frame = with(density) {
+            computeSearchMorphFrame(
+                anchor = anchorRect,
+                target = targetRect,
+                progress = progress,
+                iconSizePx = 22.dp.toPx(),
+                fieldIconStartPaddingPx = 15.dp.toPx(),
+                cancelSlideDistancePx = 20.dp.toPx(),
+                contentSlideDistancePx = 24.dp.toPx(),
+                bottomNavSlideDistancePx = 20.dp.toPx(),
+            )
+        }
+        val fieldMounted = frame.fieldContentAlpha > 0.01f
+        LaunchedEffect(expanded, fieldMounted) {
+            if (expanded && fieldMounted) {
+                delay(24)
+                if (controller.isExpanded) {
+                    runCatching { focusRequester.requestFocus() }
+                    keyboard?.show()
+                }
+            }
+        }
+
+        // 1. 柔和通透的整页背景层（深浅色与关闭取色岩灰模式均保持纯净易读）
+        val backdropColor = if (dark) {
+            scheme.surface.copy(alpha = 0.90f * frame.scrimAlpha)
+        } else {
+            scheme.surface.copy(alpha = 0.92f * frame.scrimAlpha)
+        }
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(backdropColor)
+                .clickable(
+                    enabled = expanded && progress > 0.25f,
+                    interactionSource = null,
+                    indication = null,
+                    onClick = dismissWithKeyboard,
+                )
+                .clearAndSetSemantics {},
+        )
+
+        // 2. 搜索页主体区域（筛选条 + 状态机内容区，与顶部形变胶囊同步平滑入场/退场）
+        if (frame.contentAlpha > 0.002f) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(top = barTop + barHeight + if (layout.landscape) 8.dp else 10.dp)
+                    .graphicsLayer {
+                        alpha = frame.contentAlpha
+                        translationY = frame.contentTranslationY
+                    },
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                // 分层筛选控制区：一级（云端|本地） -> 二级（云端音源平台） -> 三级（搜索分类）
+                AppleMusicSearchFilterHeader(
+                    cloudEnabled = cloudEnabled,
+                    filters = filters,
+                    compactLandscape = layout.landscape,
+                    onScopeChange = onScopeChange,
+                    onCategoryChange = onCategoryChange,
+                    onCloudSourceChange = onCloudSourceChange,
+                    modifier = Modifier.width(maxContentWidth),
+                )
+
+                Spacer(Modifier.height(if (layout.landscape) 6.dp else 8.dp))
+
+                // 主内容状态机区域
+                val uiState = resolveSearchUiState(
+                    query = query,
+                    searching = searching,
+                    error = searchError,
+                    resultCount = results.size,
+                )
+                val suggestions = remember(query, history, localSongs) {
+                    if (query.isBlank()) emptyList() else buildSearchSuggestions(query, history, localSongs, limit = 4)
+                }
+
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .nestedScroll(scrollDismissKeyboard),
+                    contentAlignment = Alignment.TopCenter,
+                ) {
+                    val contentKey = Triple(filters.cloud, filters.sourceIndex, filters.category)
+                    AnimatedContent(
+                        targetState = contentKey to uiState,
+                        contentKey = { it },
+                        transitionSpec = {
+                            fadeIn(tween(180, easing = FastOutSlowInEasing)) togetherWith
+                                fadeOut(tween(120, easing = FastOutSlowInEasing))
+                        },
+                        label = "appleMusicSearchBody",
+                        modifier = Modifier.width(maxContentWidth).fillMaxHeight(),
+                    ) { (_, state) ->
+                        val listState = rememberLazyListState()
+                        val interactive = expanded && progress > 0.72f
+                        when (state) {
+                            SearchUiState.IDLE -> {
+                                SearchIdleContent(
+                                    cloud = filters.cloud,
+                                    sourceIndex = filters.sourceIndex,
+                                    history = history,
+                                    quickShortcuts = quickShortcuts,
+                                    localLibrarySummary = localLibrarySummary,
+                                    listState = listState,
+                                    bottomPadding = listBottomPadding,
+                                    enabled = interactive,
+                                    onSelectHistory = { term ->
+                                        focusManager.clearFocus()
+                                        keyboard?.hide()
+                                        onSelectHistory(term)
+                                    },
+                                    onRemoveHistory = onRemoveHistory,
+                                    onClearHistory = onClearHistory,
+                                    onQuickShortcutClick = { shortcut ->
+                                        focusManager.clearFocus()
+                                        keyboard?.hide()
+                                        shortcut.onClick()
+                                    },
+                                )
+                            }
+
+                            SearchUiState.LOADING -> {
+                                SearchLoadingContent(
+                                    suggestions = suggestions,
+                                    bottomPadding = listBottomPadding,
+                                    onSelectSuggestion = { term ->
+                                        focusManager.clearFocus()
+                                        keyboard?.hide()
+                                        onSubmitQuery(term)
+                                    },
+                                )
+                            }
+
+                            SearchUiState.ERROR -> {
+                                SearchErrorContent(
+                                    message = searchError ?: tr("cloud_search_failed", "云端搜索失败，请重试"),
+                                    bottomPadding = listBottomPadding,
+                                    onRetry = onRetry,
+                                )
+                            }
+
+                            SearchUiState.EMPTY_RESULTS -> {
+                                SearchEmptyResultsContent(
+                                    query = query,
+                                    cloud = filters.cloud,
+                                    cloudEnabled = cloudEnabled,
+                                    suggestions = suggestions,
+                                    bottomPadding = listBottomPadding,
+                                    onSelectSuggestion = { term ->
+                                        focusManager.clearFocus()
+                                        keyboard?.hide()
+                                        onSubmitQuery(term)
+                                    },
+                                    onSwitchScope = { targetCloud ->
+                                        onScopeChange(targetCloud)
+                                    },
+                                )
+                            }
+
+                            SearchUiState.RESULTS -> {
+                                SearchResultsContent(
+                                    category = filters.category,
+                                    results = results,
+                                    hasMore = hasMore,
+                                    loadingMore = loadingMore,
+                                    listState = listState,
+                                    bottomPadding = listBottomPadding,
+                                    enabled = interactive,
+                                    onResultClick = { result ->
+                                        focusManager.clearFocus()
+                                        keyboard?.hide()
+                                        result.onClick()
+                                    },
+                                    onResultMore = { result ->
+                                        result.onMore?.let { more ->
+                                            {
+                                                focusManager.clearFocus()
+                                                keyboard?.hide()
+                                                more()
+                                            }
+                                        }
+                                    },
+                                    onLoadMore = onLoadMore,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 3. 右侧「取消」按钮（与搜索栏同高度，在形变到位后顺滑滑入）
+        if (frame.cancelAlpha > 0.01f) {
+            Box(
+                modifier = Modifier
+                    .offset(x = contentStart + targetFieldWidth + cancelGap, y = barTop)
+                    .width(cancelSlotWidth)
+                    .height(barHeight)
+                    .graphicsLayer {
+                        alpha = frame.cancelAlpha
+                        translationX = frame.cancelTranslationX
+                    }
+                    .clip(CircleShape)
+                    .clickable(
+                        enabled = expanded && frame.cancelAlpha > 0.5f,
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        role = Role.Button,
+                        onClick = dismissWithKeyboard,
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = cancelLabel,
+                    style = MiuixTheme.textStyles.body1,
+                    fontWeight = FontWeight.Medium,
+                    color = scheme.primary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+
+        // 4. 核心形变胶囊：从底部圆形搜索按钮（或横屏侧栏搜索按钮）连续形变为顶部搜索输入框
+        MorphingSearchBarCapsule(
+            frame = frame,
+            progress = progress,
+            query = query,
+            onQueryChange = onQueryChange,
+            onSubmit = {
+                focusManager.clearFocus()
+                keyboard?.hide()
+                onSubmitQuery(query)
+            },
+            onClear = {
+                onQueryChange("")
+                runCatching { focusRequester.requestFocus() }
+                keyboard?.show()
+            },
+            focusRequester = focusRequester,
+            backdrop = baseBackdrop,
+            navigationStyle = navigationStyle,
+            material = material,
+            dark = dark,
+            colorStyle = colorStyle,
+            enabled = expanded,
+            hint = tr("category_search_placeholder", "搜索歌曲、艺术家或专辑"),
+        )
+    }
+}
+
+@Composable
+private fun MorphingSearchBarCapsule(
+    frame: SearchMorphFrame,
+    progress: Float,
+    query: String,
+    onQueryChange: (String) -> Unit,
+    onSubmit: () -> Unit,
+    onClear: () -> Unit,
+    focusRequester: FocusRequester,
+    backdrop: Backdrop,
+    navigationStyle: String,
+    material: NavigationMaterial,
+    dark: Boolean,
+    colorStyle: Boolean,
+    enabled: Boolean,
+    hint: String,
+) {
+    val density = LocalDensity.current
+    val scheme = MiuixTheme.colorScheme
+    val widthDp = with(density) { frame.width.toDp() }
+    val heightDp = with(density) { frame.height.toDp() }
+    val shape = RoundedCornerShape(50)
+    val iconSizeDp = with(density) { searchLerp(22f, 19f, searchSmoothstep(0.08f, 0.80f, progress.coerceIn(0f, 1f))).dp }
+    val iconLeftDp = with(density) { frame.iconLeftOffset.toDp() }
+    val uiStyle = LocalAppUiStyle.current
+    val advancedMaterial = LocalAdvancedMaterialEnabled.current
+    val liquid = navigationStyle == "liquid_glass"
+    val useBackdrop = advancedMaterial && isRuntimeShaderSupported() &&
+        uiStyle == AppUiStyle.HYPER && navigationStyle != "material" && navigationStyle != "one"
+
+    val borderStrokeColor = if (dark) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.08f)
+    val surfaceModifier = when {
+        uiStyle == AppUiStyle.ONE || navigationStyle == "one" -> {
+            val palette = rememberActiveOneUiPalette()
+            Modifier
+                .shadow(4.dp, shape, clip = false, ambientColor = Color.Black.copy(alpha = if (dark) .4f else .12f), spotColor = Color.Black.copy(alpha = if (dark) .4f else .12f))
+                .background(Color(palette.cardAlt), shape)
+                .border(0.75.dp, Color(palette.divider), shape)
+        }
+        uiStyle == AppUiStyle.MATERIAL || navigationStyle == "material" -> {
+            val m3 = rememberActiveExpressiveScheme()
+            Modifier
+                .shadow(5.dp, shape, clip = false, ambientColor = Color.Black.copy(alpha = if (dark) .4f else .14f), spotColor = Color.Black.copy(alpha = if (dark) .4f else .14f))
+                .background(m3.surfaceContainerHigh, shape)
+        }
+        useBackdrop -> {
+            val spec = resolveFloatingGlassMaterialSpec(navigationStyle, material, dark, colorStyle)
+            val tintBase = if (dark) Color(0xFF1F2125) else Color(0xFFF6F7F9)
+            val tintAlpha = searchLerp(
+                if (liquid) (if (dark) 0.44f else 0.56f) else spec.surfaceAlpha,
+                if (dark) 0.72f else 0.86f,
+                searchSmoothstep(0.10f, 0.85f, progress.coerceIn(0f, 1f)),
+            )
+            Modifier
+                .drawBackdrop(
+                    backdrop = backdrop,
+                    shape = { shape },
+                    effects = {
+                        vibrancy()
+                        blur(spec.blurRadius.toPx())
+                        val minDim = this.size.minDimension
+                        lens(
+                            safeLiquidLensHeightPx(spec.refractionHeight.toPx(), minDim, maxRatio = 0.36f),
+                            safeLiquidLensAmountPx(spec.refractionAmount.toPx(), minDim, maxRatio = 0.38f),
+                            depthEffect = spec.depthEffect,
+                            chromaticAberration = false,
+                        )
+                    },
+                    highlight = { Highlight.Default.copy(alpha = spec.highlightAlpha * 0.85f) },
+                    shadow = { Shadow.Default.copy(radius = 10.dp, alpha = if (dark) 0.24f else 0.14f) },
+                    innerShadow = null,
+                    onDrawSurface = { drawRect(tintBase.copy(alpha = tintAlpha)) },
+                )
+                .border(0.6.dp, borderStrokeColor, shape)
+        }
+        else -> {
+            val solid = if (dark) Color(0xFF26282C) else Color(0xFFF0F1F4)
+            Modifier
+                .shadow(4.dp, shape, clip = false, ambientColor = Color.Black.copy(alpha = if (dark) .36f else .10f), spotColor = Color.Black.copy(alpha = if (dark) .36f else .10f))
+                .background(solid, shape)
+                .border(0.6.dp, borderStrokeColor, shape)
+        }
+    }
+
+    val iconTint = lerp(
+        if (liquid) (if (dark) Color(0xFFF5F7FA) else Color(0xFF121316)) else scheme.onSurface,
+        scheme.onSurfaceVariantSummary,
+        searchSmoothstep(0.15f, 0.85f, progress.coerceIn(0f, 1f)),
+    )
+
+    Box(
+        modifier = Modifier
+            .offset { IntOffset(frame.left.roundToInt(), frame.top.roundToInt()) }
+            .size(width = widthDp, height = heightDp)
+            .then(surfaceModifier)
+            .clip(shape),
+    ) {
+        // 放大镜图标：起点与圆形按钮光学中心 1:1 重合，展开过程平滑滑至输入框左侧
+        Icon(
+            imageVector = ClioSearchIcon,
+            contentDescription = null,
+            tint = iconTint,
+            modifier = Modifier
+                .align(Alignment.CenterStart)
+                .offset(x = iconLeftDp)
+                .size(iconSizeDp),
+        )
+
+        // 输入文本域与清除按钮：仅在胶囊拉宽后显形，收起时抢先淡出防止窄胶囊截断闪烁
+        if (frame.fieldContentAlpha > 0.01f) {
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer { alpha = frame.fieldContentAlpha }
+                    .padding(start = 42.dp, end = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                BasicTextField(
+                    value = query,
+                    onValueChange = onQueryChange,
+                    modifier = Modifier
+                        .weight(1f)
+                        .focusRequester(focusRequester)
+                        .semantics { contentDescription = hint },
+                    singleLine = true,
+                    enabled = enabled,
+                    textStyle = MiuixTheme.textStyles.body1.copy(
+                        color = scheme.onSurface,
+                        fontSize = 15.5.sp,
+                    ),
+                    cursorBrush = SolidColor(scheme.primary),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(onSearch = { onSubmit() }),
+                    decorationBox = { innerTextField ->
+                        Box(
+                            modifier = Modifier.fillMaxWidth(),
+                            contentAlignment = Alignment.CenterStart,
+                        ) {
+                            if (query.isEmpty()) {
+                                Text(
+                                    text = hint,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    style = MiuixTheme.textStyles.body1,
+                                    fontSize = 15.sp,
+                                    color = scheme.onSurfaceVariantSummary.copy(alpha = 0.78f),
+                                )
+                            }
+                            innerTextField()
+                        }
+                    },
+                )
+
+                AnimatedVisibility(
+                    visible = query.isNotEmpty(),
+                    enter = fadeIn(tween(120)) + scaleIn(tween(150), initialScale = 0.72f),
+                    exit = fadeOut(tween(100)) + scaleOut(tween(120), targetScale = 0.72f),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(28.dp)
+                            .clip(CircleShape)
+                            .background(scheme.onSurface.copy(alpha = if (dark) 0.16f else 0.12f))
+                            .clickable(
+                                enabled = enabled,
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                role = Role.Button,
+                                onClick = onClear,
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = MiuixIcons.Regular.Close,
+                            contentDescription = tr("category_search_clear", "清除"),
+                            modifier = Modifier.size(14.dp),
+                            tint = scheme.onSurfaceVariantSummary,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Apple Music 风格分层搜索筛选头部：
+ * - 一级：紧凑分段控制器（左「云端」/ 右「本地」）
+ * - 二级（云端）：横滑音源平台芯片（网易云 / QQ音乐 / 酷我音乐 / 酷狗音乐 / 全部平台）
+ * - 三级：轻量化搜索分类标签条（随作用域与平台动态适配）
+ */
+@Composable
+private fun AppleMusicSearchFilterHeader(
+    cloudEnabled: Boolean,
+    filters: SearchFilterSelection,
+    compactLandscape: Boolean,
+    onScopeChange: (Boolean) -> Unit,
+    onCategoryChange: (SearchCategory) -> Unit,
+    onCloudSourceChange: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val categories = when {
+        !filters.cloud -> SearchCategory.entries.take(4)
+        SearchCloudSources[filters.sourceIndex] != "netease" -> listOf(SearchCategory.ALL, SearchCategory.SONG)
+        else -> SearchCategory.entries
+    }
+    val sourceLabels = listOf(
+        tr("netease_short", "网易云"),
+        tr("qq_short", "QQ"),
+        tr("kuwo_short", "酷我"),
+        tr("kugou_short", "酷狗"),
+        tr("search_source_all_short", "全部"),
+    )
+
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(if (compactLandscape) 6.dp else 8.dp),
+    ) {
+        if (compactLandscape) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (cloudEnabled) {
+                    AppleMusicScopeSegmented(
+                        cloudSelected = filters.cloud,
+                        onScopeChange = onScopeChange,
+                        modifier = Modifier.width(172.dp),
+                    )
+                }
+                if (filters.cloud) {
+                    SearchChipStrip(
+                        labels = sourceLabels,
+                        selectedIndex = filters.sourceIndex,
+                        emphasized = true,
+                        onSelect = onCloudSourceChange,
+                        modifier = Modifier.weight(1f),
+                    )
+                } else {
+                    SearchChipStrip(
+                        labels = categories.map { searchCategoryLabel(it) },
+                        selectedIndex = categories.indexOf(filters.category).coerceAtLeast(0),
+                        emphasized = false,
+                        onSelect = { idx -> categories.getOrNull(idx)?.let(onCategoryChange) },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+            if (filters.cloud) {
+                SearchChipStrip(
+                    labels = categories.map { searchCategoryLabel(it) },
+                    selectedIndex = categories.indexOf(filters.category).coerceAtLeast(0),
+                    emphasized = false,
+                    onSelect = { idx -> categories.getOrNull(idx)?.let(onCategoryChange) },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        } else {
+            if (cloudEnabled) {
+                AppleMusicScopeSegmented(
+                    cloudSelected = filters.cloud,
+                    onScopeChange = onScopeChange,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            if (filters.cloud) {
+                SearchChipStrip(
+                    labels = sourceLabels,
+                    selectedIndex = filters.sourceIndex,
+                    emphasized = true,
+                    onSelect = onCloudSourceChange,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            SearchChipStrip(
+                labels = categories.map { searchCategoryLabel(it) },
+                selectedIndex = categories.indexOf(filters.category).coerceAtLeast(0),
+                emphasized = false,
+                onSelect = { idx -> categories.getOrNull(idx)?.let(onCategoryChange) },
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
+}
+
+/** Apple Music 风格二级作用域分段控制（严格保持左「云端」、右「本地」）。 */
+@Composable
+private fun AppleMusicScopeSegmented(
+    cloudSelected: Boolean,
+    onScopeChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val scheme = MiuixTheme.colorScheme
+    val dark = scheme.surface.luminance() < .5f
+    val trackColor = if (dark) Color.White.copy(alpha = 0.09f) else Color.Black.copy(alpha = 0.06f)
+    val thumbColor = if (dark) scheme.surfaceContainerHigh else Color.White
+    val thumbBorder = if (dark) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.06f)
+    val selectedIndex = if (cloudSelected) 0 else 1
+    val thumbFraction by animateFloatAsState(
+        targetValue = selectedIndex.toFloat(),
+        animationSpec = spring(dampingRatio = 0.82f, stiffness = 520f),
+        label = "searchScopeThumb",
+    )
+    val labels = listOf(tr("cloud", "云端"), tr("local", "本地"))
+
+    BoxWithConstraints(
+        modifier = modifier
+            .height(36.dp)
+            .clip(CircleShape)
+            .background(trackColor)
+            .padding(3.dp),
+    ) {
+        val segmentWidth = maxWidth / 2f
+        val thumbOffsetX = segmentWidth * thumbFraction
+        Box(
+            modifier = Modifier
+                .offset(x = thumbOffsetX)
+                .width(segmentWidth)
+                .fillMaxHeight()
+                .shadow(
+                    elevation = if (dark) 2.dp else 3.dp,
+                    shape = CircleShape,
+                    clip = false,
+                    ambientColor = Color.Black.copy(alpha = if (dark) 0.35f else 0.12f),
+                    spotColor = Color.Black.copy(alpha = if (dark) 0.35f else 0.12f),
+                )
+                .clip(CircleShape)
+                .background(thumbColor)
+                .border(0.5.dp, thumbBorder, CircleShape),
+        )
+        Row(Modifier.fillMaxSize()) {
+            labels.forEachIndexed { index, label ->
+                val active = index == selectedIndex
+                val textColor by animateColorAsState(
+                    targetValue = if (active) scheme.onSurface else scheme.onSurfaceVariantSummary,
+                    animationSpec = tween(160),
+                    label = "scopeSegmentText",
+                )
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .clip(CircleShape)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            role = Role.Tab,
+                        ) {
+                            val targetCloud = index == 0
+                            if (targetCloud != cloudSelected) onScopeChange(targetCloud)
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = label,
+                        fontSize = 13.5.sp,
+                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                        color = textColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** 紧凑横向滚动胶囊芯片条：支持自动滚动至当前选中项可见，区分音源平台与搜索分类两层视觉权重。 */
+@Composable
+private fun SearchChipStrip(
+    labels: List<String>,
+    selectedIndex: Int,
+    emphasized: Boolean,
+    onSelect: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val scheme = MiuixTheme.colorScheme
+    val dark = scheme.surface.luminance() < .5f
+    val listState = rememberLazyListState()
+
+    LaunchedEffect(selectedIndex, labels.size) {
+        if (selectedIndex in labels.indices) {
+            val visible = listState.layoutInfo.visibleItemsInfo
+            val targetInfo = visible.firstOrNull { it.index == selectedIndex }
+            val fullyVisible = targetInfo != null &&
+                targetInfo.offset >= 0 &&
+                targetInfo.offset + targetInfo.size <= listState.layoutInfo.viewportEndOffset
+            if (!fullyVisible) {
+                listState.animateScrollToItem((selectedIndex - 1).coerceAtLeast(0))
+            }
+        }
+    }
+
+    LazyRow(
+        state = listState,
+        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(if (emphasized) 7.dp else 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        itemsIndexed(labels, key = { index, label -> "$index:$label" }) { index, label ->
+            val selected = index == selectedIndex
+            val containerColor by animateColorAsState(
+                targetValue = when {
+                    selected && emphasized -> scheme.primary
+                    selected && !emphasized -> scheme.primaryContainer.copy(alpha = if (dark) 0.85f else 0.92f)
+                    emphasized -> if (dark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.05f)
+                    else -> Color.Transparent
+                },
+                animationSpec = tween(160),
+                label = "searchChipContainer",
+            )
+            val contentColor by animateColorAsState(
+                targetValue = when {
+                    selected && emphasized -> scheme.onPrimary
+                    selected && !emphasized -> scheme.onPrimaryContainer
+                    else -> scheme.onSurfaceVariantSummary
+                },
+                animationSpec = tween(160),
+                label = "searchChipContent",
+            )
+            val borderModifier = if (!selected && !emphasized) {
+                Modifier.border(
+                    width = 0.75.dp,
+                    color = if (dark) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.09f),
+                    shape = CircleShape,
+                )
+            } else {
+                Modifier
+            }
+            Box(
+                modifier = Modifier
+                    .height(if (emphasized) 31.dp else 29.dp)
+                    .clip(CircleShape)
+                    .background(containerColor)
+                    .then(borderModifier)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        role = Role.Tab,
+                    ) {
+                        if (!selected) onSelect(index)
+                    }
+                    .padding(horizontal = if (emphasized) 13.dp else 11.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = label,
+                    fontSize = if (emphasized) 12.5.sp else 12.sp,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                    color = contentColor,
+                    maxLines = 1,
+                )
+            }
+        }
+    }
+}
+
+/** 空查询态：最近搜索历史 + 快捷浏览 / 严格随当前源切换的空态引导。 */
+@Composable
+private fun SearchIdleContent(
+    cloud: Boolean,
+    sourceIndex: Int,
+    history: List<String>,
+    quickShortcuts: List<SearchQuickShortcut>,
+    localLibrarySummary: String,
+    listState: androidx.compose.foundation.lazy.LazyListState,
+    bottomPadding: Dp,
+    enabled: Boolean,
+    onSelectHistory: (String) -> Unit,
+    onRemoveHistory: (String) -> Unit,
+    onClearHistory: () -> Unit,
+    onQuickShortcutClick: (SearchQuickShortcut) -> Unit,
+) {
+    val scheme = MiuixTheme.colorScheme
+    val dark = scheme.surface.luminance() < .5f
+    val cardColor = searchPanelCardColor(dark)
+    val dividerColor = searchPanelDividerColor(dark)
+    val sourceLabel = when (SearchCloudSources.getOrNull(sourceIndex)) {
+        "qq" -> tr("qq_music", "QQ音乐")
+        "kuwo" -> tr("kuwo_music", "酷我音乐")
+        "kugou" -> tr("kugou_music", "酷狗音乐")
+        "all" -> tr("cloud_source_all", "全部平台")
+        else -> tr("netease", "网易云音乐")
+    }
+    val guideHeadline = if (cloud) {
+        tr("category_search_start_cloud", "搜索云端歌曲、歌手或专辑")
+    } else {
+        tr("category_search_start", "搜索本地歌曲、歌手或专辑")
+    }
+    val guideSubtitle = if (cloud) {
+        tr("search_cloud_source_hint", "当前云端音源：%s").format(sourceLabel)
+    } else {
+        localLibrarySummary
+    }
+
+    LazyColumn(
+        state = listState,
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(top = 6.dp, bottom = bottomPadding),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        if (history.isNotEmpty()) {
+            item(key = "history_section") {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = tr("search_recent_title", "最近搜索"),
+                            modifier = Modifier.weight(1f),
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = scheme.onSurface,
+                        )
+                        Text(
+                            text = tr("search_clear_all", "清除"),
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = scheme.primary,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable(enabled = enabled, onClick = onClearHistory)
+                                .padding(horizontal = 6.dp, vertical = 4.dp),
+                        )
+                    }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(cardColor)
+                            .border(0.5.dp, dividerColor, RoundedCornerShape(18.dp)),
+                    ) {
+                        history.take(8).forEachIndexed { idx, term ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable(enabled = enabled) { onSelectHistory(term) }
+                                    .padding(start = 14.dp, end = 6.dp, top = 11.dp, bottom = 11.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(
+                                    imageVector = ClioSearchIcon,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                    tint = scheme.onSurfaceVariantSummary.copy(alpha = 0.72f),
+                                )
+                                Spacer(Modifier.width(12.dp))
+                                Text(
+                                    text = term,
+                                    modifier = Modifier.weight(1f),
+                                    style = MiuixTheme.textStyles.body1,
+                                    fontSize = 14.5.sp,
+                                    color = scheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .size(32.dp)
+                                        .clip(CircleShape)
+                                        .clickable(enabled = enabled) { onRemoveHistory(term) },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = MiuixIcons.Regular.Close,
+                                        contentDescription = tr("search_remove_history", "删除历史记录"),
+                                        modifier = Modifier.size(14.dp),
+                                        tint = scheme.onSurfaceVariantSummary.copy(alpha = 0.65f),
+                                    )
+                                }
+                            }
+                            if (idx < history.take(8).lastIndex) {
+                                Box(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 42.dp, end = 14.dp)
+                                        .height(0.5.dp)
+                                        .background(dividerColor),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (quickShortcuts.isNotEmpty()) {
+            item(key = "quick_shortcuts") {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = if (cloud) tr("search_quick_cloud", "最近听过") else tr("search_quick_local", "本地快捷播放"),
+                        modifier = Modifier.padding(horizontal = 4.dp),
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = scheme.onSurface,
+                    )
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(cardColor)
+                            .border(0.5.dp, dividerColor, RoundedCornerShape(18.dp)),
+                    ) {
+                        quickShortcuts.forEachIndexed { idx, item ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable(enabled = enabled) { onQuickShortcutClick(item) }
+                                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                if (item.artwork.isNotBlank()) {
+                                    Artwork(
+                                        item.artwork,
+                                        Modifier.size(42.dp),
+                                        cornerRadius = 9.dp,
+                                        adaptIrregular = false,
+                                        lookupPlaceholder = false,
+                                    )
+                                    Spacer(Modifier.width(12.dp))
+                                }
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        text = item.title,
+                                        style = MiuixTheme.textStyles.body1,
+                                        fontSize = 14.5.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = scheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    if (item.subtitle.isNotBlank()) {
+                                        Text(
+                                            text = item.subtitle,
+                                            style = MiuixTheme.textStyles.footnote2,
+                                            color = scheme.onSurfaceVariantSummary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                                Image(
+                                    imageVector = MiuixIcons.Regular.ChevronForward,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(15.dp),
+                                    colorFilter = ColorFilter.tint(scheme.onSurfaceVariantSummary.copy(alpha = 0.65f)),
+                                )
+                            }
+                            if (idx < quickShortcuts.lastIndex) {
+                                Box(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = if (item.artwork.isNotBlank()) 66.dp else 14.dp, end = 14.dp)
+                                        .height(0.5.dp)
+                                        .background(dividerColor),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 清晰克制的当前作用域引导卡片（严格区分云端与本地文案）
+        item(key = "scope_guide") {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(cardColor)
+                    .border(0.5.dp, dividerColor, RoundedCornerShape(18.dp))
+                    .padding(horizontal = 16.dp, vertical = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(scheme.primaryContainer.copy(alpha = if (dark) 0.75f else 0.90f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = ClioSearchIcon,
+                        contentDescription = null,
+                        modifier = Modifier.size(19.dp),
+                        tint = scheme.onPrimaryContainer,
+                    )
+                }
+                Spacer(Modifier.width(14.dp))
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(
+                        text = guideHeadline,
+                        style = MiuixTheme.textStyles.body1,
+                        fontSize = 14.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = scheme.onSurface,
+                    )
+                    if (guideSubtitle.isNotBlank()) {
+                        Text(
+                            text = guideSubtitle,
+                            style = MiuixTheme.textStyles.footnote2,
+                            color = scheme.onSurfaceVariantSummary,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** 加载态：输入联想建议 + Apple Music 风格轻呼吸骨架占位行。 */
+@Composable
+private fun SearchLoadingContent(
+    suggestions: List<SearchSuggestionItem>,
+    bottomPadding: Dp,
+    onSelectSuggestion: (String) -> Unit,
+) {
+    val scheme = MiuixTheme.colorScheme
+    val dark = scheme.surface.luminance() < .5f
+    val cardColor = searchPanelCardColor(dark)
+    val dividerColor = searchPanelDividerColor(dark)
+    val pulseTransition = rememberInfiniteTransition(label = "searchSkeletonPulse")
+    val pulseAlpha by pulseTransition.animateFloat(
+        initialValue = if (dark) 0.10f else 0.06f,
+        targetValue = if (dark) 0.20f else 0.13f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(820, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "searchSkeletonAlpha",
+    )
+    val skeletonTint = scheme.onSurface.copy(alpha = pulseAlpha)
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(top = 6.dp, bottom = bottomPadding),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        if (suggestions.isNotEmpty()) {
+            item(key = "suggestions") {
+                SearchSuggestionsCard(
+                    suggestions = suggestions,
+                    cardColor = cardColor,
+                    dividerColor = dividerColor,
+                    onSelect = onSelectSuggestion,
+                )
+            }
+        }
+        item(key = "skeleton") {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(cardColor)
+                    .border(0.5.dp, dividerColor, RoundedCornerShape(18.dp)),
+            ) {
+                repeat(6) { idx ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(
+                            Modifier
+                                .size(46.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(skeletonTint),
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                            Box(
+                                Modifier
+                                    .fillMaxWidth(if (idx % 2 == 0) 0.62f else 0.48f)
+                                    .height(14.dp)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(skeletonTint),
+                            )
+                            Box(
+                                Modifier
+                                    .fillMaxWidth(if (idx % 2 == 0) 0.38f else 0.54f)
+                                    .height(11.dp)
+                                    .clip(RoundedCornerShape(5.dp))
+                                    .background(skeletonTint),
+                            )
+                        }
+                    }
+                    if (idx < 5) {
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(start = 70.dp, end = 14.dp)
+                                .height(0.5.dp)
+                                .background(dividerColor),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SearchSuggestionsCard(
+    suggestions: List<SearchSuggestionItem>,
+    cardColor: Color,
+    dividerColor: Color,
+    onSelect: (String) -> Unit,
+) {
+    val scheme = MiuixTheme.colorScheme
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .background(cardColor)
+            .border(0.5.dp, dividerColor, RoundedCornerShape(18.dp)),
+    ) {
+        suggestions.forEachIndexed { idx, item ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onSelect(item.text) }
+                    .padding(horizontal = 14.dp, vertical = 11.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    imageVector = ClioSearchIcon,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                    tint = scheme.primary.copy(alpha = 0.85f),
+                )
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        text = item.text,
+                        style = MiuixTheme.textStyles.body1,
+                        fontSize = 14.5.sp,
+                        color = scheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (item.subtitle.isNotBlank()) {
+                        Text(
+                            text = item.subtitle,
+                            style = MiuixTheme.textStyles.footnote2,
+                            color = scheme.onSurfaceVariantSummary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+            if (idx < suggestions.lastIndex) {
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(start = 42.dp, end = 14.dp)
+                        .height(0.5.dp)
+                        .background(dividerColor),
+                )
+            }
+        }
+    }
+}
+
+/** 错误重试态：清晰克制，无打断式弹窗。 */
+@Composable
+private fun SearchErrorContent(
+    message: String,
+    bottomPadding: Dp,
+    onRetry: () -> Unit,
+) {
+    val scheme = MiuixTheme.colorScheme
+    val dark = scheme.surface.luminance() < .5f
+    val cardColor = searchPanelCardColor(dark)
+    val dividerColor = searchPanelDividerColor(dark)
+
+    Box(
+        modifier = Modifier.fillMaxSize().padding(top = 24.dp, bottom = bottomPadding),
+        contentAlignment = Alignment.TopCenter,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(20.dp))
+                .background(cardColor)
+                .border(0.5.dp, dividerColor, RoundedCornerShape(20.dp))
+                .padding(horizontal = 24.dp, vertical = 28.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(
+                text = message,
+                style = MiuixTheme.textStyles.body1,
+                fontWeight = FontWeight.Medium,
+                color = scheme.onSurface,
+                textAlign = TextAlign.Center,
+            )
+            Text(
+                text = tr("search_error_subtitle", "请检查网络连接或切换其他音源平台后重试"),
+                style = MiuixTheme.textStyles.footnote2,
+                color = scheme.onSurfaceVariantSummary,
+                textAlign = TextAlign.Center,
+            )
+            Spacer(Modifier.height(4.dp))
+            Box(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(scheme.primary)
+                    .clickable(onClick = onRetry)
+                    .padding(horizontal = 22.dp, vertical = 9.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = tr("retry", "重试"),
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = scheme.onPrimary,
+                )
+            }
+        }
+    }
+}
+
+/** 空结果态：清晰反馈无结果并提供切换作用域/联想引导。 */
+@Composable
+private fun SearchEmptyResultsContent(
+    query: String,
+    cloud: Boolean,
+    cloudEnabled: Boolean,
+    suggestions: List<SearchSuggestionItem>,
+    bottomPadding: Dp,
+    onSelectSuggestion: (String) -> Unit,
+    onSwitchScope: (Boolean) -> Unit,
+) {
+    val scheme = MiuixTheme.colorScheme
+    val dark = scheme.surface.luminance() < .5f
+    val cardColor = searchPanelCardColor(dark)
+    val dividerColor = searchPanelDividerColor(dark)
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(top = 12.dp, bottom = bottomPadding),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        item(key = "empty_card") {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(cardColor)
+                    .border(0.5.dp, dividerColor, RoundedCornerShape(20.dp))
+                    .padding(horizontal = 24.dp, vertical = 28.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .background(scheme.onSurface.copy(alpha = if (dark) 0.10f else 0.06f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = ClioSearchIcon,
+                        contentDescription = null,
+                        modifier = Modifier.size(22.dp),
+                        tint = scheme.onSurfaceVariantSummary,
+                    )
+                }
+                Text(
+                    text = tr("category_search_no_results", "没有找到匹配的音乐"),
+                    style = MiuixTheme.textStyles.body1,
+                    fontWeight = FontWeight.SemiBold,
+                    color = scheme.onSurface,
+                    textAlign = TextAlign.Center,
+                )
+                Text(
+                    text = if (cloud) {
+                        tr("search_empty_cloud_hint", "未找到与「%s」相关的云端结果，可切换上方音源平台或试试本地搜索").format(query.trim())
+                    } else {
+                        tr("search_empty_local_hint", "本地曲库中未找到「%s」，试试其他关键词或切换到云端搜索").format(query.trim())
+                    },
+                    style = MiuixTheme.textStyles.footnote2,
+                    color = scheme.onSurfaceVariantSummary,
+                    textAlign = TextAlign.Center,
+                )
+                if (cloudEnabled) {
+                    Spacer(Modifier.height(4.dp))
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(scheme.primaryContainer.copy(alpha = if (dark) 0.85f else 0.95f))
+                            .clickable { onSwitchScope(!cloud) }
+                            .padding(horizontal = 18.dp, vertical = 8.dp),
+                    ) {
+                        Text(
+                            text = if (cloud) {
+                                tr("search_try_local", "在本地曲库中搜索")
+                            } else {
+                                tr("search_try_cloud", "在云端曲库中搜索")
+                            },
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = scheme.onPrimaryContainer,
+                        )
+                    }
+                }
+            }
+        }
+        if (suggestions.isNotEmpty()) {
+            item(key = "empty_suggestions") {
+                SearchSuggestionsCard(
+                    suggestions = suggestions,
+                    cardColor = cardColor,
+                    dividerColor = dividerColor,
+                    onSelect = onSelectSuggestion,
+                )
+            }
+        }
+    }
+}
+
+/** 结果态：Apple Music 风格分组卡片列表 + 原地分页加载更多（零跳顶、零闪烁）。 */
+@Composable
+private fun SearchResultsContent(
+    category: SearchCategory,
+    results: List<HomeSearchResult>,
+    hasMore: Boolean,
+    loadingMore: Boolean,
+    listState: androidx.compose.foundation.lazy.LazyListState,
+    bottomPadding: Dp,
+    enabled: Boolean,
+    onResultClick: (HomeSearchResult) -> Unit,
+    onResultMore: (HomeSearchResult) -> (() -> Unit)?,
+    onLoadMore: () -> Unit,
+) {
+    val scheme = MiuixTheme.colorScheme
+    val dark = scheme.surface.luminance() < .5f
+    val cardColor = searchPanelCardColor(dark)
+    val dividerColor = searchPanelDividerColor(dark)
+    val sections = remember(category, results) { groupSearchResultsByCategory(category, results) }
+    val showSectionHeaders = sections.size > 1
+
+    LazyColumn(
+        state = listState,
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(top = 6.dp, bottom = bottomPadding),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        sections.forEach { section ->
+            if (showSectionHeaders) {
+                item(key = "header_${section.category.name}") {
+                    Text(
+                        text = searchCategoryLabel(section.category),
+                        modifier = Modifier.padding(start = 6.dp, top = 2.dp),
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = scheme.onSurface,
+                    )
+                }
+            }
+            item(key = "group_${section.category.name}") {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(cardColor)
+                        .border(0.5.dp, dividerColor, RoundedCornerShape(18.dp)),
+                ) {
+                    section.items.forEachIndexed { idx, result ->
+                        AppleMusicSearchResultRow(
+                            result = result,
+                            showScopeTag = !showSectionHeaders && category == SearchCategory.ALL,
+                            enabled = enabled,
+                            onClick = { onResultClick(result) },
+                            onMore = onResultMore(result),
+                        )
+                        if (idx < section.items.lastIndex) {
+                            Box(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = if (result.artwork.isNotBlank()) 68.dp else 14.dp, end = 14.dp)
+                                    .height(0.5.dp)
+                                    .background(dividerColor),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        if (hasMore) {
+            item(key = "load_more") {
+                Box(
+                    modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(cardColor)
+                            .border(0.5.dp, dividerColor, CircleShape)
+                            .clickable(enabled = enabled && !loadingMore, onClick = onLoadMore)
+                            .padding(horizontal = 24.dp, vertical = 10.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = if (loadingMore) tr("search_loading_more", "正在加载更多…") else tr("load_more", "加载更多"),
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = if (loadingMore) scheme.onSurfaceVariantSummary else scheme.primary,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AppleMusicSearchResultRow(
+    result: HomeSearchResult,
+    showScopeTag: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    onMore: (() -> Unit)?,
+) {
+    val colors = MiuixTheme.colorScheme
+    val isArtist = result.category == SearchCategory.ARTIST
+    val rowInteraction = remember { MutableInteractionSource() }
+    val moreInteraction = remember { MutableInteractionSource() }
+    val alpha = if (enabled) 1f else 0.5f
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 60.dp)
+            .clickable(
+                interactionSource = rowInteraction,
+                indication = null,
+                enabled = enabled,
+                onClick = onClick,
+            )
+            .padding(start = 12.dp, top = 8.dp, end = 6.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (result.artwork.isNotBlank()) {
+            Artwork(
+                result.artwork,
+                Modifier.size(46.dp),
+                cornerRadius = if (isArtist) 23.dp else 10.dp,
+                adaptIrregular = false,
+                lookupPlaceholder = false,
+            )
+        }
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .padding(start = if (result.artwork.isNotBlank()) 12.dp else 2.dp, end = 8.dp),
+        ) {
+            Text(
+                text = result.title,
+                style = MiuixTheme.textStyles.body1,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Medium,
+                color = colors.onSurface.copy(alpha = alpha),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (result.description.isNotBlank() || result.showVipBadge || (showScopeTag && result.scopes.isNotBlank())) {
+                Row(
+                    modifier = Modifier.padding(top = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    if (result.showVipBadge) {
+                        SongVipBadge(colors.primary.copy(alpha = alpha))
+                    }
+                    val subtitleText = buildString {
+                        if (showScopeTag && result.scopes.isNotBlank()) {
+                            append(result.scopes)
+                            if (result.description.isNotBlank()) append(" · ")
+                        }
+                        append(result.description)
+                    }
+                    if (subtitleText.isNotBlank()) {
+                        Text(
+                            text = subtitleText,
+                            style = MiuixTheme.textStyles.footnote2,
+                            color = colors.onSurfaceVariantSummary.copy(alpha = alpha),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+        }
+        if (onMore != null) {
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .clickable(
+                        interactionSource = moreInteraction,
+                        indication = null,
+                        enabled = enabled,
+                        onClick = onMore,
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = ClioMoreHorizontalIcon,
+                    contentDescription = tr("song_actions", "歌曲操作"),
+                    modifier = Modifier.size(18.dp),
+                    tint = colors.onSurfaceVariantSummary.copy(alpha = alpha),
+                )
+            }
+        } else {
+            Box(
+                modifier = Modifier.size(32.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Image(
+                    imageVector = MiuixIcons.Regular.ChevronForward,
+                    contentDescription = null,
+                    modifier = Modifier.size(15.dp),
+                    colorFilter = ColorFilter.tint(colors.onSurfaceVariantSummary.copy(alpha = alpha * 0.72f)),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun searchPanelCardColor(dark: Boolean): Color {
+    val uiStyle = LocalAppUiStyle.current
+    return when (uiStyle) {
+        AppUiStyle.ONE -> Color(rememberActiveOneUiPalette().card)
+        AppUiStyle.MATERIAL -> rememberActiveExpressiveScheme().surfaceContainerLow
+        AppUiStyle.HYPER -> if (dark) Color(0xFF1E2024).copy(alpha = 0.88f) else Color.White.copy(alpha = 0.90f)
+    }
+}
+
+@Composable
+private fun searchPanelDividerColor(dark: Boolean): Color {
+    val uiStyle = LocalAppUiStyle.current
+    return when (uiStyle) {
+        AppUiStyle.ONE -> Color(rememberActiveOneUiPalette().divider)
+        AppUiStyle.MATERIAL -> rememberActiveExpressiveScheme().outlineVariant.copy(alpha = 0.35f)
+        AppUiStyle.HYPER -> if (dark) Color.White.copy(alpha = 0.09f) else Color.Black.copy(alpha = 0.07f)
+    }
+}
+
+/** 车机版既有搜索浮层（保持车机横屏布局与行为不变）。 */
 @Composable
 internal fun HomeSearchOverlay(
     expanded: Boolean,
@@ -171,14 +1888,10 @@ internal fun HomeSearchOverlay(
         val carLandscape = BuildConfig.CLIO_CAR_EDITION && layout.landscape
         val topInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
         val fieldTop = if (carLandscape) topInset + 10.dp else topInset + 64.dp
-        // Filter rows differ by page (scope / category / source). Measure them instead of
-        // assuming one row height, otherwise the first result sits under the last row.
         var filtersHeightPx by remember { mutableStateOf(0) }
         val filtersHeight = with(density) { filtersHeightPx.toDp() }
         val fieldWidth = if (carLandscape) minOf(maxWidth * 0.34f, 440.dp) else minOf(maxWidth - 32.dp, 560.dp)
         val fieldLeft = if (carLandscape) layout.pageMargin else (maxWidth - fieldWidth) / 2
-        // Car landscape: search field and the filter pills share one row so results keep
-        // ~80% of the short head-unit viewport instead of a ~250px stacked header.
         val filtersX = if (carLandscape) (fieldLeft + fieldWidth + 16.dp).coerceAtMost((maxWidth - layout.pageMargin).coerceAtLeast(fieldLeft)) else 0.dp
         val filtersWidth = if (carLandscape) (maxWidth - filtersX - layout.pageMargin).coerceAtLeast(1.dp) else maxWidth
         val headerBottom = if (carLandscape) fieldTop + maxOf(56.dp, filtersHeight) + 4.dp else fieldTop + 64.dp + filtersHeight
@@ -194,8 +1907,6 @@ internal fun HomeSearchOverlay(
         Box(Modifier.fillMaxSize().background(MiuixTheme.colorScheme.surface.copy(alpha = .26f * progress))
             .clickable(interactionSource = null, indication = null, onClick = onDismiss)
             .clearAndSetSemantics {})
-        // The scroll viewport starts at the screen top. Padding sets the initial position;
-        // scrolling cards continue behind the header instead of hitting a hard viewport edge.
         Box(Modifier.fillMaxSize()
             .windowInsetsPadding(bottomInset)
             .clipToBounds()
@@ -225,8 +1936,6 @@ internal fun HomeSearchOverlay(
                     blendMode = BlendMode.DstIn,
                 )
             }
-            // Capture before the outer fade mask. Glass sees the cards as they
-            // travel behind the header while the visible list fades out softly.
             .layerBackdrop(resultsBackdrop)) {
             AnimatedContent(
                 targetState = SearchPanelState(filters, SearchResultsState(query, searching, results)),
@@ -341,7 +2050,6 @@ internal fun HomeSearchOverlay(
                 }
             }
         }
-        // Unmasked cards remain available to the field and progressive header material.
         if (LocalAdvancedMaterialEnabled.current) {
             Box(
                 Modifier.fillMaxWidth().height(headerBottom + 48.dp)
@@ -358,8 +2066,6 @@ internal fun HomeSearchOverlay(
                     ),
             )
         }
-        // Results scroll behind the header. A surface scrim keeps the stacked filter
-        // rows legible instead of letting cards show through the gaps between pills.
         val scrimHeight = headerBottom + 18.dp
         Box(
             Modifier.fillMaxWidth().height(scrimHeight)
@@ -524,7 +2230,7 @@ private fun SearchResultPreference(
             )
         }
         result.iconRes?.let { resource ->
-            androidx.compose.foundation.Image(
+            Image(
                 painter = painterResource(resource),
                 contentDescription = null,
                 modifier = Modifier.padding(horizontal = 4.dp).size(16.dp),
@@ -549,7 +2255,7 @@ private fun SearchResultPreference(
                 ),
             contentAlignment = Alignment.Center,
         ) {
-            androidx.compose.foundation.Image(
+            Image(
                 imageVector = MiuixIcons.Regular.ChevronForward,
                 contentDescription = if (onMore != null) tr("song_actions", "歌曲操作") else null,
                 modifier = Modifier.size(16.dp),
@@ -655,15 +2361,13 @@ internal fun SearchRoundButton(
             onDrag = { size, amount -> updateValue((targetValue + amount.x / size.width.coerceAtLeast(1)).coerceIn(-1f, 1f)) })
     }
     val highlight = remember(scope) { InteractiveHighlight(scope) { size, offset ->
-        Offset(offset.x.coerceIn(0f, size.width), offset.y.coerceIn(0f, size.height))
+        Offset(offset.x.coerceIn(0f, size.width), offset.y.coerceAtLeast(0f).coerceAtMost(size.height))
     } }
     val liquid = navigationStyle == "liquid_glass"
     val harmony = navigationStyle == "harmony_os_floating"
     val floating = harmony || navigationStyle == "hyper_os_floating"
     val advancedMaterial = LocalAdvancedMaterialEnabled.current
     val useEffects = advancedMaterial && isRuntimeShaderSupported()
-    // Match CustomNavigation's container, including the material preference multipliers.
-    // Search fields/cards deliberately keep their own searchGlass recipe.
     val baseTint = when {
         primary -> MiuixTheme.colorScheme.primary.copy(alpha = if (useEffects) .42f else 1f)
         !advancedMaterial -> if (dark) Color(0xFF242424) else Color(0xFFF5F5F5)
@@ -699,8 +2403,6 @@ internal fun SearchRoundButton(
         },
         onDrawSurface = {
             drawRect(tint)
-            // 液态玻璃圆钮中心径向亮度护底：当浅色主页压在深灰/深色卡片上时稳住图标可读性，
-            // 同时外缘自然淡出，完整保留边缘折射和高光轮廓。
             if (liquid && !primary) {
                 val coreColor = if (dark) Color(0xFF141518) else Color.White
                 val coreCenterAlpha = (if (dark) 0.36f else 0.44f) * (material.opacity / 100f).coerceIn(0.75f, 1.2f)
@@ -730,16 +2432,13 @@ internal fun SearchRoundButton(
     val resolvedIcon = icon ?: if (liquid) ClioSearchIcon else MiuixIcons.Regular.Search
     val iconDrawSize = if (liquid && iconRes == null) 22.dp else 24.dp
     val iconBlur = sin(PI.toFloat() * closeProgress).coerceAtLeast(0f) * 5f
-    // Unbounded blur still records its input within the layer's rectangular bounds.
-    // Reserve space BEFORE that recording for Shadow.Default (24dp blur, 4dp offset)
-    // and the animated blur. Keep the measured anchor and interactive circle unchanged.
     val shadowSpace = 64.dp
     val renderButton: @Composable BoxScope.(Dp) -> Unit = { actualSize ->
         Box(
             Modifier.matchParentSize().wrapContentSize(Alignment.Center, unbounded = true)
                 .requiredSize(actualSize + shadowSpace * 2)
                 .graphicsLayer { alpha = motionAlpha }
-                .contentBlur(motionBlur, edgeTreatment = BlurredEdgeTreatment.Unbounded)
+                .then(if (motionBlur > 0.05.dp) Modifier.contentBlur(motionBlur, edgeTreatment = BlurredEdgeTreatment.Unbounded) else Modifier)
                 .padding(shadowSpace)
                 .then(outerShadow).then(surface)
                 .clip(CircleShape).then(drag.modifier).then(highlight.gestureModifier).then(highlight.modifier)
@@ -747,7 +2446,7 @@ internal fun SearchRoundButton(
             contentAlignment = Alignment.Center,
         ) {
             if (iconRes != null) {
-                androidx.compose.foundation.Image(painterResource(iconRes), tr("next_track", "下一曲"),
+                Image(painterResource(iconRes), tr("next_track", "下一曲"),
                     Modifier.size(24.dp).graphicsLayer { alpha = 1f - closeProgress }.contentBlur(iconBlur.dp),
                     colorFilter = ColorFilter.tint(iconColor))
             } else {
