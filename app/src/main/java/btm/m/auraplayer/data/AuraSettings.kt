@@ -5,17 +5,25 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import btm.m.auraplayer.BuildConfig
 import btm.m.auraplayer.R
 import org.json.JSONArray
 import org.json.JSONObject
 
 internal val homeContentSources = listOf("local", "netease", PROVIDER_QQ, "split")
 
-internal fun normalizeHomeContent(value: String?) = when (value) {
+internal fun defaultHomeContent(carEdition: Boolean = BuildConfig.CLIO_CAR_EDITION): String =
+    if (carEdition) "local" else "split"
+
+internal fun normalizeHomeContent(
+    value: String?,
+    default: String = defaultHomeContent(),
+) = when (value) {
     "cloud", "netease" -> "netease"
     PROVIDER_QQ -> PROVIDER_QQ
     "split" -> "split"
-    else -> "local"
+    "local" -> "local"
+    else -> default
 }
 
 internal val NAVIGATION_OFFSET_DP_RANGE = -64..96
@@ -202,7 +210,7 @@ data class Appearance(
     val palette: Int = 1,
     val colorSpec: Int = 0,
     val language: String = "zh",
-    val homeContent: String = "local",
+    val homeContent: String = defaultHomeContent(),
     /** Last viewed cloud source in split home mode: "netease" or "qq". */
     val homeSplitSource: String = "netease",
     val whitelist: Boolean = false,

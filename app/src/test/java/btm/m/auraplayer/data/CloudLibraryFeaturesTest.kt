@@ -117,7 +117,7 @@ class CloudLibraryFeaturesTest {
     @Test fun oldCloudHomePreferenceStillOpensNetease() {
         assertEquals("netease", normalizeHomeContent("cloud"))
         assertEquals("qq", normalizeHomeContent("qq"))
-        assertEquals("local", normalizeHomeContent(null))
+        assertEquals("split", normalizeHomeContent(null))
     }
     @Test fun localSearchSeparatesEntitiesWithoutCloudResults() {
         val songs = listOf(Song(1, "First", "Singer", "Album", 10, 20, uri = "one"), Song(2, "Second", "Singer", "Album", 10, 20, uri = "two"))
