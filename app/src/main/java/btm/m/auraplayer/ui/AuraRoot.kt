@@ -1033,10 +1033,27 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                         modifier = Modifier.fillMaxSize().zIndex(9f),
                     )
                 }
+                val searchOverlayBackdrop = rememberLayerBackdrop { drawRect(surface); drawContent() }
+                var searchImeVisible by remember { mutableStateOf(false) }
+                var searchMiniVisibleBeforeClose by remember { mutableStateOf(false) }
+                LaunchedEffect(phoneAppleSearch, searchController.isMounted) {
+                    if (!phoneAppleSearch || !searchController.isMounted) {
+                        searchImeVisible = false
+                        searchMiniVisibleBeforeClose = false
+                    }
+                }
                 if (phoneAppleSearch && searchController.isMounted) {
-                    // 搜索浮层固定置于折叠态迷你底栏（zIndex=1f）之上、全屏播放页（zIndex=20f）之下，
-                    // 确保飞行中的搜索胶囊起飞与归位全程清晰在最上层，绝不被迷你播放底栏压住发虚。
-                    Box(Modifier.fillMaxSize().zIndex(10f)) {
+                    SearchImeVisibilityObserver { visible ->
+                        searchImeVisible = visible
+                    }
+                    LaunchedEffect(searchController.isExpanded, searchImeVisible) {
+                        if (searchController.isExpanded) {
+                            searchMiniVisibleBeforeClose = !searchImeVisible && searchController.progress >= 0.85f
+                        }
+                    }
+                    // 搜索浮层固定置于折叠态主页迷你底栏（zIndex=1f）之上、搜索态底部黄金停靠迷你底栏（zIndex=12f）
+                    // 与全屏播放页（zIndex=20f）之下，并记录自身 backdrop 供搜索页内迷你底栏实时折射搜索列表。
+                    Box(Modifier.fillMaxSize().zIndex(10f).layerBackdrop(searchOverlayBackdrop)) {
                     CompositionLocalProvider(LocalToolbarBackdrop provides backdrop) {
                         val results = model.searchHits.map { hit ->
                             HomeSearchResult(
@@ -1151,19 +1168,46 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                             localLibrarySummary = localLibrarySummary,
                             currentPlayingKey = model.current?.key,
                             isPlaybackActive = model.playbackRequested,
+                            hasMiniPlayer = playerSong != null,
+                            miniBottomExtraInset = settings.navigationOffsetDp.coerceAtLeast(0).dp,
+                            backEnabled = !playerOpen && playerExpansion <= .001f,
                             onDismiss = searchController::close,
                         )
                     }
                     }
                 }
-                // 搜索展开期间（含二段长拉预联动），迷你播放底栏在 0.00 -> 0.30 快速柔和退让并处于搜索胶囊 Z 轴之下；
-                // 全屏播放页展开（playerOpen / playerExpansion > 0）时自动升至 zIndex=20f 盖于顶层。
-                val searchMiniHideProgress = if (phoneAppleSearch) {
-                    searchMiniChromeHide(searchController.visualBackdropProgress)
+                // 手机版搜索全生命周期迷你播放底栏协调：
+                // - 展开飞行期与软键盘弹出态自动避让（zIndex=1f 绝不压盖飞行胶囊、绝不顶在键盘上打架）；
+                // - 搜索页落位且键盘收起时以 1:1 真液态玻璃稳稳停靠在屏幕底部黄金位（zIndex=12f 实时折射搜索列表）；
+                // - 全屏播放页展开（playerOpen / playerExpansion > 0）时自动升至 zIndex=20f 盖于顶层，收起后原样回到搜索结果页。
+                val rawSearchMiniState = if (phoneAppleSearch) {
+                    resolveSearchMiniPlayerState(
+                        visualProgress = searchController.visualBackdropProgress,
+                        searchMounted = searchController.isMounted,
+                        searchExpanded = searchController.isExpanded,
+                        imeVisible = searchImeVisible,
+                        wasVisibleBeforeClose = searchMiniVisibleBeforeClose,
+                        pullPreviewProgress = searchController.pullPreviewProgress,
+                    )
                 } else {
-                    0f
+                    SearchMiniPlayerState(hideProgress = 0f, dockProgress = 0f, aboveSearchOverlay = false)
                 }
-                val playerZIndex = if (playerOpen || playerExpansion > .001f) 20f else 1f
+                val smoothSearchMiniHide by animateFloatAsState(
+                    targetValue = rawSearchMiniState.hideProgress,
+                    animationSpec = if (phoneAppleSearch && searchController.isExpanded && searchController.progress >= 0.90f) {
+                        tween(durationMillis = if (rawSearchMiniState.hideProgress < 0.5f) 240 else 160, easing = FastOutSlowInEasing)
+                    } else {
+                        snap()
+                    },
+                    label = "searchMiniHideSmooth",
+                )
+                val playerAboveSearchOverlay = phoneAppleSearch && rawSearchMiniState.aboveSearchOverlay && smoothSearchMiniHide < 0.98f
+                val playerZIndex = when {
+                    playerOpen || playerExpansion > .001f -> 20f
+                    playerAboveSearchOverlay -> 12f
+                    else -> 1f
+                }
+                val activePlayerBackdrop = if (playerAboveSearchOverlay) searchOverlayBackdrop else backdrop
                 Box(
                     // 不要在这里做每帧变化的 padding/layout：PlayerHost 根节点是 BoxWithConstraints，
                     // 任何尺寸变化都会触发一次重新测量，拖拽时明显掉帧。
@@ -1176,7 +1220,7 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                             alpha = 1f - bannerOverviewProgress * 0.35f
                         },
                 ) {
-                    btm.m.auraplayer.ui.player.PlayerHost(model, backdrop, song = playerSong,
+                    btm.m.auraplayer.ui.player.PlayerHost(model, activePlayerBackdrop, song = playerSong,
                         landscapeMiniWidth = landscapeBarWidth,
                         capsuleMotion = capsuleMotion,
                         capsuleTabCount = rootTabIds.size,
@@ -1185,12 +1229,14 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                         miniBottomAlign = landscapeChromeBottom,
                         secondaryProgress = secondaryProgress,
                         chromeExitProgress = materialChromeExit,
-                        searchHideProgress = searchMiniHideProgress,
+                        searchHideProgress = smoothSearchMiniHide,
+                        searchDockProgress = if (phoneAppleSearch) rawSearchMiniState.dockProgress else 0f,
                         restoreLyricsRequest = restoreLyricsRequest,
                         onExpansionProgress = { playerExpansion = it },
                         open = playerOpen, onOpenChange = { opened ->
                             if (opened) {
-                                closeSearch()
+                                // 手机版搜索结果页内展开全屏播放页时保留搜索状态，收起播放页后稳稳回到原搜索结果页
+                                if (!phoneAppleSearch) closeSearch()
                                 capsuleMotion?.holdForPlayer(true)
                             }
                             playerOpen = opened

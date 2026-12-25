@@ -487,4 +487,76 @@ class AppleMusicSearchMotionAndStateTest {
         // 无顶栏场景（横屏分栏等）仅要求 > 1dp
         assertTrue(isValidPullIndicatorTopInsetDp(topInsetDp = 12f, statusBarTopDp = 0f, hasTopBar = false))
     }
+
+    @Test
+    fun searchMiniPlayerState_docksAtBottomWhenImeHiddenAndHidesCleanlyWithImeOrFlight() {
+        // 1. 主页静止态：原位可见、位于导航栏上方、不在搜索浮层之上
+        val home = resolveSearchMiniPlayerState(
+            visualProgress = 0f,
+            searchMounted = false,
+            searchExpanded = false,
+            imeVisible = false,
+            wasVisibleBeforeClose = false,
+        )
+        assertEquals(0f, home.hideProgress, 0.001f)
+        assertEquals(0f, home.dockProgress, 0.001f)
+        assertFalse(home.aboveSearchOverlay)
+
+        // 2. 搜索展开飞行中（p=0.5）：隐退且严格处于搜索浮层之下，绝不压盖飞行胶囊
+        val flying = resolveSearchMiniPlayerState(
+            visualProgress = 0.5f,
+            searchMounted = true,
+            searchExpanded = true,
+            imeVisible = false,
+            wasVisibleBeforeClose = false,
+        )
+        assertEquals(1f, flying.hideProgress, 0.001f)
+        assertFalse(flying.aboveSearchOverlay)
+
+        // 3. 搜索页落位 + 软键盘弹出：就位于底部黄金停靠位但保持隐藏，不与软键盘打架
+        val withIme = resolveSearchMiniPlayerState(
+            visualProgress = 1f,
+            searchMounted = true,
+            searchExpanded = true,
+            imeVisible = true,
+            wasVisibleBeforeClose = false,
+        )
+        assertEquals(1f, withIme.hideProgress, 0.001f)
+        assertEquals(1f, withIme.dockProgress, 0.001f)
+        assertFalse(withIme.aboveSearchOverlay)
+
+        // 4. 搜索结果浏览态（落位 + 软键盘收起）：底部黄金位完整显示且升至搜索列表之上可控播
+        val browsingResults = resolveSearchMiniPlayerState(
+            visualProgress = 1f,
+            searchMounted = true,
+            searchExpanded = true,
+            imeVisible = false,
+            wasVisibleBeforeClose = true,
+        )
+        assertEquals(0f, browsingResults.hideProgress, 0.001f)
+        assertEquals(1f, browsingResults.dockProgress, 0.001f)
+        assertTrue(browsingResults.aboveSearchOverlay)
+
+        // 5. 从搜索结果态点「取消」收起：全程保持可见（零闪灭），dockProgress 随进度顺滑从 1 -> 0 上移回主页导航栏上方
+        val closingMid = resolveSearchMiniPlayerState(
+            visualProgress = 0.5f,
+            searchMounted = true,
+            searchExpanded = false,
+            imeVisible = false,
+            wasVisibleBeforeClose = true,
+        )
+        assertEquals(0f, closingMid.hideProgress, 0.001f)
+        assertTrue("Dock progress should interpolate smoothly back toward home, got ${closingMid.dockProgress}", closingMid.dockProgress in 0.3f..0.7f)
+        assertFalse(closingMid.aboveSearchOverlay)
+
+        // 6. 从键盘弹出态点「取消」收起：保持隐藏，待末段与主导航栏同步浮现
+        val closingFromIme = resolveSearchMiniPlayerState(
+            visualProgress = 0.5f,
+            searchMounted = true,
+            searchExpanded = false,
+            imeVisible = false,
+            wasVisibleBeforeClose = false,
+        )
+        assertEquals(1f, closingFromIme.hideProgress, 0.001f)
+    }
 }

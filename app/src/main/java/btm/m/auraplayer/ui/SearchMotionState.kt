@@ -126,6 +126,71 @@ internal fun searchMiniChromeHide(progress: Float): Float =
     searchSmoothstep(0.0f, 0.30f, progress.coerceIn(0f, 1f))
 
 /**
+ * 手机版搜索全生命周期中，迷你播放底栏的停靠位置、显隐与 Z 轴层级协同状态：
+ * - [dockProgress]：0f 为主页底部导航栏上方原位，1f 为搜索页屏幕底部黄金停靠位（告别半空悬停）；
+ * - [hideProgress]：0f 完全可见可操作，1f 柔和微缩隐退（飞行过渡期与软键盘弹出态自动避让）；
+ * - [aboveSearchOverlay]：仅当搜索页已落位且软键盘收起时为 true（升至搜索列表之上可控播/展开全屏播放页）。
+ */
+internal data class SearchMiniPlayerState(
+    val hideProgress: Float,
+    val dockProgress: Float,
+    val aboveSearchOverlay: Boolean,
+)
+
+/**
+ * 统一裁决手机版迷你播放底栏在搜索态的和谐位置、显隐与层级：
+ * - 主页静止态：显示在导航栏上方原位（dock=0, hide=0, above=false）；
+ * - 二段下拉预联动 / 搜索展开飞行期（progress < 0.90）：先柔和退让且位于搜索浮层之下，绝不压盖飞行胶囊；
+ * - 搜索页落位 + 键盘弹出：停在底部黄金位但保持隐藏（dock=1, hide=1），绝不顶在键盘上方打架；
+ * - 搜索页落位 + 键盘收起：以真液态玻璃浮现在底部黄金位并升至搜索列表之上（dock=1, hide=0, above=true）；
+ * - 退出搜索收起期：若收起前已在底部黄金位可见，则全程不消失而是随 progress 平滑上移回主页导航栏上方原位；
+ *   若收起前因键盘弹出处于隐藏态，则等 progress < 0.30 时随主页底栏同步柔和浮现。
+ */
+internal fun resolveSearchMiniPlayerState(
+    visualProgress: Float,
+    searchMounted: Boolean,
+    searchExpanded: Boolean,
+    imeVisible: Boolean,
+    wasVisibleBeforeClose: Boolean,
+    pullPreviewProgress: Float = 0f,
+): SearchMiniPlayerState {
+    val p = visualProgress.coerceIn(0f, 1f)
+    if (!searchMounted && pullPreviewProgress <= 0.001f) {
+        return SearchMiniPlayerState(hideProgress = 0f, dockProgress = 0f, aboveSearchOverlay = false)
+    }
+    if (!searchMounted) {
+        // 顶部二段下拉预联动期间：柔和退让且停在搜索浮层之下
+        return SearchMiniPlayerState(
+            hideProgress = searchMiniChromeHide(p),
+            dockProgress = 0f,
+            aboveSearchOverlay = false,
+        )
+    }
+    val dock = searchSmoothstep(0.10f, 0.86f, p)
+    if (searchExpanded) {
+        if (p < 0.90f) {
+            return SearchMiniPlayerState(
+                hideProgress = searchMiniChromeHide(p),
+                dockProgress = dock,
+                aboveSearchOverlay = false,
+            )
+        }
+        return if (imeVisible) {
+            SearchMiniPlayerState(hideProgress = 1f, dockProgress = 1f, aboveSearchOverlay = false)
+        } else {
+            SearchMiniPlayerState(hideProgress = 0f, dockProgress = 1f, aboveSearchOverlay = true)
+        }
+    }
+    // 正在退出搜索：若收起前迷你底栏在底部黄金位可见，则顺滑随 dock 上移回主页原位零闪烁；否则在末段与底栏同步浮现
+    val closeHide = if (wasVisibleBeforeClose && !imeVisible) 0f else searchMiniChromeHide(p)
+    return SearchMiniPlayerState(
+        hideProgress = closeHide,
+        dockProgress = dock,
+        aboveSearchOverlay = false,
+    )
+}
+
+/**
  * 参考 Apple Music / iOS 流体响应的悬浮胶囊搜索形变曲线（v1.0.53 舒缓调校）：
  * 展开采用 response≈0.41s 的柔和阻尼弹簧（stiffness = 235, dampingRatio = 0.90），
  * 告别过快冲顶的「傻快」感；收起略紧实利落（stiffness = 265, dampingRatio = 0.93），

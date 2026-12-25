@@ -279,6 +279,9 @@ internal fun PhoneAppleMusicSearchOverlay(
     localLibrarySummary: String,
     currentPlayingKey: String? = null,
     isPlaybackActive: Boolean = false,
+    hasMiniPlayer: Boolean = false,
+    miniBottomExtraInset: Dp = 0.dp,
+    backEnabled: Boolean = true,
     onDismiss: () -> Unit,
 ) {
     val expanded = controller.isExpanded
@@ -310,7 +313,7 @@ internal fun PhoneAppleMusicSearchOverlay(
         }
     }
 
-    BackHandler(enabled = expanded) { dismissWithKeyboard() }
+    BackHandler(enabled = expanded && backEnabled) { dismissWithKeyboard() }
 
     val dismissThresholdPx = with(density) { 12.dp.toPx() }
     val scrollDismissKeyboard = remember(focusManager, keyboard, dismissThresholdPx) {
@@ -476,9 +479,15 @@ internal fun PhoneAppleMusicSearchOverlay(
                     ) { (_, state) ->
                         val listState = rememberLazyListState()
                         // 独立隔离并锁存 IME 底部缓冲：键盘退场动画期间严格锁定不骤减，
-                        // 彻底杜绝手指上滑与惯性滑行时因 contentPadding.bottom 塌缩引发的卡顿、拉扯与强行弹回。
+                        // 彻底杜绝手指上滑与惯性滑行时因 contentPadding.bottom 塌缩引发的卡顿、拉扯与强行弹回；
+                        // 收起键盘且存在底部停靠迷你播放底栏时预留充足净空，保证最后一条结果可完整滚至迷你底栏上方。
                         val latchedImeBufferDp = rememberLatchedImeBufferDp(listState, query)
-                        val scrollBottomPadding = maxOf(navInset, latchedImeBufferDp) + 28.dp
+                        val miniPlayerReserve = if (hasMiniPlayer) {
+                            PlayerNavigationGeometry.barHeight + PlayerNavigationGeometry.bottomSpacing + miniBottomExtraInset + 18.dp
+                        } else {
+                            28.dp
+                        }
+                        val scrollBottomPadding = maxOf(navInset + miniPlayerReserve, latchedImeBufferDp + 28.dp)
                         val interactive = expanded && progress > 0.72f
                         when (state) {
                             SearchUiState.IDLE -> {
@@ -572,14 +581,6 @@ internal fun PhoneAppleMusicSearchOverlay(
                             }
                         }
                     }
-
-                    // 仅在绘制层随键盘上沿平移的柔和渐隐承接层（独立子作用域且在 graphicsLayer 中读取 IME，0 重组 0 跳动）
-                    SearchImeBottomFadeBar(
-                        navInset = navInset,
-                        surfaceColor = scheme.surface,
-                        surfaceAlpha = backdropSurfaceAlpha,
-                        modifier = Modifier.align(Alignment.BottomCenter),
-                    )
                 }
             }
         }
@@ -674,32 +675,35 @@ private fun rememberLatchedImeBufferDp(
     return latchedDp.dp
 }
 
-/** 独立绘制层 IME 底部渐隐承接条：仅在 draw phase 读取 WindowInsets.ime，避免触发搜索页与列表重组。 */
+/**
+ * 轻量监听搜索态软键盘显隐（仅在布尔切换时回调，避免键盘升降动画逐帧触发 AuraRoot 重组）：
+ * - 键盘弹起立即上报 true（0ms 避让，绝不与软键盘打架）；
+ * - 键盘收起或初进搜索页空窗延迟 ~120ms 确认仍无键盘再上报 false，杜绝展开搜索时键盘尚未弹起瞬间的迷你底栏 1 帧闪烁。
+ */
 @Composable
-private fun SearchImeBottomFadeBar(
-    navInset: Dp,
-    surfaceColor: Color,
-    surfaceAlpha: Float,
-    modifier: Modifier = Modifier,
+internal fun SearchImeVisibilityObserver(
+    onImeVisibleChange: (Boolean) -> Unit,
 ) {
     val density = LocalDensity.current
     val imeInsets = WindowInsets.ime
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(22.dp)
-            .graphicsLayer {
-                val navPx = with(density) { navInset.toPx() }
-                val imePx = imeInsets.getBottom(density).toFloat()
-                translationY = -maxOf(imePx, navPx)
+    val latestCallback by rememberUpdatedState(onImeVisibleChange)
+    val thresholdPx = with(density) { 48.dp.toPx() }
+    var rawImeVisible by remember { mutableStateOf(true) }
+
+    LaunchedEffect(imeInsets, density, thresholdPx) {
+        snapshotFlow { imeInsets.getBottom(density) > thresholdPx }
+            .collect { visible ->
+                rawImeVisible = visible
             }
-            .background(
-                Brush.verticalGradient(
-                    0f to surfaceColor.copy(alpha = 0f),
-                    1f to surfaceColor.copy(alpha = surfaceAlpha),
-                ),
-            ),
-    )
+    }
+    LaunchedEffect(rawImeVisible) {
+        if (rawImeVisible) {
+            latestCallback(true)
+        } else {
+            delay(130L)
+            latestCallback(false)
+        }
+    }
 }
 
 @Composable
@@ -2097,18 +2101,21 @@ private fun AppleMusicSearchResultRow(
     val moreInteraction = remember { MutableInteractionSource() }
     val alpha = if (enabled) 1f else 0.5f
 
+    val rowShape = remember { RoundedCornerShape(14.dp) }
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 62.dp)
-            .background(if (isCurrentSong) colors.primary.copy(alpha = 0.08f) else Color.Transparent)
+            .padding(horizontal = 6.dp, vertical = 2.dp)
+            .heightIn(min = 58.dp)
+            .clip(rowShape)
+            .background(if (isCurrentSong) colors.primary.copy(alpha = 0.085f) else Color.Transparent)
             .clickable(
                 interactionSource = rowInteraction,
                 indication = null,
                 enabled = enabled,
                 onClick = onClick,
             )
-            .padding(start = 10.dp, top = 8.dp, end = 6.dp, bottom = 8.dp),
+            .padding(start = 6.dp, top = 6.dp, end = 4.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (result.artwork.isNotBlank()) {

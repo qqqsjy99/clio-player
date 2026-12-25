@@ -229,6 +229,7 @@ internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, song: Song?,
                         secondaryProgress: Float = 0f,
                         chromeExitProgress: Float = 0f,
                         searchHideProgress: Float = 0f,
+                        searchDockProgress: Float = 0f,
                         restoreLyricsRequest: Int = 0,
                         landscapeMiniWidth: Dp? = null,
                         capsuleMotion: CapsuleScrollMotion? = null,
@@ -689,6 +690,10 @@ internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, song: Song?,
         val miniTrackTravelPx = with(density) { MiniTrackTravel.toPx() }
         val miniThresholdPx = with(density) { 42.dp.toPx() }
         val dock = secondaryProgress.coerceIn(0f, 1f)
+        val searchDock = searchDockProgress.coerceIn(0f, 1f)
+        // 搜索页底部停靠时同样下沉至贴底黄金位（与二级页底距一致），但横向保持与主页迷你底栏一致的居中全宽，
+        // 因为搜索页无右下角搜索圆钮，绝不偏左留白。
+        val verticalDock = maxOf(dock, searchDock)
         val landscapeMini = landscapeMiniWidth != null
         val capsuleGeometry = if (capsuleMotion != null) {
             remember(screenWidth, miniInset, capsuleTabCount, landscapeMiniWidth, landscapeEndInset) {
@@ -732,30 +737,32 @@ internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, song: Song?,
         // 将 capsuleMotion.progress / overshoot 读取下沉至 PlayerMorphContent 内部，
         // 避免首页/云端/本地列表滚动期间触发整个 PlayerHost 根作用域、LaunchedEffect 与 PlayerActionsSheet 每帧重组。
         val compact = capsuleMotion?.progress ?: 0f
-        val capsuleOvershoot = if (capsuleMotion != null && dock <= .001f) capsuleMotion.overshoot else 0f
+        val capsuleOvershoot = if (capsuleMotion != null && verticalDock <= .001f) capsuleMotion.overshoot else 0f
         val baseCapsuleMini = capsuleGeometry?.mini(compact)
         val capsuleMini = capsuleGeometry?.visualMini(compact, capsuleOvershoot)
         val baseMiniHeight = when {
             baseCapsuleMini != null && landscapeMini -> baseCapsuleMini.height
-            baseCapsuleMini != null -> lerp(baseCapsuleMini.height, metrics.barHeight, dock)
+            baseCapsuleMini != null -> lerp(baseCapsuleMini.height, metrics.barHeight, verticalDock)
             landscapeMini -> metrics.barHeight
-            else -> lerp(metrics.miniHeight, metrics.barHeight, dock)
+            else -> lerp(metrics.miniHeight, metrics.barHeight, verticalDock)
         }
         val miniHeight = when {
             capsuleMini != null && landscapeMini -> capsuleMini.height
-            capsuleMini != null -> lerp(capsuleMini.height, metrics.barHeight, dock)
+            capsuleMini != null -> lerp(capsuleMini.height, metrics.barHeight, verticalDock)
             landscapeMini -> metrics.barHeight
-            else -> lerp(metrics.miniHeight, metrics.barHeight, dock)
+            else -> lerp(metrics.miniHeight, metrics.barHeight, verticalDock)
         }
-        val miniWidth = when {
+        val fullWidthMini = screenWidth - metrics.outerInset * 2
+        val baseMiniWidth = when {
             capsuleMini != null && landscapeMini -> capsuleMini.width
             capsuleMini != null -> lerp(capsuleMini.width, metrics.bodyWidth(screenWidth), dock)
-            else -> landscapeMiniWidth ?: lerp(screenWidth - metrics.outerInset * 2, metrics.bodyWidth(screenWidth), dock)
+            else -> landscapeMiniWidth ?: lerp(fullWidthMini, metrics.bodyWidth(screenWidth), dock)
         }
-        val capsuleCompact = if (capsuleMotion != null) compact * (1f - dock) else 0f
-        val transportDock = dock
+        val miniWidth = if (landscapeMini) baseMiniWidth else lerp(baseMiniWidth, fullWidthMini, searchDock)
+        val capsuleCompact = if (capsuleMotion != null) compact * (1f - verticalDock) else 0f
+        val transportDock = dock * (1f - searchDock)
         val miniControlClearance = if (capsuleMotion != null) {
-            lerp(lerp(110.dp, 84.dp, compact), 60.dp, dock)
+            lerp(lerp(110.dp, 84.dp, compact * (1f - verticalDock)), 60.dp, transportDock)
         } else {
             110.dp - 50.dp * transportDock
         }
@@ -763,22 +770,23 @@ internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, song: Song?,
         val baseMiniY = when {
             landscapeMini -> screenHeight - maxOf(nav, miniBottomAlign ?: 12.dp) - baseMiniHeight
             baseCapsuleMini != null -> {
-                val bottom = lerp(baseCapsuleMini.bottom, metrics.bottomSpacing, dock)
+                val bottom = lerp(baseCapsuleMini.bottom, metrics.bottomSpacing, verticalDock)
                 screenHeight - nav - navigationOffset - bottom - baseMiniHeight
             }
-            else -> screenHeight - nav - metrics.topInset(dock, hasMiniPlayer = true) - navigationOffset
+            else -> screenHeight - nav - metrics.topInset(verticalDock, hasMiniPlayer = true) - navigationOffset
         }
         val miniY = when {
             landscapeMini -> screenHeight - maxOf(nav, miniBottomAlign ?: 12.dp) - miniHeight
             capsuleMini != null -> {
-                val bottom = lerp(capsuleMini.bottom, metrics.bottomSpacing, dock)
+                val bottom = lerp(capsuleMini.bottom, metrics.bottomSpacing, verticalDock)
                 screenHeight - nav - navigationOffset - bottom - miniHeight
             }
-            else -> screenHeight - nav - metrics.topInset(dock, hasMiniPlayer = true) - navigationOffset
+            else -> screenHeight - nav - metrics.topInset(verticalDock, hasMiniPlayer = true) - navigationOffset
         }
         // 上滑展开手势行程绑定稳定 [0, 1] 锚点，避免弹性越位期间手势阈值漂移。
         val swipeRange = with(density) { baseMiniY.toPx().coerceAtLeast(1f) }
-        val miniStartX = miniInset + (if (capsuleMini != null) lerp(capsuleMini.start, metrics.outerInset, dock) else metrics.outerInset)
+        val baseMiniStartX = miniInset + (if (capsuleMini != null) lerp(capsuleMini.start, metrics.outerInset, dock) else metrics.outerInset)
+        val miniStartX = if (landscapeMini) baseMiniStartX else lerp(baseMiniStartX, miniInset + metrics.outerInset, searchDock)
         val backgroundVisible = playerMorphBackgroundVisible(e)
         val morphRadius = playerMorphCornerRadius(e, miniHeight / 2, screenCorner)
         val radius = morphRadius * (1f - smoothstep01(.86f, 1f, e))
