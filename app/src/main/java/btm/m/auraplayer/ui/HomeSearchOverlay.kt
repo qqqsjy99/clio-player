@@ -339,6 +339,7 @@ internal fun PhoneAppleMusicSearchOverlay(
         val contentStart = (maxWidth - maxContentWidth) / 2f
         val barTop = topInset + if (layout.landscape) 8.dp else 10.dp
         val barHeight = if (layout.landscape) 44.dp else 48.dp
+        val barToFilterGap = if (layout.landscape) 8.dp else 12.dp
         val cancelSlotWidth = 64.dp
         val cancelGap = 8.dp
         val targetFieldWidth = (maxContentWidth - cancelSlotWidth - cancelGap).coerceAtLeast(160.dp)
@@ -368,11 +369,12 @@ internal fun PhoneAppleMusicSearchOverlay(
                 iconSizePx = 22.dp.toPx(),
                 fieldIconStartPaddingPx = 15.dp.toPx(),
                 cancelSlideDistancePx = 16.dp.toPx(),
-                contentSlideDistancePx = 12.dp.toPx(),
+                contentSlideDistancePx = 10.dp.toPx(),
                 bottomNavSlideDistancePx = 20.dp.toPx(),
+                contentTopGapPx = barToFilterGap.toPx(),
             )
         }
-        val readyForKeyboard = expanded && progress >= 0.62f && frame.fieldContentAlpha > 0.01f
+        val readyForKeyboard = expanded && progress >= 0.72f && frame.fieldContentAlpha > 0.01f
         LaunchedEffect(readyForKeyboard) {
             if (readyForKeyboard) {
                 runCatching { focusRequester.requestFocus() }
@@ -401,7 +403,7 @@ internal fun PhoneAppleMusicSearchOverlay(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(top = barTop + barHeight + if (layout.landscape) 8.dp else 12.dp)
+                    .padding(top = barTop + barHeight + barToFilterGap)
                     .graphicsLayer {
                         alpha = frame.contentAlpha
                         translationY = frame.contentTranslationY

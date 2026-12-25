@@ -20,6 +20,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.exp
+import kotlin.math.pow
 import kotlin.math.sign
 
 /** 手机版搜索界面统一圆角与间距设计 Token（遵循同心圆角规律：inner = outer - padding）。 */
@@ -110,11 +111,19 @@ internal data class SearchMorphFrame(
 )
 
 /**
- * 底部主导航胶囊与迷你播放底栏在搜索展开期间的统一退让曲线。
- * 0.00 -> 0.48 从容舒展退让，与搜索圆钮起步拉伸平滑衔接。
+ * 底部主导航胶囊在搜索展开期间的统一退让曲线。
+ * 0.00 -> 0.44 从容舒展退让，与搜索圆钮起步拉伸平滑衔接。
  */
 internal fun searchBottomChromeHide(progress: Float): Float =
-    searchSmoothstep(0.0f, 0.48f, progress.coerceIn(0f, 1f))
+    searchSmoothstep(0.0f, 0.44f, progress.coerceIn(0f, 1f))
+
+/**
+ * 迷你播放底栏在搜索展开期间的退让曲线：
+ * 在 0.00 -> 0.30 内干脆柔和退让完成，配合 Z 轴层级隔离，
+ * 确保飞行中的搜索胶囊起飞与归位全程清晰位于最上层，绝不被迷你底栏压住发虚。
+ */
+internal fun searchMiniChromeHide(progress: Float): Float =
+    searchSmoothstep(0.0f, 0.30f, progress.coerceIn(0f, 1f))
 
 /**
  * 参考 Apple Music / iOS 流体响应的悬浮胶囊搜索形变曲线（v1.0.53 舒缓调校）：
@@ -155,20 +164,23 @@ internal fun computeSearchMorphFrame(
     cancelSlideDistancePx: Float,
     contentSlideDistancePx: Float,
     bottomNavSlideDistancePx: Float,
+    contentTopGapPx: Float = 0f,
 ): SearchMorphFrame {
     val safeAnchor = if (anchor.isValid) anchor else target
     val clamped = progress.coerceIn(0f, 1f)
     val morph = progress.coerceIn(-0.02f, 1.025f)
 
+    // 水平宽度与高度按主弹簧平滑拉伸；垂直轨迹使用快起慢落柔和弧线，
+    // 使搜索胶囊更早飞越下方分栏区域并在顶栏附近从容减速落位，杜绝胶囊压在分栏轨道上。
     val width = searchLerp(safeAnchor.width, target.width, morph).coerceAtLeast(minOf(safeAnchor.width, target.width) * 0.85f)
     val height = searchLerp(safeAnchor.height, target.height, morph).coerceAtLeast(minOf(safeAnchor.height, target.height) * 0.85f)
-    // 使用中心点插值避免宽高度变化与左上角偏移相互抵消产生折线轨迹。
     val anchorCenterX = safeAnchor.left + safeAnchor.width * 0.5f
     val anchorCenterY = safeAnchor.top + safeAnchor.height * 0.5f
     val targetCenterX = target.left + target.width * 0.5f
     val targetCenterY = target.top + target.height * 0.5f
+    val yCurve = (1f - (1f - clamped).pow(2.6f)) + (morph - clamped) * 0.25f
     val centerX = searchLerp(anchorCenterX, targetCenterX, morph)
-    val centerY = searchLerp(anchorCenterY, targetCenterY, morph)
+    val centerY = searchLerp(anchorCenterY, targetCenterY, yCurve)
     val left = centerX - width * 0.5f
     val top = centerY - height * 0.5f
     val cornerRadius = (minOf(width, height) * 0.5f).coerceAtLeast(1f)
@@ -176,17 +188,26 @@ internal fun computeSearchMorphFrame(
     val startIconLeft = ((safeAnchor.width - iconSizePx) * 0.5f).coerceAtLeast(0f)
     val iconLeftOffset = searchLerp(startIconLeft, fieldIconStartPaddingPx, searchSmoothstep(0.08f, 0.82f, clamped))
 
-    // 和谐流体相位编排：
-    // - 0.00..0.48：底栏与迷你播放器从容微缩下沉退让；
-    // - 0.00..0.82：背景浅幕布与柔焦舒缓铺开；
-    // - 0.46..0.88：胶囊拉宽至足够宽度后温和淡入输入框占位/文本与清除键；
-    // - 0.50..0.92：右侧「取消」轻柔滑入；
-    // - 0.48..0.96：液态分栏与内容区伴随极轻柔上浮渐显，避免憋到最后突兀冒出。
-    val fieldContentAlpha = searchSmoothstep(0.46f, 0.88f, clamped)
-    val cancelPhase = searchSmoothstep(0.50f, 0.92f, clamped)
-    val scrimAlpha = searchSmoothstep(0.0f, 0.82f, clamped)
-    val contentAlpha = searchSmoothstep(0.48f, 0.96f, clamped)
+    // 几何零压盖硬门控：
+    // 仅当飞行胶囊底边已完全高于下方分栏轨道顶边（target.bottom + contentTopGapPx）后，
+    // 分栏轨道与下方内容区才允许开始淡入；胶囊抵达 target.bottom 时门控严格收敛为 1f，
+    // 从数学层面 100% 杜绝胶囊盖压分栏，同时保证终态 contentAlpha == 1f。
+    val capsuleBottom = top + height
+    val clearanceBand = if (contentTopGapPx > 0.5f) contentTopGapPx else maxOf(target.height * 0.25f, 12f)
+    val contentTopEdge = target.bottom + clearanceBand
+    val clearanceGate = if (safeAnchor.top > target.top + 1f) {
+        val rawClearance = ((contentTopEdge - capsuleBottom) / clearanceBand).coerceIn(0f, 1f)
+        searchSmoothstep(0f, 1f, rawClearance)
+    } else {
+        1f
+    }
+
+    val fieldContentAlpha = searchSmoothstep(0.56f, 0.90f, clamped)
+    val cancelPhase = searchSmoothstep(0.62f, 0.95f, clamped)
+    val scrimAlpha = searchSmoothstep(0.0f, 0.78f, clamped)
+    val contentAlpha = searchSmoothstep(0.68f, 0.98f, clamped) * clearanceGate
     val navHide = searchBottomChromeHide(clamped)
+    val miniHide = searchMiniChromeHide(clamped)
 
     return SearchMorphFrame(
         left = left,
@@ -204,7 +225,7 @@ internal fun computeSearchMorphFrame(
         bottomNavAlpha = 1f - navHide,
         bottomNavTranslationY = navHide * bottomNavSlideDistancePx,
         bottomNavScale = searchLerp(1f, 0.93f, navHide),
-        miniPlayerHideProgress = navHide,
+        miniPlayerHideProgress = miniHide,
     )
 }
 

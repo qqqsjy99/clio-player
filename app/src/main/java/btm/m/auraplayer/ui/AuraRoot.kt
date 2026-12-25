@@ -990,6 +990,9 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                     bottomBar()
                 }
                 if (phoneAppleSearch && searchController.isMounted) {
+                    // 搜索浮层固定置于折叠态迷你底栏（zIndex=1f）之上、全屏播放页（zIndex=20f）之下，
+                    // 确保飞行中的搜索胶囊起飞与归位全程清晰在最上层，绝不被迷你播放底栏压住发虚。
+                    Box(Modifier.fillMaxSize().zIndex(10f)) {
                     CompositionLocalProvider(LocalToolbarBackdrop provides backdrop) {
                         val results = model.searchHits.map { hit ->
                             HomeSearchResult(
@@ -1107,18 +1110,22 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                             onDismiss = searchController::close,
                         )
                     }
+                    }
                 }
-                // 搜索展开期间，迷你播放底栏与底部主导航胶囊共用同一条从容退让曲线，同帧同步隐退与恢复。
+                // 搜索展开期间，迷你播放底栏在 0.00 -> 0.30 快速柔和退让并处于搜索胶囊 Z 轴之下；
+                // 全屏播放页展开（playerOpen / playerExpansion > 0）时自动升至 zIndex=20f 盖于顶层。
                 val searchMiniHideProgress = if (phoneAppleSearch) {
-                    searchBottomChromeHide(searchController.progress)
+                    searchMiniChromeHide(searchController.progress)
                 } else {
                     0f
                 }
+                val playerZIndex = if (playerOpen || playerExpansion > .001f) 20f else 1f
                 Box(
                     // 不要在这里做每帧变化的 padding/layout：PlayerHost 根节点是 BoxWithConstraints，
                     // 任何尺寸变化都会触发一次重新测量，拖拽时明显掉帧。
                     // 横屏的左偏移现在交给 PlayerHost 内部的 miniInset 处理，这里保持零成本。
                     Modifier.fillMaxSize()
+                        .zIndex(playerZIndex)
                         .graphicsLayer {
                             val radius = (bannerOverviewProgress * 18f).dp.toPx()
                             renderEffect = if (radius > .01f) BlurEffect(radius, radius, TileMode.Clamp) else null

@@ -70,36 +70,36 @@ class AppleMusicSearchMotionAndStateTest {
         assertEquals(0f, endFrame.bottomNavAlpha, 0.001f)
         assertEquals(1f, endFrame.miniPlayerHideProgress, 0.001f)
 
-        // 中段飞行期（p = 0.45f）输入占位与下方内容尚未显现，避免飞行胶囊压过文字；
-        // 至 p = 0.48f 时底部导航与迷你底栏彻底退让完成，与内容轻柔入场无缝衔接。
-        val midFlight = computeSearchMorphFrame(
-            anchor = anchor,
-            target = target,
-            progress = 0.45f,
-            iconSizePx = iconSize,
-            fieldIconStartPaddingPx = iconStartPad,
-            cancelSlideDistancePx = 60f,
-            contentSlideDistancePx = 54f,
-            bottomNavSlideDistancePx = 60f,
-        )
-        assertEquals(0f, midFlight.fieldContentAlpha, 0.001f)
-        assertEquals(0f, midFlight.contentAlpha, 0.001f)
-        assertEquals(1f - searchBottomChromeHide(0.45f), midFlight.bottomNavAlpha, 0.001f)
-        assertEquals(searchBottomChromeHide(0.45f), midFlight.miniPlayerHideProgress, 0.001f)
+        // 中段飞行期（p = 0.45f）：输入占位与下方分栏尚未显现，底部导航与迷你底栏已退让完毕；
+        // 全程密集采样（每 1% 进度）强制校验：只要 contentAlpha > 0.05f，飞行胶囊底边必须已经严格高于分栏顶边，
+        // 从数学层面彻底锁死零压盖。
+        val contentTopGapPx = 42f
+        val contentTopEdge = target.bottom + contentTopGapPx
+        for (step in 0..100) {
+            val p = step / 100f
+            val f = computeSearchMorphFrame(
+                anchor = anchor,
+                target = target,
+                progress = p,
+                iconSizePx = iconSize,
+                fieldIconStartPaddingPx = iconStartPad,
+                cancelSlideDistancePx = 60f,
+                contentSlideDistancePx = 35f,
+                bottomNavSlideDistancePx = 60f,
+                contentTopGapPx = contentTopGapPx,
+            )
+            if (f.contentAlpha > 0.05f) {
+                val capsuleBottom = f.top + f.height
+                assertTrue(
+                    "Capsule overlapped filter track at p=$p: capsuleBottom=$capsuleBottom >= contentTopEdge=$contentTopEdge (alpha=${f.contentAlpha})",
+                    capsuleBottom < contentTopEdge,
+                )
+            }
+        }
 
-        val handoffPoint = computeSearchMorphFrame(
-            anchor = anchor,
-            target = target,
-            progress = 0.48f,
-            iconSizePx = iconSize,
-            fieldIconStartPaddingPx = iconStartPad,
-            cancelSlideDistancePx = 60f,
-            contentSlideDistancePx = 54f,
-            bottomNavSlideDistancePx = 60f,
-        )
-        assertEquals(0f, handoffPoint.bottomNavAlpha, 0.001f)
-        assertEquals(1f, handoffPoint.miniPlayerHideProgress, 0.001f)
-        assertEquals(0f, handoffPoint.contentAlpha, 0.001f)
+        // 迷你播放底栏在 p = 0.30f 即已柔和退让完毕，绝不干扰胶囊起飞/落回
+        assertEquals(1f, searchMiniChromeHide(0.30f), 0.001f)
+        assertEquals(1f, searchBottomChromeHide(0.44f), 0.001f)
 
         // 校验展开/收起弹簧位于从容优雅区间（避免过冲或「傻快」）
         val expandSpring = searchMorphSpring(expanding = true)
