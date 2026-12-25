@@ -35,8 +35,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import btm.m.auraplayer.AuraViewModel
+import btm.m.auraplayer.BuildConfig
 import btm.m.auraplayer.R
 import btm.m.auraplayer.data.*
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import top.yukonga.miuix.kmp.basic.*
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.*
@@ -83,6 +86,24 @@ internal fun CloudGeneralPane(model: AuraViewModel, padding: PaddingValues, open
         }
     }
 
+    var pullRefreshing by remember { mutableStateOf(false) }
+    LaunchedEffect(pullRefreshing) {
+        if (!pullRefreshing) return@LaunchedEffect
+        val start = System.currentTimeMillis()
+        try {
+            model.refreshLibrary()
+            model.refreshCloud()
+            model.refreshCloudFollowedArtists()
+            delay(80L)
+            snapshotFlow { model.cloudPlaylistsLoading || model.subscribedAlbumsLoading || model.qqLoading }.first { !it }
+            val elapsed = System.currentTimeMillis() - start
+            if (elapsed < 350L) delay(350L - elapsed)
+        } finally {
+            pullRefreshing = false
+        }
+    }
+
+    val generalList: @Composable () -> Unit = {
     LazyColumn(pageContentModifier(), contentPadding = padding, verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (showShortcuts) item("shortcuts") {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -108,6 +129,18 @@ internal fun CloudGeneralPane(model: AuraViewModel, padding: PaddingValues, open
         }
         if (playlists.isEmpty()) item("empty_playlists") { CloudLibraryEmpty(tr("cloud_library_playlists_empty", "还没有在线歌单")) }
         items(playlists.take(3), key = { "playlist:${it.id}" }) { playlist -> CloudPlaylistRow(model, playlist) }
+    }
+    }
+    if (!BuildConfig.CLIO_CAR_EDITION) {
+        TwoStagePullRefreshSearchLayout(
+            isRefreshing = pullRefreshing,
+            onRefresh = { pullRefreshing = true },
+            contentPadding = padding,
+            topAppBarScrollBehavior = LocalPageScroll.current,
+            content = generalList,
+        )
+    } else {
+        generalList()
     }
     if (creating) CloudPlaylistNameDialog(onDismiss = { creating = false }) { name ->
         model.createCloudLibraryPlaylist(name)

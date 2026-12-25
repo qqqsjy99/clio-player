@@ -122,21 +122,7 @@ private fun CloudHubPane(
         if (showQq && model.qqPlaylists.isEmpty() && !model.qqLoading) model.refreshQq()
     }
     LaunchedEffect(showNetease, user?.userId) { if (showNetease) model.refreshListeningRankPreview() }
-    PullToRefresh(
-        isRefreshing = isRefreshing,
-        onRefresh = { isRefreshing = true },
-        modifier = Modifier.fillMaxSize(),
-        pullToRefreshState = pullToRefreshState,
-        contentPadding = padding,
-        topAppBarScrollBehavior = LocalPageScroll.current,
-        color = MiuixTheme.colorScheme.primary,
-        refreshTexts = listOf(
-            tr("pull_to_refresh", "下拉刷新"),
-            tr("release_to_refresh", "松开刷新"),
-            tr("refreshing", "正在刷新…"),
-            tr("refresh_completed", "刷新完成"),
-        ),
-    ) {
+    val cloudHubList: @Composable () -> Unit = {
         LazyColumn(pageContentModifier(), contentPadding = padding, verticalArrangement = Arrangement.spacedBy(14.dp)) {
         if (showNetease) {
             item("account") {
@@ -186,6 +172,33 @@ private fun CloudHubPane(
         }
         if (showQq) qqSection(model, loginQq)
         }
+    }
+    if (!BuildConfig.CLIO_CAR_EDITION) {
+        TwoStagePullRefreshSearchLayout(
+            isRefreshing = isRefreshing,
+            onRefresh = { isRefreshing = true },
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = padding,
+            topAppBarScrollBehavior = LocalPageScroll.current,
+            content = cloudHubList,
+        )
+    } else {
+        PullToRefresh(
+            isRefreshing = isRefreshing,
+            onRefresh = { isRefreshing = true },
+            modifier = Modifier.fillMaxSize(),
+            pullToRefreshState = pullToRefreshState,
+            contentPadding = padding,
+            topAppBarScrollBehavior = LocalPageScroll.current,
+            color = MiuixTheme.colorScheme.primary,
+            refreshTexts = listOf(
+                tr("pull_to_refresh", "下拉刷新"),
+                tr("release_to_refresh", "松开刷新"),
+                tr("refreshing", "正在刷新…"),
+                tr("refresh_completed", "刷新完成"),
+            ),
+            content = cloudHubList,
+        )
     }
 }
 

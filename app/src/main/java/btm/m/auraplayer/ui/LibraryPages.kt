@@ -77,6 +77,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.*
 import btm.m.auraplayer.AuraViewModel
+import btm.m.auraplayer.BuildConfig
 import btm.m.auraplayer.R
 import btm.m.auraplayer.data.*
 import btm.m.auraplayer.locallibrary.AlphabetIndex
@@ -698,24 +699,7 @@ fun SongsPage(
                 if (alphabetTargets.isEmpty()) 0.dp
                 else (maxHeight - effectivePadding.calculateTopPadding()).coerceAtLeast(0.dp),
         )
-        PullToRefresh(
-            isRefreshing = pullRefreshing && model.scanning,
-            onRefresh = {
-                pullRefreshing = true
-                model.refreshLibrary()
-            },
-            modifier = Modifier.fillMaxSize(),
-            pullToRefreshState = pullToRefreshState,
-            contentPadding = effectivePadding,
-            topAppBarScrollBehavior = LocalPageScroll.current,
-            color = MiuixTheme.colorScheme.primary,
-            refreshTexts = listOf(
-                tr("pull_to_refresh", "下拉刷新"),
-                tr("release_to_refresh", "松开刷新"),
-                tr("refreshing", "正在刷新…"),
-                tr("refresh_completed", "刷新完成"),
-            ),
-        ) {
+        val songsList: @Composable () -> Unit = {
             LazyColumn(
                 pageContentModifier().padding(top = outerTopInset),
                 state = listState,
@@ -743,6 +727,39 @@ fun SongsPage(
             onLongPress = onEnterSelection,
         )
             }
+        }
+        if (!BuildConfig.CLIO_CAR_EDITION) {
+            TwoStagePullRefreshSearchLayout(
+                isRefreshing = pullRefreshing && model.scanning,
+                onRefresh = {
+                    pullRefreshing = true
+                    model.refreshLibrary()
+                },
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = effectivePadding,
+                topAppBarScrollBehavior = LocalPageScroll.current,
+                content = songsList,
+            )
+        } else {
+            PullToRefresh(
+                isRefreshing = pullRefreshing && model.scanning,
+                onRefresh = {
+                    pullRefreshing = true
+                    model.refreshLibrary()
+                },
+                modifier = Modifier.fillMaxSize(),
+                pullToRefreshState = pullToRefreshState,
+                contentPadding = effectivePadding,
+                topAppBarScrollBehavior = LocalPageScroll.current,
+                color = MiuixTheme.colorScheme.primary,
+                refreshTexts = listOf(
+                    tr("pull_to_refresh", "下拉刷新"),
+                    tr("release_to_refresh", "松开刷新"),
+                    tr("refreshing", "正在刷新…"),
+                    tr("refresh_completed", "刷新完成"),
+                ),
+                content = songsList,
+            )
         }
         if (alphabetTargets.isNotEmpty()) {
             val landscapeRailHeight = if (landscape) (maxHeight - railTopInset - railBottomInset).coerceAtLeast(0.dp) else null
@@ -1191,6 +1208,10 @@ fun AlbumsArtistsPage(model: AuraViewModel, padding: PaddingValues, tab: Int) {
             lastJump = System.nanoTime()
         }
     }
+    var pullRefreshing by remember { mutableStateOf(false) }
+    LaunchedEffect(model.scanning) {
+        if (!model.scanning) pullRefreshing = false
+    }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         // A normal list stops at its last row, so the rail could never bring the
         // # group to the content top. Reserve one viewport of bottom padding —
@@ -1203,28 +1224,45 @@ fun AlbumsArtistsPage(model: AuraViewModel, padding: PaddingValues, tab: Int) {
             bottom = effectivePadding.calculateBottomPadding() +
                 (maxHeight - effectivePadding.calculateTopPadding()).coerceAtLeast(0.dp),
         )
-        LazyColumn(
-            pageContentModifier().padding(top = outerTopInset).pointerInput(Unit) {
-                awaitPointerEventScope {
-                    while (true) {
-                        val event = awaitPointerEvent(PointerEventPass.Initial)
-                        // A touch on the list means the user is browsing again:
-                        // drop the rail-selected letter and track the position.
-                        if (event.changes.any { it.pressed && !it.previousPressed }) railLetter = null
+        val collectionsList: @Composable () -> Unit = {
+            LazyColumn(
+                pageContentModifier().padding(top = outerTopInset).pointerInput(Unit) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                            // A touch on the list means the user is browsing again:
+                            // drop the rail-selected letter and track the position.
+                            if (event.changes.any { it.pressed && !it.previousPressed }) railLetter = null
+                        }
+                    }
+                },
+                state = listState,
+                contentPadding = listPadding,
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                if (collectionData != null && collections.isEmpty()) item { EmptyState(tr("no_collections", "暂无内容"), tr("library_content_hint", "本地音乐会自动归类到这里")) }
+                items(collections.chunked(columns)) { pair ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(if (layout.tablet) 12.dp else 14.dp)) {
+                        pair.forEach { collection -> CollectionTile(collection.title, collection.subtitle, collection.artwork, Modifier.weight(1f), tab == 1) { model.openCollection(collection) } }
+                        repeat(columns - pair.size) { Spacer(Modifier.weight(1f)) }
                     }
                 }
-            },
-            state = listState,
-            contentPadding = listPadding,
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-            if (collectionData != null && collections.isEmpty()) item { EmptyState(tr("no_collections", "暂无内容"), tr("library_content_hint", "本地音乐会自动归类到这里")) }
-            items(collections.chunked(columns)) { pair ->
-                Row(horizontalArrangement = Arrangement.spacedBy(if (layout.tablet) 12.dp else 14.dp)) {
-                    pair.forEach { collection -> CollectionTile(collection.title, collection.subtitle, collection.artwork, Modifier.weight(1f), tab == 1) { model.openCollection(collection) } }
-                    repeat(columns - pair.size) { Spacer(Modifier.weight(1f)) }
-                }
             }
+        }
+        if (!BuildConfig.CLIO_CAR_EDITION) {
+            TwoStagePullRefreshSearchLayout(
+                isRefreshing = pullRefreshing && model.scanning,
+                onRefresh = {
+                    pullRefreshing = true
+                    model.refreshLibrary()
+                },
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = effectivePadding,
+                topAppBarScrollBehavior = LocalPageScroll.current,
+                content = collectionsList,
+            )
+        } else {
+            collectionsList()
         }
         if (alphabetTargets.isNotEmpty()) {
             val landscapeRailHeight = if (landscape) (maxHeight - railTopInset - railBottomInset).coerceAtLeast(0.dp) else null
@@ -2475,6 +2513,11 @@ fun LocalPlaylistsPage(model: AuraViewModel, padding: PaddingValues) {
     var name by rememberSaveable { mutableStateOf("") }
     var editing by remember { mutableStateOf<LocalPlaylist?>(null) }
     var deletion by remember { mutableStateOf<LocalPlaylist?>(null) }
+    var pullRefreshing by remember { mutableStateOf(false) }
+    LaunchedEffect(model.scanning) {
+        if (!model.scanning) pullRefreshing = false
+    }
+    val playlistsList: @Composable () -> Unit = {
     LazyColumn(pageContentModifier(), contentPadding = padding, verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item(LOCAL_FAVORITES_COLLECTION) {
             val colors = MiuixTheme.colorScheme
@@ -2523,6 +2566,22 @@ fun LocalPlaylistsPage(model: AuraViewModel, padding: PaddingValues) {
                 }
             }
         }
+    }
+    }
+    if (!BuildConfig.CLIO_CAR_EDITION) {
+        TwoStagePullRefreshSearchLayout(
+            isRefreshing = pullRefreshing && model.scanning,
+            onRefresh = {
+                pullRefreshing = true
+                model.refreshLibrary()
+            },
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = padding,
+            topAppBarScrollBehavior = LocalPageScroll.current,
+            content = playlistsList,
+        )
+    } else {
+        playlistsList()
     }
     WindowDialog(creating, title = tr("new_playlist", "新建歌单"), onDismissRequest = { creating = false }) {
         AuraTextField(name, { name = it }, label = tr("playlist_name", "歌单名称"), singleLine = true, modifier = Modifier.fillMaxWidth())

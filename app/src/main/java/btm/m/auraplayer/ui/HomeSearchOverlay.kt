@@ -95,6 +95,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.BlurredEdgeTreatment
@@ -146,6 +147,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import btm.m.auraplayer.BuildConfig
@@ -310,24 +312,42 @@ internal fun PhoneAppleMusicSearchOverlay(
 
     BackHandler(enabled = expanded) { dismissWithKeyboard() }
 
-    val scrollDismissKeyboard = remember(focusManager, keyboard) {
+    val dismissThresholdPx = with(density) { 12.dp.toPx() }
+    val scrollDismissKeyboard = remember(focusManager, keyboard, dismissThresholdPx) {
         object : NestedScrollConnection {
+            private var accumulatedDragPx = 0f
+            private var dismissedInGesture = false
+
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                if (source == NestedScrollSource.UserInput && abs(available.y) > 2f) {
-                    focusManager.clearFocus()
-                    keyboard?.hide()
+                if (source == NestedScrollSource.UserInput && abs(available.y) > 0.5f) {
+                    if (!dismissedInGesture) {
+                        accumulatedDragPx += abs(available.y)
+                        if (accumulatedDragPx >= dismissThresholdPx) {
+                            dismissedInGesture = true
+                            focusManager.clearFocus()
+                            keyboard?.hide()
+                        }
+                    }
                 }
                 return Offset.Zero
+            }
+
+            override suspend fun onPreFling(available: Velocity): Velocity {
+                accumulatedDragPx = 0f
+                dismissedInGesture = false
+                return Velocity.Zero
+            }
+
+            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+                accumulatedDragPx = 0f
+                dismissedInGesture = false
+                return Velocity.Zero
             }
         }
     }
 
     val topInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val navInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val imeBottomDp = WindowInsets.ime.asPaddingValues().calculateBottomPadding()
-    // 滚动内容区高度始终固定铺满，仅靠 contentPadding.bottom 为输入法留出可滚动缓冲，
-    // 从根本上消除 IME 弹起瞬间父容器高度被压缩引起的滑动内容跳动。
-    val scrollBottomPadding = maxOf(navInset, imeBottomDp) + 28.dp
 
     BoxWithConstraints(
         Modifier
@@ -455,6 +475,10 @@ internal fun PhoneAppleMusicSearchOverlay(
                         modifier = Modifier.width(maxContentWidth).fillMaxHeight(),
                     ) { (_, state) ->
                         val listState = rememberLazyListState()
+                        // 独立隔离并锁存 IME 底部缓冲：键盘退场动画期间严格锁定不骤减，
+                        // 彻底杜绝手指上滑与惯性滑行时因 contentPadding.bottom 塌缩引发的卡顿、拉扯与强行弹回。
+                        val latchedImeBufferDp = rememberLatchedImeBufferDp(listState, query)
+                        val scrollBottomPadding = maxOf(navInset, latchedImeBufferDp) + 28.dp
                         val interactive = expanded && progress > 0.72f
                         when (state) {
                             SearchUiState.IDLE -> {
@@ -549,20 +573,12 @@ internal fun PhoneAppleMusicSearchOverlay(
                         }
                     }
 
-                    // 仅在绘制层随键盘上沿平移的柔和渐隐承接层（零 layout 重排、零内容跳动）
-                    val imeFadeOffsetPx = with(density) { maxOf(imeBottomDp, navInset).toPx() }
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .fillMaxWidth()
-                            .height(22.dp)
-                            .graphicsLayer { translationY = -imeFadeOffsetPx }
-                            .background(
-                                Brush.verticalGradient(
-                                    0f to scheme.surface.copy(alpha = 0f),
-                                    1f to scheme.surface.copy(alpha = backdropSurfaceAlpha),
-                                ),
-                            ),
+                    // 仅在绘制层随键盘上沿平移的柔和渐隐承接层（独立子作用域且在 graphicsLayer 中读取 IME，0 重组 0 跳动）
+                    SearchImeBottomFadeBar(
+                        navInset = navInset,
+                        surfaceColor = scheme.surface,
+                        surfaceAlpha = backdropSurfaceAlpha,
+                        modifier = Modifier.align(Alignment.BottomCenter),
                     )
                 }
             }
@@ -626,6 +642,64 @@ internal fun PhoneAppleMusicSearchOverlay(
             hint = tr("category_search_placeholder", "搜索歌曲、艺术家或专辑"),
         )
     }
+}
+
+@Composable
+private fun rememberLatchedImeBufferDp(
+    listState: LazyListState,
+    resetKey: Any,
+): Dp {
+    val density = LocalDensity.current
+    val imeInsets = WindowInsets.ime
+    var latchedDp by remember(resetKey) { mutableFloatStateOf(0f) }
+
+    LaunchedEffect(listState, resetKey, imeInsets, density) {
+        snapshotFlow {
+            val liveImeDp = with(density) { imeInsets.getBottom(density).toDp().value }
+            val scrolling = listState.isScrollInProgress
+            val atTop = listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset <= 2
+            Triple(liveImeDp, scrolling, atTop)
+        }.collect { (liveImeDp, scrolling, atTop) ->
+            val next = resolveLatchedImeBufferDp(
+                currentLatchedDp = latchedDp,
+                liveImeDp = liveImeDp,
+                isScrolling = scrolling,
+                isAtTop = atTop,
+            )
+            if (abs(next - latchedDp) >= 1f) {
+                latchedDp = next
+            }
+        }
+    }
+    return latchedDp.dp
+}
+
+/** 独立绘制层 IME 底部渐隐承接条：仅在 draw phase 读取 WindowInsets.ime，避免触发搜索页与列表重组。 */
+@Composable
+private fun SearchImeBottomFadeBar(
+    navInset: Dp,
+    surfaceColor: Color,
+    surfaceAlpha: Float,
+    modifier: Modifier = Modifier,
+) {
+    val density = LocalDensity.current
+    val imeInsets = WindowInsets.ime
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(22.dp)
+            .graphicsLayer {
+                val navPx = with(density) { navInset.toPx() }
+                val imePx = imeInsets.getBottom(density).toFloat()
+                translationY = -maxOf(imePx, navPx)
+            }
+            .background(
+                Brush.verticalGradient(
+                    0f to surfaceColor.copy(alpha = 0f),
+                    1f to surfaceColor.copy(alpha = surfaceAlpha),
+                ),
+            ),
+    )
 }
 
 @Composable

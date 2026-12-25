@@ -278,6 +278,9 @@ class AppleMusicSearchMotionAndStateTest {
             "search_source_all_short",
             "kuwo_music",
             "kugou_music",
+            "pull_release_to_refresh",
+            "pull_continue_for_search",
+            "pull_release_to_search",
         )
         val root = File(".").canonicalFile
         val projectRoot = if (File(root, "app/src/main/assets/languages/en.json").exists()) root else root.parentFile
@@ -292,5 +295,114 @@ class AppleMusicSearchMotionAndStateTest {
                 assertTrue("Missing key '$key' in ${file.name}", strings.optString(key).isNotBlank())
             }
         }
+    }
+
+    @Test
+    fun latchedImeBuffer_neverShrinksDuringScrollAndReleasesCleanlyAtTop() {
+        // 1. 键盘升起至 340dp：锁存缓冲抬升至 340dp
+        val raised = resolveLatchedImeBufferDp(
+            currentLatchedDp = 0f,
+            liveImeDp = 340f,
+            isScrolling = false,
+            isAtTop = true,
+        )
+        assertEquals(340f, raised, 0.01f)
+
+        // 2. 用户上滑列表触发收键盘：键盘退场动画逐帧将 liveImeDp 降到 220 -> 90 -> 0，
+        //    滑动与惯性滑行期间锁存缓冲必须纹丝不动，杜绝反向拉回顶部或重排卡顿
+        var latched = raised
+        for (shrinkingIme in listOf(280f, 190f, 90f, 20f, 0f)) {
+            latched = resolveLatchedImeBufferDp(
+                currentLatchedDp = latched,
+                liveImeDp = shrinkingIme,
+                isScrolling = true,
+                isAtTop = false,
+            )
+            assertEquals("Scrolling must latch IME buffer at $shrinkingIme", 340f, latched, 0.01f)
+        }
+
+        // 3. 滑动停止但用户仍停在列表下方浏览：不骤然缩减以防画面被拽回顶部
+        val settledLower = resolveLatchedImeBufferDp(
+            currentLatchedDp = latched,
+            liveImeDp = 0f,
+            isScrolling = false,
+            isAtTop = false,
+        )
+        assertEquals(340f, settledLower, 0.01f)
+
+        // 4. 用户滚回顶部且已静止、键盘完全收起：无感归零释放多余空间
+        val releasedAtTop = resolveLatchedImeBufferDp(
+            currentLatchedDp = settledLower,
+            liveImeDp = 0f,
+            isScrolling = false,
+            isAtTop = true,
+        )
+        assertEquals(0f, releasedAtTop, 0.01f)
+    }
+
+    @Test
+    fun twoStagePull_dampingCurve_monotonicAndBounded() {
+        assertEquals(0f, computePullVisualOffsetDp(0f), 0.001f)
+        assertEquals(0f, computePullVisualOffsetDp(-20f), 0.001f)
+        var prev = 0f
+        for (raw in listOf(30f, 60f, 95f, 150f, 245f, 360f, 600f, 1200f)) {
+            val visual = computePullVisualOffsetDp(raw)
+            assertTrue("Visual offset must increase monotonically at raw=$raw", visual > prev)
+            assertTrue("Visual offset must stay below cap at raw=$raw", visual < TwoStageMaxVisualOffsetDp)
+            prev = visual
+        }
+        // 短拉（~95dp）应已越过刷新阈值但尚未触发搜索；长拉（~260dp）应越过搜索阈值
+        val shortPull = computePullVisualOffsetDp(95f)
+        assertTrue(shortPull >= TwoStageRefreshThresholdDp && shortPull < TwoStageSearchThresholdDp)
+        val longPull = computePullVisualOffsetDp(260f)
+        assertTrue(longPull >= TwoStageSearchThresholdDp)
+    }
+
+    @Test
+    fun twoStagePull_stateMachineAndExclusiveRelease() {
+        // 阶段 0：微拉未达刷新线 -> 松手无动作
+        val pulling = resolveTwoStagePullState(30f, isRefreshing = false, searchEnabled = true)
+        assertEquals(TwoStagePullState.PULLING, pulling)
+        assertEquals(TwoStagePullReleaseAction.NONE, resolveTwoStagePullRelease(pulling))
+
+        // 阶段 1：短拉达刷新线未达搜索线 -> 松手只刷新绝不开搜索
+        val readyRefresh = resolveTwoStagePullState(80f, isRefreshing = false, searchEnabled = true)
+        assertEquals(TwoStagePullState.READY_TO_REFRESH, readyRefresh)
+        assertEquals(TwoStagePullReleaseAction.REFRESH, resolveTwoStagePullRelease(readyRefresh))
+
+        // 阶段 2：长拉达搜索线 -> 松手只开搜索绝不刷新
+        val readySearch = resolveTwoStagePullState(130f, isRefreshing = false, searchEnabled = true)
+        assertEquals(TwoStagePullState.READY_TO_SEARCH, readySearch)
+        assertEquals(TwoStagePullReleaseAction.OPEN_SEARCH, resolveTwoStagePullRelease(readySearch))
+
+        // 长拉后未松手往回推到阶段 1 -> 平滑退回刷新态；继续推回 0 -> IDLE 取消
+        val pushedBackToRefresh = resolveTwoStagePullState(90f, isRefreshing = false, searchEnabled = true)
+        assertEquals(TwoStagePullState.READY_TO_REFRESH, pushedBackToRefresh)
+        val pushedBackToZero = resolveTwoStagePullState(0f, isRefreshing = false, searchEnabled = true)
+        assertEquals(TwoStagePullState.IDLE, pushedBackToZero)
+        assertEquals(TwoStagePullReleaseAction.NONE, resolveTwoStagePullRelease(pushedBackToZero))
+    }
+
+    @Test
+    fun twoStagePull_searchDisabled_neverEntersSearchStage() {
+        val longPullDisabled = resolveTwoStagePullState(150f, isRefreshing = false, searchEnabled = false)
+        assertEquals(TwoStagePullState.READY_TO_REFRESH, longPullDisabled)
+        assertEquals(TwoStagePullReleaseAction.REFRESH, resolveTwoStagePullRelease(longPullDisabled))
+        assertEquals(0f, computePullSearchPreviewProgress(150f, searchEnabled = false), 0.001f)
+    }
+
+    @Test
+    fun twoStagePull_previewProgress_smoothOnlyAfterRefreshThreshold() {
+        assertEquals(0f, computePullSearchPreviewProgress(0f, searchEnabled = true), 0.001f)
+        assertEquals(0f, computePullSearchPreviewProgress(TwoStageRefreshThresholdDp, searchEnabled = true), 0.001f)
+        val mid = computePullSearchPreviewProgress(
+            (TwoStageRefreshThresholdDp + TwoStageSearchThresholdDp) * 0.5f,
+            searchEnabled = true,
+        )
+        assertTrue("Preview should warm up between refresh and search thresholds, got $mid", mid in 0.2f..0.6f)
+        val atSearch = computePullSearchPreviewProgress(TwoStageSearchThresholdDp, searchEnabled = true)
+        assertTrue("Preview at search threshold should be strong, got $atSearch", atSearch >= 0.7f)
+        val pastSearch = computePullSearchPreviewProgress(TwoStageMaxVisualOffsetDp, searchEnabled = true)
+        assertTrue("Preview past search threshold should approach 1f, got $pastSearch", pastSearch in 0.9f..1f)
     }
 }

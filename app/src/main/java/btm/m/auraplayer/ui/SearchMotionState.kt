@@ -185,7 +185,13 @@ internal fun computeSearchMorphFrame(
     val top = centerY - height * 0.5f
     val cornerRadius = (minOf(width, height) * 0.5f).coerceAtLeast(1f)
 
-    val startIconLeft = ((safeAnchor.width - iconSizePx) * 0.5f).coerceAtLeast(0f)
+    val centeredStartIconLeft = ((safeAnchor.width - iconSizePx) * 0.5f).coerceAtLeast(0f)
+    // 从底部圆形搜索钮（窄锚点）起飞时图标居中；从顶部二段长拉宽预览胶囊起飞时图标偏左对齐避免横向跳动
+    val startIconLeft = if (safeAnchor.width > target.width * 0.45f) {
+        minOf(centeredStartIconLeft, fieldIconStartPaddingPx * 1.6f)
+    } else {
+        centeredStartIconLeft
+    }
     val iconLeftOffset = searchLerp(startIconLeft, fieldIconStartPaddingPx, searchSmoothstep(0.08f, 0.82f, clamped))
 
     // 几何零压盖硬门控：
@@ -230,6 +236,29 @@ internal fun computeSearchMorphFrame(
 }
 
 /**
+ * 计算锁存式 IME 底部滚动缓冲（dp）：
+ *
+ * 根治「键盘弹出时滑动搜索列表，键盘退场逐帧压缩 contentPadding.bottom 导致卡顿与强行拉回顶部」：
+ * - 键盘升起（[liveImeDp] > [currentLatchedDp]）时平滑提升缓冲上限以保证可滚出键盘上方；
+ * - 列表滑动或惯性滑行期间（[isScrolling] == true）严格锁存当前缓冲高度绝不缩减，零重排零反向拉扯；
+ * - 仅当滑动彻底停止、键盘完全收起（[liveImeDp] <= 0.5f）且列表已回到顶部（[isAtTop] == true）时，
+ *   无感归零释放多余缓冲；若用户停在列表下方继续浏览则保持缓冲不把画面拽回顶部。
+ */
+internal fun resolveLatchedImeBufferDp(
+    currentLatchedDp: Float,
+    liveImeDp: Float,
+    isScrolling: Boolean,
+    isAtTop: Boolean,
+): Float {
+    val safeCurrent = currentLatchedDp.coerceAtLeast(0f)
+    val safeLive = liveImeDp.coerceAtLeast(0f)
+    if (safeLive > safeCurrent) return safeLive
+    if (isScrolling) return safeCurrent
+    if (safeLive <= 0.5f && isAtTop) return 0f
+    return safeCurrent
+}
+
+/**
  * 统一协调搜索入口按钮、底栏退让、背景模糊与搜索形变胶囊的单一状态源。
  *
  * 消除原来 Overlay -> SideEffect -> AuraRoot 的跨帧滞后：
@@ -257,14 +286,29 @@ internal class SearchTransitionController(
     var rootOriginInWindow by mutableStateOf(Offset.Zero)
         private set
 
-    /** 触发搜索的入口按钮在窗口中的边界。 */
+    /** 触发搜索的默认入口按钮（底栏圆钮 / 横屏侧栏图标）在窗口中的边界。 */
     var anchorBoundsInWindow by mutableStateOf<Rect?>(null)
         private set
 
-    /** 将触发按钮坐标换算到根容器坐标系中。 */
+    /** 从顶部二段下拉长拉松手时临时接管的预览胶囊边界，仅用于本次展开衔接，收起时仍优雅归位至底栏搜索钮。 */
+    private var overrideOpenAnchorInWindow by mutableStateOf<Rect?>(null)
+
+    /** 主页面二段式下拉接近/进入搜索段时的实时预联动进度（0..1），供底栏与背景轻柔呼应。 */
+    var pullPreviewProgress by mutableStateOf(0f)
+        private set
+
+    /**
+     * 综合搜索进度与顶部二段下拉预联动进度，供背景模糊、底栏与迷你底栏统一驱动：
+     * 长拉阶段 2 预联动最多推进到 0.34f，松手后 animatable 从 0 -> 1 追上并平滑接管，
+     * 保证背景柔焦与底栏退让全程严格单调、零回弹、零闪烁。
+     */
+    val visualBackdropProgress: Float
+        get() = maxOf(progress.coerceIn(0f, 1f), pullPreviewProgress * 0.34f)
+
+    /** 将当前生效的锚点换算到根容器坐标系中。 */
     val anchorRectInRoot: SearchRectPx?
         get() {
-            val rect = anchorBoundsInWindow ?: return null
+            val rect = (if (isExpanded) overrideOpenAnchorInWindow else null) ?: anchorBoundsInWindow ?: return null
             val candidate = SearchRectPx(
                 left = rect.left - rootOriginInWindow.x,
                 top = rect.top - rootOriginInWindow.y,
@@ -286,7 +330,16 @@ internal class SearchTransitionController(
         }
     }
 
+    fun updatePullPreview(progress: Float) {
+        val clamped = progress.coerceIn(0f, 1f)
+        if (pullPreviewProgress != clamped) {
+            pullPreviewProgress = clamped
+        }
+    }
+
     fun open() {
+        overrideOpenAnchorInWindow = null
+        pullPreviewProgress = 0f
         isMounted = true
         isExpanded = true
         activeJob?.cancel()
@@ -296,8 +349,26 @@ internal class SearchTransitionController(
         }
     }
 
+    /** 由主页/云端/本地二段长拉松手触发：以顶部下拉预览胶囊为无缝起点丝滑展开为顶栏搜索框。 */
+    fun openFromPullAnchor(previewBounds: Rect?) {
+        overrideOpenAnchorInWindow = previewBounds?.takeIf { it.width > 1f && it.height > 1f }
+        // 保留当前 pullPreviewProgress，待 animatable.value 超过预联动值后自动单调接管，杜绝松手瞬间 1 帧回弹
+        isMounted = true
+        isExpanded = true
+        activeJob?.cancel()
+        activeJob = scope.launch {
+            animatable.snapTo(0f)
+            animatable.animateTo(1f, searchMorphSpring(expanding = true))
+            animatable.snapTo(1f)
+            pullPreviewProgress = 0f
+            overrideOpenAnchorInWindow = null
+        }
+    }
+
     fun close() {
         if (!isMounted && !isExpanded) return
+        overrideOpenAnchorInWindow = null
+        pullPreviewProgress = 0f
         isExpanded = false
         activeJob?.cancel()
         activeJob = scope.launch {
@@ -315,6 +386,8 @@ internal class SearchTransitionController(
 
     fun closeImmediately() {
         activeJob?.cancel()
+        overrideOpenAnchorInWindow = null
+        pullPreviewProgress = 0f
         isExpanded = false
         isMounted = false
         scope.launch {

@@ -48,6 +48,8 @@ import com.kyant.backdrop.effects.lens
 import com.kyant.backdrop.effects.vibrancy
 import com.kyant.backdrop.highlight.Highlight
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.*
 import top.yukonga.miuix.kmp.blur.ProgressiveBlur
@@ -104,6 +106,22 @@ fun HomePage(
     val coloredHomeBg = immersiveBanner && styleConfig.backgroundStyle != HomeBackgroundStyle.DEFAULT
     val isBlurBg = styleConfig.backgroundStyle == HomeBackgroundStyle.COLOR_BLUR
     val activeHomeTheme = if (coloredHomeBg) rememberHomeBannerTheme(settings.localBannerPath).takeIf { it.isCustom } else null
+    var pullRefreshing by remember { mutableStateOf(false) }
+    LaunchedEffect(pullRefreshing) {
+        if (!pullRefreshing) return@LaunchedEffect
+        val start = System.currentTimeMillis()
+        try {
+            suggestionSeed++
+            model.refreshLibrary()
+            delay(80L)
+            snapshotFlow { model.scanning }.first { !it }
+            val elapsed = System.currentTimeMillis() - start
+            if (elapsed < 350L) delay(350L - elapsed)
+        } finally {
+            pullRefreshing = false
+        }
+    }
+    val localHomeList: @Composable () -> Unit = {
     LazyColumn(pageContentModifier(), contentPadding = padding, verticalArrangement = Arrangement.spacedBy(12.dp)) {
         // Keep custom profiles and banners, but don't reserve a row for an anonymous greeting.
         if (!carWideHome || displayName.isNotBlank() || avatarUri.isNotBlank() ||
@@ -234,6 +252,19 @@ fun HomePage(
                 EmptyState(tr("empty_library", "音乐库还是空的"), if (carWideHome) "" else tr("empty_library_summary", "将音乐放入手机后，点击右上角重新扫描"), tr("rescan", "重新扫描"), { model.refreshLibrary() })
             }
         }
+    }
+    }
+    if (!BuildConfig.CLIO_CAR_EDITION) {
+        TwoStagePullRefreshSearchLayout(
+            isRefreshing = pullRefreshing,
+            onRefresh = { pullRefreshing = true },
+            contentPadding = padding,
+            topAppBarScrollBehavior = LocalPageScroll.current,
+            indicatorExtraTopPadding = if (immersiveBanner) immersiveTopPadding else 0.dp,
+            content = localHomeList,
+        )
+    } else {
+        localHomeList()
     }
 }
 

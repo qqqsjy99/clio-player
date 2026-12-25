@@ -52,6 +52,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import btm.m.auraplayer.AuraViewModel
+import btm.m.auraplayer.BuildConfig
 import btm.m.auraplayer.R
 import btm.m.auraplayer.data.CatalogAlbum
 import btm.m.auraplayer.data.CloudPlaylist
@@ -68,6 +69,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Text
@@ -139,6 +141,22 @@ internal fun CloudHomePage(
             else -> false
         }
     }
+    var pullRefreshing by remember { mutableStateOf(false) }
+    LaunchedEffect(pullRefreshing) {
+        if (!pullRefreshing) return@LaunchedEffect
+        val start = System.currentTimeMillis()
+        try {
+            homeRefresh++
+            singles.refresh++
+            delay(80L)
+            snapshotFlow { model.cloudHomeLoading || singles.loading }.first { !it }
+            val elapsed = System.currentTimeMillis() - start
+            if (elapsed < 350L) delay(350L - elapsed)
+        } finally {
+            pullRefreshing = false
+        }
+    }
+    val homeList: @Composable () -> Unit = {
     LazyColumn(pageContentModifier(), contentPadding = padding, verticalArrangement = Arrangement.spacedBy(18.dp)) {
         item("welcome") {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -319,6 +337,19 @@ internal fun CloudHomePage(
             }
         }
     }
+    }
+    if (!BuildConfig.CLIO_CAR_EDITION) {
+        TwoStagePullRefreshSearchLayout(
+            isRefreshing = pullRefreshing,
+            onRefresh = { pullRefreshing = true },
+            contentPadding = padding,
+            topAppBarScrollBehavior = LocalPageScroll.current,
+            indicatorExtraTopPadding = if (immersiveBanner) immersiveTopPadding else 0.dp,
+            content = homeList,
+        )
+    } else {
+        homeList()
+    }
 }
 
 private const val CloudSingleCount = 25
@@ -413,6 +444,22 @@ internal fun QqHomePage(
             }
         }
     } else null
+    var pullRefreshing by remember { mutableStateOf(false) }
+    LaunchedEffect(pullRefreshing) {
+        if (!pullRefreshing) return@LaunchedEffect
+        val start = System.currentTimeMillis()
+        try {
+            model.refreshQq()
+            singles?.let { it.refresh++ }
+            delay(80L)
+            snapshotFlow { model.qqLoading }.first { !it }
+            val elapsed = System.currentTimeMillis() - start
+            if (elapsed < 350L) delay(350L - elapsed)
+        } finally {
+            pullRefreshing = false
+        }
+    }
+    val qqList: @Composable () -> Unit = {
     LazyColumn(pageContentModifier(), contentPadding = padding, verticalArrangement = Arrangement.spacedBy(18.dp)) {
         item("qq_welcome") {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -596,6 +643,19 @@ internal fun QqHomePage(
                 CloudPagingFooter(model.qqLoading, model.qqFailed, model::refreshQq)
             }
         }
+    }
+    }
+    if (!BuildConfig.CLIO_CAR_EDITION) {
+        TwoStagePullRefreshSearchLayout(
+            isRefreshing = pullRefreshing,
+            onRefresh = { pullRefreshing = true },
+            contentPadding = padding,
+            topAppBarScrollBehavior = LocalPageScroll.current,
+            indicatorExtraTopPadding = if (immersiveBanner) immersiveTopPadding else 0.dp,
+            content = qqList,
+        )
+    } else {
+        qqList()
     }
 }
 

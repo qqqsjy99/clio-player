@@ -309,7 +309,7 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
     var searchVisible by remember { mutableStateOf(false) }
     var searchProgress by remember { mutableFloatStateOf(0f) }
     val activeSearchVisible = if (phoneAppleSearch) searchController.isMounted else searchVisible
-    val activeSearchProgress = if (phoneAppleSearch) searchController.progress else searchProgress
+    val activeSearchProgress = if (phoneAppleSearch) searchController.visualBackdropProgress else searchProgress
     val openSearch: () -> Unit = {
         if (phoneAppleSearch) searchController.open()
         else { searchVisible = true; searchOpen = true }
@@ -468,7 +468,20 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
             capsuleMotion.holdForPlayer(playerOpen || !atMiniPlayer)
         }
     }
+    var pullIndicatorSnapshot by remember { mutableStateOf(TwoStagePullIndicatorSnapshot()) }
+    var pullPreviewBounds by remember { mutableStateOf<Rect?>(null) }
+    val twoStagePullSearchHost = remember(phoneAppleSearch, rootTabsAvailable, activeSearchVisible, localSelectionMode) {
+        TwoStagePullSearchHost(
+            enabled = phoneAppleSearch && rootTabsAvailable && !activeSearchVisible && !localSelectionMode,
+            overlayMounted = phoneAppleSearch && searchController.isMounted,
+            onPreviewProgress = { progress -> if (phoneAppleSearch) searchController.updatePullPreview(progress) },
+            onIndicatorSnapshot = { snapshot -> pullIndicatorSnapshot = snapshot },
+            previewBoundsProvider = { pullPreviewBounds },
+            onOpenSearch = { previewBounds -> if (phoneAppleSearch) searchController.openFromPullAnchor(previewBounds) },
+        )
+    }
     CompositionLocalProvider(LocalSeamlessNavigation provides seamless, LocalDialogBackdrop provides backdrop,
+        LocalTwoStagePullSearch provides twoStagePullSearchHost,
         LocalLyricShareTransition provides lyricShareTransition,
         LocalTagEditorExitGuard provides tagEditorExitGuard,
         LocalBannerOverviewOpener provides { bannerOverviewRequest = it },
@@ -507,7 +520,7 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                         translationY = if (landscapeHomeSplit) (1f - reveal) * 10.dp.toPx() else 0f
                         // Read progress in the draw layer, without recomposing the whole page stack
                         // for each spring/gesture frame. Clamp keeps the screen edges filled.
-                        val currentSearchBlur = (if (phoneAppleSearch) searchController.progress else searchProgress).coerceIn(0f, 1f)
+                        val currentSearchBlur = (if (phoneAppleSearch) searchController.visualBackdropProgress else searchProgress).coerceIn(0f, 1f)
                         val radius = ((currentSearchBlur * 14f + bannerOverviewProgress * 18f).dp + playerTransitionBlurRadius(miniBlurRadius, playerExpansion)).toPx()
                         renderEffect = if (reveal > 0f && radius > .01f) BlurEffect(radius, radius, TileMode.Clamp) else null
                     }
@@ -966,6 +979,7 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                     secondaryProgress = secondaryProgress,
                     onSearch = toggleSearch,
                     searchButtonHidden = phoneAppleSearch && searchController.isMounted,
+                    searchButtonPreHide = if (phoneAppleSearch) searchController.pullPreviewProgress else 0f,
                     onSearchAnchorBounds = if (phoneAppleSearch) searchController::updateAnchorBounds else null,
                     searchExitProgress = materialChromeExit,
                     landscapeWidth = landscapeBarWidth,
@@ -988,6 +1002,14 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                     Box(Modifier.fillMaxSize().then(landscapeContentOffset), content = bottomBar)
                 } else {
                     bottomBar()
+                }
+                if (phoneAppleSearch && pullIndicatorSnapshot.visible && !searchController.isMounted) {
+                    TwoStagePullIndicatorOverlay(
+                        snapshot = pullIndicatorSnapshot,
+                        overlayMounted = searchController.isMounted,
+                        onSearchPreviewBounds = { bounds -> pullPreviewBounds = bounds },
+                        modifier = Modifier.fillMaxSize().zIndex(9f),
+                    )
                 }
                 if (phoneAppleSearch && searchController.isMounted) {
                     // 搜索浮层固定置于折叠态迷你底栏（zIndex=1f）之上、全屏播放页（zIndex=20f）之下，
@@ -1112,10 +1134,10 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                     }
                     }
                 }
-                // 搜索展开期间，迷你播放底栏在 0.00 -> 0.30 快速柔和退让并处于搜索胶囊 Z 轴之下；
+                // 搜索展开期间（含二段长拉预联动），迷你播放底栏在 0.00 -> 0.30 快速柔和退让并处于搜索胶囊 Z 轴之下；
                 // 全屏播放页展开（playerOpen / playerExpansion > 0）时自动升至 zIndex=20f 盖于顶层。
                 val searchMiniHideProgress = if (phoneAppleSearch) {
-                    searchMiniChromeHide(searchController.progress)
+                    searchMiniChromeHide(searchController.visualBackdropProgress)
                 } else {
                     0f
                 }
@@ -1951,6 +1973,7 @@ internal fun AuraBottomBar(selected: MutableIntState, model: AuraViewModel, back
     modifier: Modifier, searchProgress: Float, secondaryProgress: Float,
     onSearch: () -> Unit,
     searchButtonHidden: Boolean = false,
+    searchButtonPreHide: Float = 0f,
     onSearchAnchorBounds: ((Rect) -> Unit)? = null,
     navigationStyle: String = model.settings.value.navigation, searchExitProgress: Float = 0f,
     tabsEnabled: Boolean = secondaryProgress < .01f,
@@ -1971,7 +1994,7 @@ internal fun AuraBottomBar(selected: MutableIntState, model: AuraViewModel, back
     // 手机版搜索形变展开时，主导航胶囊与迷你底栏共用同一条从容退让曲线。
     val searchNavHide = if (!BuildConfig.CLIO_CAR_EDITION) searchBottomChromeHide(searchProgress) else 0f
     val buttonCloseProgress = if (BuildConfig.CLIO_CAR_EDITION) searchPhase(searchProgress, .15f, .85f) else 0f
-    val buttonMotionAlpha = if (searchButtonHidden) 0f else (1f - searchExitProgress)
+    val buttonMotionAlpha = if (searchButtonHidden) 0f else (1f - searchExitProgress) * (1f - searchButtonPreHide.coerceIn(0f, 1f))
     // Tab ids stay 0 = home, 1 = cloud, 2 = local; pure local mode simply omits the cloud tab.
     val tabIds = if (model.cloudEnabled) listOf(0, 1, 2) else listOf(0, 2)
     val allLabels = listOf(tr("home", "首页"), tr("cloud", "云端"), tr("local", "本地"))
