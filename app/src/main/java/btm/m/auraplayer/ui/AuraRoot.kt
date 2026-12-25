@@ -765,6 +765,8 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                                         contentPadding
                                     }
                                     val immersiveTop = if (immersiveHomeBanner) padding.calculateTopPadding() else 0.dp
+                                    val tabIsActive = selected.intValue == tab
+                                    CompositionLocalProvider(LocalTwoStagePullPageActive provides tabIsActive) {
                                     when (tab) {
                                         0 -> when {
                                             settings.cloudDisabled || settings.homeContent == "local" || cloudHomePager == null -> HomePage(
@@ -789,18 +791,22 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                                                 modifier = Modifier.fillMaxSize(),
                                                 key = { it },
                                             ) { page ->
-                                                if (page == 0) {
-                                                    CloudHomePage(
-                                                        model = model,
-                                                        padding = homeContentPadding,
-                                                        login = { open("login") },
-                                                        onRecommended = { open("cloud_recommended") },
-                                                        onCharts = { open("cloud_charts") },
-                                                        immersiveTopPadding = immersiveTop,
-                                                        onReport = { open("cloud_report") },
-                                                    )
-                                                } else {
-                                                    QqHomePage(model, homeContentPadding, { open("qq_login") }, immersiveTop)
+                                                CompositionLocalProvider(
+                                                    LocalTwoStagePullPageActive provides (tabIsActive && page == cloudHomePager.currentPage),
+                                                ) {
+                                                    if (page == 0) {
+                                                        CloudHomePage(
+                                                            model = model,
+                                                            padding = homeContentPadding,
+                                                            login = { open("login") },
+                                                            onRecommended = { open("cloud_recommended") },
+                                                            onCharts = { open("cloud_charts") },
+                                                            immersiveTopPadding = immersiveTop,
+                                                            onReport = { open("cloud_report") },
+                                                        )
+                                                    } else {
+                                                        QqHomePage(model, homeContentPadding, { open("qq_login") }, immersiveTop)
+                                                    }
                                                 }
                                             }
                                         }
@@ -837,6 +843,7 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                                                 },
                                             )
                                         }
+                                    }
                                     }
                                 }
                             }

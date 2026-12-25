@@ -460,4 +460,17 @@ class AppleMusicSearchMotionAndStateTest {
         assertEquals(0f, refreshing.subHintAlpha, 0.001f)
         assertTrue("Refreshing should preserve top feather blend", refreshing.topFeatherAlpha > 0.5f)
     }
+
+    @Test
+    fun twoStagePull_topInsetGuard_rejectsUnmeasuredScaffoldTopBarFrame() {
+        // Scaffold 首帧未测量出 TopBar 时 auraContentPadding 仅返回 4dp，必须拦截防止静止拉手漂到状态栏顶部
+        assertFalse(isValidPullIndicatorTopInsetDp(topInsetDp = 0f, statusBarTopDp = 36f, hasTopBar = true))
+        assertFalse(isValidPullIndicatorTopInsetDp(topInsetDp = 4f, statusBarTopDp = 36f, hasTopBar = true))
+        assertFalse(isValidPullIndicatorTopInsetDp(topInsetDp = 36f, statusBarTopDp = 36f, hasTopBar = true))
+        // 完成测量后（statusBar + TopBar + SoftGlassHeaderTabs ≈ 190dp）正常放行
+        assertTrue(isValidPullIndicatorTopInsetDp(topInsetDp = 192f, statusBarTopDp = 36f, hasTopBar = true))
+        assertTrue(isValidPullIndicatorTopInsetDp(topInsetDp = 160f, statusBarTopDp = 24f, hasTopBar = true))
+        // 无顶栏场景（横屏分栏等）仅要求 > 1dp
+        assertTrue(isValidPullIndicatorTopInsetDp(topInsetDp = 12f, statusBarTopDp = 0f, hasTopBar = false))
+    }
 }

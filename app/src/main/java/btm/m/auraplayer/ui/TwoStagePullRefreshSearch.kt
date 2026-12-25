@@ -25,11 +25,14 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -58,7 +61,6 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
@@ -276,6 +278,28 @@ internal data class TwoStagePullIndicatorSnapshot(
     val restingVisible: Boolean = false,
 )
 
+/**
+ * 校验上报给顶层液态下拉宿主的 topInsetDp 是否已完成 Scaffold 顶栏测量：
+ * - 带顶栏的手机版页面在 Scaffold Subcompose 首帧会短暂回传 0dp（叠加 4dp 后为 4dp），
+ *   此时绝不允许把静止微拉手渲染在状态栏顶部（y ≈ 0dp）；
+ * - 只有 topInsetDp >= statusBarTopDp + 40dp（已包含状态栏与顶栏高度）时才允许落位。
+ */
+internal fun isValidPullIndicatorTopInsetDp(
+    topInsetDp: Float,
+    statusBarTopDp: Float,
+    hasTopBar: Boolean,
+): Boolean {
+    if (topInsetDp <= 1f) return false
+    return if (hasTopBar) {
+        topInsetDp >= statusBarTopDp.coerceAtLeast(0f) + 40f
+    } else {
+        true
+    }
+}
+
+/** 标识当前子页面是否处于前台激活 Tab + Pager 页（由 AuraRoot 与各主 Tab Pager 确定性提供）。 */
+internal val LocalTwoStagePullPageActive = compositionLocalOf { true }
+
 /** 手机版三大主页面与根容器搜索控制器之间的轻量桥接（车机版默认禁用）。 */
 internal data class TwoStagePullSearchHost(
     val enabled: Boolean = false,
@@ -312,8 +336,8 @@ internal fun TwoStagePullRefreshSearchLayout(
     content: @Composable () -> Unit,
 ) {
     val host = LocalTwoStagePullSearch.current
+    val isPageActive = LocalTwoStagePullPageActive.current
     val density = LocalDensity.current
-    val configuration = LocalConfiguration.current
     val view = LocalView.current
     val scope = rememberCoroutineScope()
     val ownerId = remember { Any() }
@@ -327,7 +351,6 @@ internal fun TwoStagePullRefreshSearchLayout(
     val animatedVisualOffsetDp = remember { Animatable(0f) }
     var rawDragDp by remember { mutableFloatStateOf(0f) }
     var isDragging by remember { mutableStateOf(false) }
-    var isVisibleOnScreen by remember { mutableStateOf(true) }
     var nestedScrolledDownPx by remember { mutableFloatStateOf(0f) }
 
     val visualOffsetDp = animatedVisualOffsetDp.value
@@ -360,35 +383,41 @@ internal fun TwoStagePullRefreshSearchLayout(
     }
 
     val topIndicatorBase = contentPadding.calculateTopPadding() + indicatorExtraTopPadding
+    val statusBarTopDp = WindowInsets.statusBars.asPaddingValues().calculateTopPadding().value
+    val topInsetValid = isValidPullIndicatorTopInsetDp(
+        topInsetDp = topIndicatorBase.value,
+        statusBarTopDp = statusBarTopDp,
+        hasTopBar = topAppBarScrollBehavior != null,
+    )
 
     // 双保险判断列表是否处于顶部：优先采信 MiuixScrollBehavior.contentOffset，叠加嵌套滚动位移追踪
     val behaviorAtTop = topAppBarScrollBehavior?.state?.let { it.contentOffset >= -6f && it.heightOffset >= -1.5f } ?: true
     val isAtTop = behaviorAtTop && nestedScrolledDownPx <= 6f
     val isActivePull = visualOffsetDp > 0.5f || isRefreshing
-    val restingVisible = host.enabled && !host.overlayMounted && isVisibleOnScreen && isAtTop
+    val restingVisible = host.enabled && !host.overlayMounted && isPageActive && isAtTop && topInsetValid
 
     // 同步预联动进度与顶层锐利液态拉手/胶囊快照给根容器
     val previewProgress = computePullSearchPreviewProgress(
         visualOffsetDp = visualOffsetDp,
         searchEnabled = host.enabled && isDragging && !isRefreshing,
     )
-    LaunchedEffect(previewProgress, host.overlayMounted, isVisibleOnScreen) {
-        if (!host.overlayMounted && (isVisibleOnScreen || previewProgress > 0f)) {
+    LaunchedEffect(previewProgress, host.overlayMounted, isPageActive) {
+        if (!host.overlayMounted && (isPageActive || previewProgress > 0f)) {
             host.onPreviewProgress(previewProgress)
         }
     }
     val snapshot = TwoStagePullIndicatorSnapshot(
         ownerId = ownerId,
-        active = isActivePull && !host.overlayMounted,
+        active = isActivePull && !host.overlayMounted && topInsetValid,
         stage = stage,
         visualOffsetDp = visualOffsetDp,
         searchEnabled = host.enabled,
         topInsetDp = topIndicatorBase.value,
         restingVisible = restingVisible,
     )
-    LaunchedEffect(snapshot, isVisibleOnScreen) {
-        // 后台预加载页（HorizontalPager 邻页）静止时绝不覆盖前台页的静止拉手位置与顶部状态
-        if (isVisibleOnScreen || snapshot.active) {
+    LaunchedEffect(snapshot, isPageActive, topInsetValid) {
+        // 仅前台激活 Tab + Pager 页（或正在下拉/刷新）且顶栏高度已测量完成时才上报，彻底杜绝状态栏误漂与后台页覆盖
+        if ((isPageActive || snapshot.active) && topInsetValid) {
             host.onIndicatorSnapshot(snapshot)
         }
     }
@@ -428,7 +457,6 @@ internal fun TwoStagePullRefreshSearchLayout(
         }
     }
 
-    val screenWidthPx = with(density) { configuration.screenWidthDp.dp.toPx() }
     val nestedScrollConnection = remember(density) {
         object : NestedScrollConnection {
             private fun canEngagePull(): Boolean {
@@ -531,14 +559,6 @@ internal fun TwoStagePullRefreshSearchLayout(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .onGloballyPositioned { coords ->
-                val bounds = coords.boundsInWindow()
-                val centerX = (bounds.left + bounds.right) * 0.5f
-                val visibleNow = bounds.width > 1f && centerX in 0f..screenWidthPx
-                if (visibleNow != isVisibleOnScreen) {
-                    isVisibleOnScreen = visibleNow
-                }
-            }
             .nestedScroll(nestedScrollConnection),
     ) {
         // 下方列表在绘制层做柔和弹性随动，为顶部液态胶囊留出通透空气感，且零布局重排
@@ -572,7 +592,13 @@ internal fun TwoStagePullIndicatorOverlay(
     modifier: Modifier = Modifier,
 ) {
     if (overlayMounted) return
-    val restingAllowed = allowRestingHint && snapshot.restingVisible && snapshot.topInsetDp > 1f
+    val statusBarTopDp = WindowInsets.statusBars.asPaddingValues().calculateTopPadding().value
+    val topInsetReady = isValidPullIndicatorTopInsetDp(
+        topInsetDp = snapshot.topInsetDp,
+        statusBarTopDp = statusBarTopDp,
+        hasTopBar = true,
+    )
+    val restingAllowed = allowRestingHint && snapshot.restingVisible && topInsetReady
     val morph = computeLiquidPullMorphSpec(
         visualOffsetDp = if (snapshot.active) snapshot.visualOffsetDp else 0f,
         stage = if (snapshot.active) snapshot.stage else TwoStagePullState.IDLE,

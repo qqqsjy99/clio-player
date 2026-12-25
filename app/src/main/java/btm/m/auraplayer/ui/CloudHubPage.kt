@@ -68,13 +68,16 @@ internal fun CloudHubPage(
         }
         followPager = true
     }
+    val parentActive = LocalTwoStagePullPageActive.current
     HorizontalPager(
         state = pager,
         flingBehavior = PagerDefaults.flingBehavior(pager, snapAnimationSpec = TabPagerSpring),
         modifier = Modifier.fillMaxSize(),
         key = { it },
     ) { page ->
-        CloudHubPane(model, padding, page, login, loginQq, openFollows, openLibrary, openReport, showShortcuts)
+        CompositionLocalProvider(LocalTwoStagePullPageActive provides (parentActive && page == pager.currentPage)) {
+            CloudHubPane(model, padding, page, login, loginQq, openFollows, openLibrary, openReport, showShortcuts)
+        }
     }
 }
 

@@ -546,24 +546,27 @@ fun LocalLibraryPage(
     onEnterSelection: (Song) -> Unit = {},
     onToggleSelect: (Song) -> Unit = {},
 ) {
+    val parentActive = LocalTwoStagePullPageActive.current
     HorizontalPager(
         state = pager,
         flingBehavior = PagerDefaults.flingBehavior(pager, snapAnimationSpec = TabPagerSpring),
         modifier = Modifier.fillMaxSize(),
         key = { it },
     ) { page ->
-        when (page) {
-            0 -> SongsPage(
-                model = model,
-                padding = padding,
-                selectionMode = selectionMode,
-                selectedKeys = selectedKeys,
-                onEnterSelection = onEnterSelection,
-                onToggleSelect = onToggleSelect,
-            )
-            1 -> AlbumsArtistsPage(model, padding, 0)
-            2 -> AlbumsArtistsPage(model, padding, 1)
-            else -> LocalPlaylistsPage(model, padding)
+        CompositionLocalProvider(LocalTwoStagePullPageActive provides (parentActive && page == pager.currentPage)) {
+            when (page) {
+                0 -> SongsPage(
+                    model = model,
+                    padding = padding,
+                    selectionMode = selectionMode,
+                    selectedKeys = selectedKeys,
+                    onEnterSelection = onEnterSelection,
+                    onToggleSelect = onToggleSelect,
+                )
+                1 -> AlbumsArtistsPage(model, padding, 0)
+                2 -> AlbumsArtistsPage(model, padding, 1)
+                else -> LocalPlaylistsPage(model, padding)
+            }
         }
     }
 }
