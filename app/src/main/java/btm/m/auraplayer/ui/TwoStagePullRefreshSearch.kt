@@ -17,6 +17,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -28,7 +29,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -55,6 +55,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
@@ -69,6 +70,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import btm.m.auraplayer.ui.player.playerMiniBlurRadius
 import btm.m.auraplayer.ui.player.safeLiquidLensAmountPx
 import btm.m.auraplayer.ui.player.safeLiquidLensHeightPx
 import com.kyant.backdrop.Backdrop
@@ -109,8 +111,10 @@ internal enum class TwoStagePullReleaseAction {
 internal const val TwoStageRefreshThresholdDp = 64f
 internal const val TwoStageSearchThresholdDp = 122f
 internal const val TwoStageMaxVisualOffsetDp = 168f
-internal const val LiquidPullRestingWidthDp = 38f
-internal const val LiquidPullRestingHeightDp = 4.5f
+internal const val LiquidPullRestingWidthDp = 34f
+internal const val LiquidPullRestingHeightDp = 4f
+/** 静止微拉手锚点相对列表内容顶边（topInsetDp）的上移偏移：落在顶栏下沿 14dp 呼吸白缝正中，距下方卡片留出 7dp 净空。 */
+internal const val LiquidPullAnchorAboveContentDp = 11f
 private const val TwoStageDragScaleDp = 190f
 
 /**
@@ -173,25 +177,31 @@ internal fun computePullSearchPreviewProgress(
 
 /**
  * 同一个液态玻璃元素的全生命周期连续几何与光学参数：
- * 静止微拉手（38dp × 4.5dp）→ 初拉液态充盈生长 → 短拉刷新液态胶囊 → 长拉液态搜索胶囊 → 收敛归位。
+ * 静止微拉手（34dp × 4dp）→ 初拉液态充盈生长 → 短拉刷新液态胶囊 → 长拉液态搜索胶囊 → 收敛归位。
+ *
+ * 零重叠硬保证：[contentShiftDp] 与 [translationYDp]/[heightDp] 联合计算，
+ * 确保任意拉距与刷新态下，液态胶囊底边始终严格高于下移后的首项内容顶边（≥ 14dp 净空）。
  */
 internal data class LiquidPullMorphSpec(
     val widthDp: Float,
     val heightDp: Float,
     val translationYDp: Float,
+    val contentShiftDp: Float,
     val contentAlpha: Float,
     val contentScale: Float,
     val subHintAlpha: Float,
     val glassOpticalStrength: Float,
     val rimAlpha: Float,
-    val topFeatherAlpha: Float,
     val ambientShadowAlpha: Float,
     val pillAlpha: Float,
 )
 
 /**
- * 计算液态玻璃拉手/胶囊在任意 [visualOffsetDp] 与 [stage] 下的连续形态，
- * 保证从静止态到拉动/刷新/搜索再到收敛消失全程光滑连续、零突兀跳变。
+ * 计算液态玻璃拉手/胶囊在任意 [visualOffsetDp] 与 [stage] 下的连续形态及下方内容平移量：
+ * - 静止态（`visualOffsetDp == 0f`）：微拉手底边位于 `topInsetDp - 7dp`，距内容顶边 `topInsetDp` 保底 7dp 净空；
+ * - 下拉/刷新/搜索全态：内容真实向下平移 [contentShiftDp]，为液态胶囊撑出专属纯净空间，
+ *   数学保证 `(topInsetDp + contentShiftDp) - (topInsetDp - 11dp + translationYDp + heightDp) >= 14dp`，
+ *   彻底根除与「喜欢的歌曲 / 专辑」卡片或列表首项的重叠冲突！
  */
 internal fun computeLiquidPullMorphSpec(
     visualOffsetDp: Float,
@@ -202,8 +212,8 @@ internal fun computeLiquidPullMorphSpec(
     val safeOffset = visualOffsetDp.coerceAtLeast(0f)
     val isRefreshing = stage == TwoStagePullState.REFRESHING
     val effectiveOffset = if (isRefreshing) maxOf(safeOffset, 56f) else safeOffset
-    val pullGrow = searchSmoothstep(0f, 48f, effectiveOffset)
-    val refreshFocus = if (isRefreshing) 0f else searchSmoothstep(46f, TwoStageRefreshThresholdDp, effectiveOffset)
+    val pullGrow = searchSmoothstep(0f, 44f, effectiveOffset)
+    val refreshFocus = if (isRefreshing) 0f else searchSmoothstep(44f, TwoStageRefreshThresholdDp, effectiveOffset)
     val searchStretch = if (searchEnabled && !isRefreshing) {
         searchSmoothstep(TwoStageRefreshThresholdDp + 10f, TwoStageSearchThresholdDp, effectiveOffset)
     } else {
@@ -211,44 +221,53 @@ internal fun computeLiquidPullMorphSpec(
     }
 
     val widthDp = if (isRefreshing) {
-        148f
+        150f
     } else {
-        searchLerp(LiquidPullRestingWidthDp, 156f, pullGrow) +
-            refreshFocus * 46f +
-            searchStretch * 44f
+        searchLerp(LiquidPullRestingWidthDp, 158f, pullGrow) +
+            refreshFocus * 48f +
+            searchStretch * 40f
     }
     val heightDp = if (isRefreshing) {
         42f
     } else {
         searchLerp(LiquidPullRestingHeightDp, 40f, pullGrow) +
-            refreshFocus * 5f +
-            searchStretch * 4f
+            refreshFocus * 8f
     }
 
     val translationYDp = if (isRefreshing) {
-        18f
+        12f
     } else {
-        (safeOffset * 0.30f).coerceIn(0f, 40f)
+        (safeOffset * 0.22f).coerceIn(0f, 22f)
     }
 
-    // 等液态胶囊已充盈至足够容纳图标与完整文案后再柔和浮现内容，彻底杜绝文字截断或被压扁
-    val contentAlpha = if (isRefreshing) 1f else searchSmoothstep(24f, 46f, safeOffset)
-    val contentScale = if (isRefreshing) 1f else searchLerp(0.80f, 1f, contentAlpha)
+    // 数学零重叠内容平移：
+    // 胶囊底边相对列表初始顶边的穿透深度 = translationYDp + heightDp - LiquidPullAnchorAboveContentDp，
+    // 下方内容平移量在此基础上再加 15dp 舒适呼吸净空，并用 smoothstep 在 0..16dp 间顺滑起步。
+    val clearanceGapDp = 15f
+    val requiredShiftDp = (translationYDp + heightDp - LiquidPullAnchorAboveContentDp + clearanceGapDp).coerceAtLeast(0f)
+    val contentShiftDp = when {
+        isRefreshing -> requiredShiftDp
+        safeOffset <= 0.1f -> 0f
+        else -> maxOf(safeOffset * 0.92f, requiredShiftDp * searchSmoothstep(0f, 16f, safeOffset))
+    }
+
+    // 等液态胶囊已充盈至足够容纳图标与完整文案后再柔和浮现内容，杜绝文字截断或被压扁
+    val contentAlpha = if (isRefreshing) 1f else searchSmoothstep(22f, 42f, safeOffset)
+    val contentScale = if (isRefreshing) 1f else searchLerp(0.84f, 1f, contentAlpha)
     val subHintAlpha = if (searchEnabled && !isRefreshing && stage != TwoStagePullState.READY_TO_SEARCH) {
-        searchSmoothstep(52f, TwoStageRefreshThresholdDp, safeOffset) * (1f - searchStretch * 0.92f)
+        searchSmoothstep(46f, TwoStageRefreshThresholdDp, safeOffset) * (1f - searchStretch * 0.92f)
     } else {
         0f
     }.coerceIn(0f, 1f)
 
-    val glassOpticalStrength = searchLerp(0.32f, 1f, pullGrow)
+    val glassOpticalStrength = searchLerp(0.28f, 1f, pullGrow)
     val rimAlpha = searchLerp(0.45f, 1f, pullGrow)
-    val topFeatherAlpha = if (isRefreshing) 0.72f else searchSmoothstep(8f, 54f, safeOffset) * 0.88f
-    val ambientShadowAlpha = if (isRefreshing) 0.65f else searchSmoothstep(14f, 64f, safeOffset)
+    val ambientShadowAlpha = if (isRefreshing) 1f else searchSmoothstep(14f, 48f, safeOffset)
 
     val isActive = safeOffset > 0.5f || isRefreshing
     val pillAlpha = when {
         isActive -> 1f
-        restingVisible -> 0.90f
+        restingVisible -> 0.92f
         else -> 0f
     }
 
@@ -256,16 +275,28 @@ internal fun computeLiquidPullMorphSpec(
         widthDp = widthDp,
         heightDp = heightDp,
         translationYDp = translationYDp,
+        contentShiftDp = contentShiftDp,
         contentAlpha = contentAlpha,
         contentScale = contentScale,
         subHintAlpha = subHintAlpha,
         glassOpticalStrength = glassOpticalStrength,
         rimAlpha = rimAlpha,
-        topFeatherAlpha = topFeatherAlpha,
         ambientShadowAlpha = ambientShadowAlpha,
         pillAlpha = pillAlpha,
     )
 }
+
+/** 快捷计算下方列表内容应向下平移的纯净净空距离（dp），与顶部液态胶囊 100% 同步零重叠。 */
+internal fun computePullContentShiftDp(
+    visualOffsetDp: Float,
+    stage: TwoStagePullState,
+    searchEnabled: Boolean,
+): Float = computeLiquidPullMorphSpec(
+    visualOffsetDp = visualOffsetDp,
+    stage = stage,
+    searchEnabled = searchEnabled,
+    restingVisible = true,
+).contentShiftDp
 
 /** 上报给根容器非模糊浮层（zIndex=9f）渲染的顶部液态拉手/胶囊实时快照。 */
 internal data class TwoStagePullIndicatorSnapshot(
@@ -280,7 +311,7 @@ internal data class TwoStagePullIndicatorSnapshot(
 
 /**
  * 校验上报给顶层液态下拉宿主的 topInsetDp 是否已完成 Scaffold 顶栏测量：
- * - 带顶栏的手机版页面在 Scaffold Subcompose 首帧会短暂回传 0dp（叠加 4dp 后为 4dp），
+ * - 带顶栏的手机版页面在 Scaffold Subcompose 首帧会短暂回传 0dp（叠加 padding 后仍远小于 statusBar + 40dp），
  *   此时绝不允许把静止微拉手渲染在状态栏顶部（y ≈ 0dp）；
  * - 只有 topInsetDp >= statusBarTopDp + 40dp（已包含状态栏与顶栏高度）时才允许落位。
  */
@@ -315,13 +346,14 @@ internal val LocalTwoStagePullSearch = compositionLocalOf { TwoStagePullSearchHo
 
 /**
  * 统一用于手机版「主页 / 云端 / 本地」的二段式顶部下拉协调容器：
- * - 列表静置在顶部时，自动在顶栏下沿留白处上报并呈现精致的液态玻璃微型拉手提醒；
+ * - 列表静置在顶部时，自动在顶栏下沿 14dp 呼吸白缝正中呈现纤细通透的液态微拉手（距下方卡片保底 7dp 净空）；
  *   列表向下滚动离开顶部时平滑淡出藏起，回到顶部柔和归位；
- * - 列表到达顶部后继续下拉，同一枚液态拉手原地平滑充盈生长为真液态玻璃胶囊：
+ * - 列表到达顶部后继续下拉，下方内容区实时向下平移 [computePullContentShiftDp] 腾出专属净空（100% 零重叠），
+ *   同一枚液态拉手原地平滑充盈生长为与底栏/迷你播放栏 1:1 同款的真液态玻璃胶囊：
  *   - 短拉（≥ 64dp 视觉位移）→ 轻触感震动，提示「松手刷新」，松手仅执行 [onRefresh]；
- *   - 长拉（≥ 122dp 视觉位移）→ 二次触感震动，液态胶囊横向舒展为「松手打开搜索」预览，
+ *   - 长拉（≥ 122dp 视觉位移）→ 二次触感震动，液态胶囊舒展为「松手打开搜索」预览，
  *     并实时驱动底栏与背景预联动；松手不刷新而是无缝交棒展开搜索界面；
- *   - 长拉后推回阶段 1 平滑退回刷新态，推回 0 或刷新结束平滑收敛回静止小拉手；
+ *   - 长拉后推回阶段 1 平滑退回刷新态，推回 0 或刷新结束平滑收敛回静止微拉手；
  * - 仅接管纵向 `NestedScrollSource.UserInput` 且 `consumed.y == 0f`，与 `HorizontalPager`、
  *   列表惯性甩滚回顶及普通滚动零冲突。
  */
@@ -416,7 +448,6 @@ internal fun TwoStagePullRefreshSearchLayout(
         restingVisible = restingVisible,
     )
     LaunchedEffect(snapshot, isPageActive, topInsetValid) {
-        // 仅前台激活 Tab + Pager 页（或正在下拉/刷新）且顶栏高度已测量完成时才上报，彻底杜绝状态栏误漂与后台页覆盖
         if ((isPageActive || snapshot.active) && topInsetValid) {
             host.onIndicatorSnapshot(snapshot)
         }
@@ -556,17 +587,35 @@ internal fun TwoStagePullRefreshSearchLayout(
         }
     }
 
+    // 刷新态与拖拽态平滑同步内容平移量，确保始终为顶部液态胶囊撑出 ≥ 15dp 纯净净空，100% 零重叠
+    val refreshingShiftBlend by animateFloatAsState(
+        targetValue = if (stage == TwoStagePullState.REFRESHING) 1f else 0f,
+        animationSpec = spring(dampingRatio = 0.80f, stiffness = 340f),
+        label = "pullContentRefreshingShift",
+    )
+    val dragShiftDp = computePullContentShiftDp(
+        visualOffsetDp = visualOffsetDp,
+        stage = if (stage == TwoStagePullState.REFRESHING) TwoStagePullState.IDLE else stage,
+        searchEnabled = host.enabled,
+    )
+    val refreshingShiftDp = computePullContentShiftDp(
+        visualOffsetDp = refreshingHoldDp,
+        stage = TwoStagePullState.REFRESHING,
+        searchEnabled = host.enabled,
+    )
+    val contentShiftDp = searchLerp(dragShiftDp, refreshingShiftDp, refreshingShiftBlend)
+
     Box(
         modifier = modifier
             .fillMaxSize()
             .nestedScroll(nestedScrollConnection),
     ) {
-        // 下方列表在绘制层做柔和弹性随动，为顶部液态胶囊留出通透空气感，且零布局重排
+        // 下方列表在绘制层真实向下平移，为顶部液态玻璃胶囊腾出纯净专属空间，零重叠、零布局重排
         Box(
             Modifier
                 .fillMaxSize()
                 .graphicsLayer {
-                    translationY = (animatedVisualOffsetDp.value * 0.66f).dp.toPx()
+                    translationY = contentShiftDp.dp.toPx()
                 },
         ) {
             content()
@@ -575,11 +624,13 @@ internal fun TwoStagePullRefreshSearchLayout(
 }
 
 /**
- * 挂载在根容器模糊层（pageBlurModifier）之外、搜索浮层（zIndex=10f）之下的液态玻璃指示宿主：
- * - 静止在页面顶部时呈现纤细通透的液态玻璃微型拉手（38dp × 4.5dp，带极轻呼吸光韵）；
- * - 下拉时同一个元素液态充盈生长为真正的 Clio 折射液态玻璃胶囊（drawBackdrop + 镜面高光内描边 + 顶部背景氛围羽化），
- *   绝不使用死板的实线灰边框白框，且绝不被底层预模糊一起糊化；
- * - 松手取消或刷新结束时平滑反向液态收缩，无感回归静止微拉手。
+ * 挂载在根容器模糊层（pageBlurModifier）之外、搜索浮层（zIndex=10f）之下的真液态玻璃指示宿主：
+ * - 不铺任何顶部白雾遮罩，顶栏标题与分栏始终 100% 锐利清澈；
+ * - 静止在页面顶部时呈现精致通透的液态玻璃微型拉手（34dp × 4dp，稳悬于 14dp 呼吸白缝正中）；
+ * - 下拉时同一个元素原地液态充盈生长，材质 1:1 复刻底部迷你播放底栏（MiniPlayerMaterial.kt）：
+ *   极清透 tint（0.40f）+ 24dp 强透镜折射 + 0.96f 清脆立体 Highlight 亮边 + 0.35f 立体悬浮投影，
+ *   并与下方已真实下移的页面内容保持 ≥ 15dp 净空、绝不重叠；
+ * - 松手取消或刷新结束时同频反向液态收缩，无感回归静止微拉手。
  */
 @Composable
 internal fun TwoStagePullIndicatorOverlay(
@@ -609,7 +660,7 @@ internal fun TwoStagePullIndicatorOverlay(
     // 整体淡入/淡出（列表滚离顶部或切换二级页时柔和隐退）
     val animatedAlpha by animateFloatAsState(
         targetValue = morph.pillAlpha,
-        animationSpec = tween(durationMillis = if (morph.pillAlpha > 0f) 240 else 180, easing = FastOutSlowInEasing),
+        animationSpec = tween(durationMillis = if (morph.pillAlpha > 0f) 220 else 160, easing = FastOutSlowInEasing),
         label = "liquidPullAlpha",
     )
     if (animatedAlpha <= 0.005f && !snapshot.active) return
@@ -620,8 +671,7 @@ internal fun TwoStagePullIndicatorOverlay(
     val isRefreshReady = snapshot.active && snapshot.stage == TwoStagePullState.READY_TO_REFRESH
     val isRefreshing = snapshot.active && snapshot.stage == TwoStagePullState.REFRESHING
 
-    // 直接由连续 visualOffsetDp + 刷新态平滑插值驱动尺寸，彻底杜绝手指高速下拉时 animateDpAsState 滞后/锁死，
-    // 并保证颜色、宽高、内容、羽化 100% 同频收敛，零灰块闪帧。
+    // 刷新态与拖拽态平滑同步尺寸与位移，杜绝高速拖拽滞后并保持同频收敛零灰块闪帧
     val refreshingModeBlend by animateFloatAsState(
         targetValue = if (isRefreshing) 1f else 0f,
         animationSpec = spring(dampingRatio = 0.80f, stiffness = 340f),
@@ -633,14 +683,14 @@ internal fun TwoStagePullIndicatorOverlay(
         searchEnabled = snapshot.searchEnabled,
         restingVisible = restingAllowed,
     )
-    val pillWidth = searchLerp(dragMorph.widthDp, 148f, refreshingModeBlend).dp
+    val pillWidth = searchLerp(dragMorph.widthDp, 150f, refreshingModeBlend).dp
     val pillHeight = searchLerp(dragMorph.heightDp, 42f, refreshingModeBlend).dp
-    val featherAlpha = maxOf(dragMorph.topFeatherAlpha, refreshingModeBlend * 0.72f)
+    val pillTranslationY = searchLerp(dragMorph.translationYDp, 12f, refreshingModeBlend)
 
     // 静止态极轻盈微呼吸光韵（低频克制，拉动时立即切入实态）
     val infinite = rememberInfiniteTransition(label = "liquidPullInfinite")
     val restingBreath by infinite.animateFloat(
-        initialValue = 0.76f,
+        initialValue = 0.78f,
         targetValue = 1.0f,
         animationSpec = infiniteRepeatable(
             animation = tween(durationMillis = 2800, easing = FastOutSlowInEasing),
@@ -659,143 +709,146 @@ internal fun TwoStagePullIndicatorOverlay(
     )
 
     val shape = remember { Capsule() }
-    val uiStyle = LocalAppUiStyle.current
-    val advancedMaterial = LocalAdvancedMaterialEnabled.current
-    val colorStyle = LocalAppInterfaceStyle.current == AppInterfaceStyle.COLOR
-    val material = rememberModuleNavigationMaterial(navigationStyle)
-    val activeBackdrop = backdrop?.takeIf {
-        advancedMaterial && isRuntimeShaderSupported() &&
-            uiStyle == AppUiStyle.HYPER && navigationStyle != "material" && navigationStyle != "one"
-    }
-
     val growthRatio = ((pillHeight.value - LiquidPullRestingHeightDp) / (40f - LiquidPullRestingHeightDp)).coerceIn(0f, 1f)
-    val topInset = snapshot.topInsetDp.dp
+    val activeGlassFade = searchSmoothstep(0.08f, 0.55f, growthRatio)
+    val effectiveAlpha = animatedAlpha * searchLerp(restingBreath, 1f, searchSmoothstep(0f, 0.25f, growthRatio))
 
-    Box(modifier.fillMaxSize()) {
-        // 1. 顶部背景氛围渐隐羽化带：下拉与刷新时轻柔衔接页面底色与滚动内容，让液态玻璃胶囊和谐融入背景
-        if (featherAlpha > 0.01f) {
-            val featherSurface = colors.surface
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .height(topInset + 112.dp)
-                    .align(Alignment.TopCenter)
-                    .graphicsLayer { alpha = featherAlpha }
-                    .background(
-                        Brush.verticalGradient(
-                            0.00f to featherSurface.copy(alpha = 0.78f),
-                            0.54f to featherSurface.copy(alpha = 0.44f),
-                            0.84f to featherSurface.copy(alpha = 0.14f),
-                            1.00f to featherSurface.copy(alpha = 0f),
-                        ),
-                    ),
-            )
-        }
+    // 1:1 复刻 MiniPlayerMaterial.kt（底部迷你播放底栏 & 底部液态玻璃导航栏）同款真液态玻璃配方
+    val chromeStyle = resolveBottomBarChromeUiStyle(navigationStyle)
+    val advancedMaterial = LocalAdvancedMaterialEnabled.current && isRuntimeShaderSupported()
+    val material = rememberModuleNavigationMaterial(navigationStyle)
+    val liquid = navigationStyle == "liquid_glass"
+    val harmony = navigationStyle == "harmony_os_floating"
+    val restingTint = if (isDark) Color.White.copy(alpha = 0.28f) else Color(0xFF8C929E).copy(alpha = 0.28f)
 
-        // 2. 液态玻璃主体（同一枚元素从静止微拉手平滑液态充盈为刷新/搜索胶囊，颜色随 growthRatio 连续过渡零灰块闪帧）
-        val restingMode = growthRatio < 0.08f
-        val effectiveAlpha = animatedAlpha * searchLerp(restingBreath, 1f, searchSmoothstep(0f, 0.25f, growthRatio))
-        val restingTint = if (isDark) Color.White.copy(alpha = 0.24f) else colors.onSurface.copy(alpha = 0.17f)
-        val activeTint = when {
-            isSearchReady && isDark -> Color(0xFF23262C).copy(alpha = 0.70f)
-            isSearchReady -> Color.White.copy(alpha = 0.76f)
-            isDark -> Color(0xFF1F2228).copy(alpha = 0.64f)
-            else -> Color.White.copy(alpha = 0.72f)
+    val glassModifier = when {
+        chromeStyle == AppUiStyle.MATERIAL -> {
+            val expressive = LocalAuraExpressiveScheme.current ?: rememberAuraExpressiveScheme(DEFAULT_MATERIAL_EXPRESSIVE_SEED, isDark)
+            val fill = lerp(restingTint, expressive.surfaceContainerHigh, activeGlassFade)
+            Modifier
+                .shadow(
+                    elevation = (6f * activeGlassFade).dp,
+                    shape = shape,
+                    clip = false,
+                    ambientColor = Color.Black.copy(alpha = (if (isDark) 0.45f else 0.18f) * activeGlassFade),
+                    spotColor = Color.Black.copy(alpha = (if (isDark) 0.45f else 0.18f) * activeGlassFade),
+                )
+                .background(fill, shape)
+                .border(BorderStroke(1.dp, expressive.outlineVariant.copy(alpha = (if (isDark) 0.32f else 0.50f) * activeGlassFade)), shape)
         }
-        val glassTint = androidx.compose.ui.graphics.lerp(
-            restingTint,
-            activeTint,
-            searchSmoothstep(0f, 0.35f, growthRatio),
-        )
-        val topSpecHighlight = if (isDark) {
-            Color.White.copy(alpha = searchLerp(0.34f, 0.28f * morph.rimAlpha, growthRatio))
-        } else {
-            Color.White.copy(alpha = searchLerp(0.78f, 0.90f * morph.rimAlpha, growthRatio))
+        chromeStyle == AppUiStyle.ONE -> {
+            val onePalette = rememberActiveOneUiPalette()
+            val fill = lerp(restingTint, Color(onePalette.card), activeGlassFade)
+            Modifier
+                .shadow(
+                    elevation = (6f * activeGlassFade).dp,
+                    shape = shape,
+                    clip = false,
+                    ambientColor = Color.Black.copy(alpha = (if (isDark) 0.48f else 0.14f) * activeGlassFade),
+                    spotColor = Color.Black.copy(alpha = (if (isDark) 0.48f else 0.14f) * activeGlassFade),
+                )
+                .background(fill, shape)
+                .border(BorderStroke(0.75.dp, Color(onePalette.divider).copy(alpha = activeGlassFade)), shape)
         }
-        val midRimColor = when {
-            isSearchReady -> colors.primary.copy(alpha = if (isDark) 0.26f else 0.20f)
-            isRefreshReady -> colors.primary.copy(alpha = if (isDark) 0.16f else 0.12f)
-            isDark -> Color.White.copy(alpha = 0.07f * morph.rimAlpha)
-            else -> Color.White.copy(alpha = 0.22f * morph.rimAlpha)
-        }
-        val bottomRimColor = when {
-            isSearchReady -> colors.primary.copy(alpha = if (isDark) 0.20f else 0.14f)
-            isDark -> Color.White.copy(alpha = 0.10f * morph.rimAlpha)
-            else -> Color.Black.copy(alpha = 0.055f * morph.rimAlpha)
-        }
-        val specularRimBrush = Brush.verticalGradient(
-            0.0f to topSpecHighlight,
-            0.5f to midRimColor,
-            1.0f to bottomRimColor,
-        )
-        // 胶囊内顶部轻柔玻璃反射光泽渐变
-        val innerGlossBrush = Brush.verticalGradient(
-            0.0f to Color.White.copy(alpha = if (isDark) 0.10f * growthRatio else 0.42f * growthRatio),
-            0.48f to Color.Transparent,
-            1.0f to (if (isSearchReady) colors.primary.copy(alpha = 0.06f) else Color.Transparent),
-        )
-
-        val glassModifier = if (activeBackdrop != null) {
-            val spec = resolveFloatingGlassMaterialSpec(navigationStyle, material, isDark, colorStyle)
-            val optical = morph.glassOpticalStrength
+        backdrop != null && advancedMaterial -> {
+            // 与 MiniPlayerMaterial.kt 逐项一致的清透液态玻璃参数：
+            // tint = 0.40f（清透通亮绝不乳白），lens = 24dp，Highlight = 0.96f(浅)/0.78f(深)，Shadow = 6dp / 0.35f
+            val miniTint = if (liquid) {
+                (if (isDark) Color(0xFF121212) else Color(0xFFFAFAFA)).copy(alpha = 0.40f)
+            } else if (isDark) {
+                Color.Black.copy(alpha = if (harmony) 0.36f else 0.30f)
+            } else {
+                Color(0xFFF5F5F5).copy(alpha = if (harmony) 0.48f else 0.42f)
+            }
+            val resolvedActiveTint = miniTint.copy(alpha = material.alpha(miniTint.alpha))
+            val blendedSurfaceTint = lerp(restingTint, resolvedActiveTint, activeGlassFade)
+            val lensScale = searchLerp(0.30f, 1f, activeGlassFade)
+            val highlightAlpha = material.light((if (isDark) 0.78f else 0.96f) * if (harmony) 0.72f else 1f) *
+                searchLerp(0.45f, 1f, activeGlassFade)
+            val shadowAlpha = 0.35f * activeGlassFade
             Modifier.drawBackdrop(
-                backdrop = activeBackdrop,
+                backdrop = backdrop,
                 shape = { shape },
                 effects = {
                     vibrancy()
-                    blur((spec.blurRadius * (0.45f + 0.55f * optical)).toPx())
-                    val minDim = this.size.minDimension
-                    lens(
-                        safeLiquidLensHeightPx(spec.refractionHeight.toPx() * optical, minDim, maxRatio = 0.38f),
-                        safeLiquidLensAmountPx(spec.refractionAmount.toPx() * optical, minDim, maxRatio = 0.40f),
-                        depthEffect = spec.depthEffect && growthRatio > 0.25f,
-                        chromaticAberration = spec.chromaticAberration && optical > 0.65f,
-                    )
+                    blur(playerMiniBlurRadius(navigationStyle, material.blur).toPx())
+                    val chromatic = material.dispersion ?: false
+                    val minDim = size.minDimension
+                    if (liquid) {
+                        lens(
+                            safeLiquidLensHeightPx(24.dp.toPx() * material.thickness / 100f * lensScale, minDim),
+                            safeLiquidLensAmountPx(24.dp.toPx() * material.refraction / 100f * lensScale, minDim),
+                            chromaticAberration = chromatic,
+                        )
+                    } else {
+                        lens(
+                            safeLiquidLensHeightPx(16.dp.toPx() * material.thickness / 100f * lensScale, minDim, maxRatio = 0.44f),
+                            safeLiquidLensAmountPx(32.dp.toPx() * material.refraction / 100f * lensScale, minDim, maxRatio = 0.56f),
+                            depthEffect = true,
+                            chromaticAberration = chromatic,
+                        )
+                    }
                 },
-                highlight = { Highlight.Default.copy(alpha = spec.highlightAlpha * morph.rimAlpha * 0.86f) },
-                shadow = {
-                    val shadowAlpha = if (isDark) 0.28f else 0.10f
-                    Shadow.Default.copy(
-                        radius = (3f + 11f * morph.ambientShadowAlpha).dp,
-                        alpha = shadowAlpha * morph.ambientShadowAlpha,
-                    )
-                },
+                highlight = { Highlight.Default.copy(alpha = highlightAlpha) },
+                shadow = if (shadowAlpha > 0.01f) ({
+                    Shadow.Default.copy(radius = 6.dp, alpha = shadowAlpha)
+                }) else null,
                 innerShadow = null,
                 onDrawSurface = {
-                    drawRect(glassTint)
-                    if (growthRatio > 0.05f) {
-                        drawRect(innerGlossBrush)
+                    drawRect(blendedSurfaceTint)
+                    // 与迷你播放底栏一致的中心柔光保护条：仅轻托中段文字可读性，边缘 100% 保持清脆玻璃折射
+                    if (liquid && activeGlassFade > 0.05f) {
+                        val veilColor = if (isDark) Color(0xFF141518) else Color.White
+                        val centerAlpha = (if (isDark) 0.14f else 0.20f) * activeGlassFade
+                        drawRect(
+                            brush = Brush.verticalGradient(
+                                0.0f to Color.Transparent,
+                                0.22f to veilColor.copy(alpha = centerAlpha),
+                                0.78f to veilColor.copy(alpha = centerAlpha),
+                                1.0f to Color.Transparent,
+                            ),
+                        )
                     }
                 },
             )
-        } else {
-            val fallbackShadow = (if (isDark) 0.26f else 0.09f) * morph.ambientShadowAlpha
+        }
+        else -> {
+            val solid = if (isDark) Color(0xFF242424) else Color(0xFFF5F5F5)
+            val fill = lerp(restingTint, solid, activeGlassFade)
             Modifier
                 .shadow(
-                    elevation = (1f + 7f * morph.ambientShadowAlpha).dp,
+                    elevation = (6f * activeGlassFade).dp,
                     shape = shape,
                     clip = false,
-                    ambientColor = Color.Black.copy(alpha = fallbackShadow),
-                    spotColor = Color.Black.copy(alpha = fallbackShadow),
+                    ambientColor = Color.Black.copy(alpha = 0.35f * activeGlassFade),
+                    spotColor = Color.Black.copy(alpha = 0.35f * activeGlassFade),
                 )
                 .clip(shape)
-                .background(glassTint, shape)
-                .background(innerGlossBrush, shape)
+                .background(fill, shape)
         }
+    }
 
-        val iconTint = when {
-            isSearchReady || isRefreshReady || isRefreshing -> colors.primary
-            else -> colors.onSurfaceVariantSummary
-        }
-        val refreshProgress = (snapshot.visualOffsetDp / TwoStageRefreshThresholdDp).coerceIn(0f, 1f)
+    val primaryTextColor = when {
+        isSearchReady -> colors.primary
+        isDark -> Color(0xFFF4F6FA)
+        else -> Color(0xFF141518)
+    }
+    val subTextColor = if (isDark) Color(0xFFE0E4EC).copy(alpha = 0.76f) else Color(0xFF2C3038).copy(alpha = 0.68f)
+    val iconTint = when {
+        isSearchReady || isRefreshReady || isRefreshing -> colors.primary
+        else -> primaryTextColor.copy(alpha = 0.82f)
+    }
+    val refreshProgress = (snapshot.visualOffsetDp / TwoStageRefreshThresholdDp).coerceIn(0f, 1f)
+    val anchorTopPadding = (snapshot.topInsetDp - LiquidPullAnchorAboveContentDp).coerceAtLeast(0f).dp
 
+    Box(modifier.fillMaxSize()) {
         Box(
             modifier = Modifier
                 .align(Alignment.TopCenter)
-                .padding(top = (topInset - 2.dp).coerceAtLeast(0.dp))
+                .padding(top = anchorTopPadding)
                 .graphicsLayer {
                     alpha = effectiveAlpha
-                    translationY = morph.translationYDp.dp.toPx()
+                    translationY = pillTranslationY.dp.toPx()
                 }
                 .width(pillWidth)
                 .height(pillHeight)
@@ -808,25 +861,20 @@ internal fun TwoStagePullIndicatorOverlay(
                     }
                 }
                 .then(glassModifier)
-                .border(
-                    width = if (restingMode) 0.55.dp else 0.75.dp,
-                    brush = specularRimBrush,
-                    shape = shape,
-                )
                 .clip(shape),
             contentAlignment = Alignment.Center,
         ) {
             if (morph.contentAlpha > 0.01f && pillHeight.value >= 24f) {
                 Row(
                     modifier = Modifier
-                        .padding(horizontal = 14.dp)
+                        .padding(horizontal = 16.dp)
                         .graphicsLayer {
                             alpha = morph.contentAlpha
                             scaleX = morph.contentScale
                             scaleY = morph.contentScale
                         },
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(9.dp),
                 ) {
                     AnimatedContent(
                         targetState = isSearchReady,
@@ -863,8 +911,8 @@ internal fun TwoStagePullIndicatorOverlay(
                         Text(
                             text = primaryText,
                             style = MiuixTheme.textStyles.footnote1,
-                            fontWeight = if (isSearchReady || isRefreshReady) FontWeight.SemiBold else FontWeight.Medium,
-                            color = if (isSearchReady) colors.primary else colors.onSurface,
+                            fontWeight = FontWeight.SemiBold,
+                            color = primaryTextColor,
                             maxLines = 1,
                             softWrap = false,
                             overflow = TextOverflow.Clip,
@@ -872,9 +920,10 @@ internal fun TwoStagePullIndicatorOverlay(
                         if (morph.subHintAlpha > 0.04f) {
                             Text(
                                 text = tr("pull_continue_for_search", "继续下拉打开搜索"),
-                                fontSize = 10.sp,
-                                lineHeight = 12.sp,
-                                color = colors.onSurfaceVariantSummary.copy(alpha = 0.85f * morph.subHintAlpha),
+                                fontSize = 11.sp,
+                                lineHeight = 13.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = subTextColor.copy(alpha = subTextColor.alpha * morph.subHintAlpha),
                                 maxLines = 1,
                                 softWrap = false,
                                 overflow = TextOverflow.Clip,

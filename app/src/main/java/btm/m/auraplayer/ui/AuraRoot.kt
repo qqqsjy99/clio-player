@@ -758,7 +758,8 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                                     },
                                 ) { padding, _ ->
                                     val chromeSpace = if (model.current != null) 184 else 112
-                                    val contentPadding = auraContentPadding(padding, chromeSpace + settings.navigationOffsetDp.coerceAtLeast(0))
+                                    val rootExtraTop = if (phoneAppleSearch && !landscapeHomeSplit) 14.dp else 4.dp
+                                    val contentPadding = auraContentPadding(padding, chromeSpace + settings.navigationOffsetDp.coerceAtLeast(0), extraTop = rootExtraTop)
                                     val homeContentPadding = if (immersiveHomeBanner) {
                                         PaddingValues(bottom = contentPadding.calculateBottomPadding())
                                     } else {
@@ -1327,8 +1328,8 @@ private fun CutoutRingPlaybackSync(model: AuraViewModel) {
 }
 
 @Composable
-private fun auraContentPadding(padding: PaddingValues, bottom: Int) = PaddingValues(LocalAuraLayout.current.pageMargin,
-    padding.calculateTopPadding() + 4.dp, LocalAuraLayout.current.pageMargin, padding.calculateBottomPadding() + bottom.dp)
+private fun auraContentPadding(padding: PaddingValues, bottom: Int, extraTop: Dp = 4.dp) = PaddingValues(LocalAuraLayout.current.pageMargin,
+    padding.calculateTopPadding() + extraTop, LocalAuraLayout.current.pageMargin, padding.calculateBottomPadding() + bottom.dp)
 
 @Composable
 private fun DetailPage(route: String, model: AuraViewModel, back: () -> Unit, open: (String) -> Unit, isActive: Boolean,

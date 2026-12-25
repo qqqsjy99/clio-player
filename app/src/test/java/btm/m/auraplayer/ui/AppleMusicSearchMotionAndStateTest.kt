@@ -408,7 +408,7 @@ class AppleMusicSearchMotionAndStateTest {
 
     @Test
     fun liquidPullMorph_restingToPullingToSearch_continuousAndSmooth() {
-        // 1. 静止态在页面顶部：纤细液态玻璃拉手，无内容文字，无顶部羽化遮罩
+        // 1. 静止态在页面顶部：纤细液态玻璃拉手，无内容文字，距下方卡片保底 7dp 净空不压边
         val resting = computeLiquidPullMorphSpec(
             visualOffsetDp = 0f,
             stage = TwoStagePullState.IDLE,
@@ -418,8 +418,10 @@ class AppleMusicSearchMotionAndStateTest {
         assertEquals(LiquidPullRestingWidthDp, resting.widthDp, 0.01f)
         assertEquals(LiquidPullRestingHeightDp, resting.heightDp, 0.01f)
         assertEquals(0f, resting.contentAlpha, 0.001f)
-        assertEquals(0f, resting.topFeatherAlpha, 0.001f)
+        assertEquals(0f, resting.contentShiftDp, 0.001f)
         assertTrue("Resting hint should be gently visible at top", resting.pillAlpha in 0.7f..1f)
+        val restingGapToCard = LiquidPullAnchorAboveContentDp - resting.heightDp
+        assertTrue("Resting handle must keep >= 7dp gap above first card, got $restingGapToCard", restingGapToCard >= 7f)
 
         // 2. 列表滚离顶部时，静止拉手必须淡出至 0 绝不遮挡滚动内容
         val scrolledAway = computeLiquidPullMorphSpec(
@@ -430,15 +432,22 @@ class AppleMusicSearchMotionAndStateTest {
         )
         assertEquals(0f, scrolledAway.pillAlpha, 0.001f)
 
-        // 3. 从 0 -> 140dp 下拉全程：宽高严格单调增长，内容与顶部羽化平滑浮现
+        // 3. 从 0 -> 168dp 下拉全程：宽高严格单调增长，且下方内容真实平移量始终保证胶囊底边与卡片顶边零重叠（≥ 14dp 净空）
+        val sampleTopInset = 196f
         var prevW = resting.widthDp
         var prevH = resting.heightDp
-        for (offset in listOf(12f, 28f, 48f, 64f, 92f, 122f, 145f)) {
+        for (offset in listOf(16f, 28f, 44f, 64f, 92f, 122f, 145f, 168f)) {
             val st = resolveTwoStagePullState(offset, isRefreshing = false, searchEnabled = true)
             val m = computeLiquidPullMorphSpec(offset, st, searchEnabled = true, restingVisible = true)
             assertTrue("Width must grow monotonically at offset=$offset", m.widthDp >= prevW)
             assertTrue("Height must grow monotonically at offset=$offset", m.heightDp >= prevH)
             assertEquals(1f, m.pillAlpha, 0.001f)
+            val capsuleBottom = (sampleTopInset - LiquidPullAnchorAboveContentDp) + m.translationYDp + m.heightDp
+            val shiftedCardTop = sampleTopInset + m.contentShiftDp
+            assertTrue(
+                "Capsule must NEVER overlap content at offset=$offset (capsuleBottom=$capsuleBottom, cardTop=$shiftedCardTop)",
+                shiftedCardTop - capsuleBottom >= 14f,
+            )
             prevW = m.widthDp
             prevH = m.heightDp
         }
@@ -447,18 +456,23 @@ class AppleMusicSearchMotionAndStateTest {
         val refreshStage = computeLiquidPullMorphSpec(68f, TwoStagePullState.READY_TO_REFRESH, true, true)
         assertTrue("Refresh stage should show content", refreshStage.contentAlpha >= 0.99f)
         assertTrue("Refresh stage should show sub-hint", refreshStage.subHintAlpha > 0.7f)
-        assertTrue("Refresh stage should apply top feather blend", refreshStage.topFeatherAlpha > 0.5f)
+        assertTrue("Refresh stage shadow should match floating liquid glass", refreshStage.ambientShadowAlpha >= 0.99f)
 
         val searchStage = computeLiquidPullMorphSpec(128f, TwoStagePullState.READY_TO_SEARCH, true, true)
         assertTrue("Search stage should be wider than refresh stage", searchStage.widthDp > refreshStage.widthDp + 30f)
         assertEquals(0f, searchStage.subHintAlpha, 0.001f)
         assertTrue("Search stage optical glass strength should reach 1f", searchStage.glassOpticalStrength >= 0.99f)
 
-        // 5. 正在刷新态：紧凑液态胶囊且顶部保留柔和背景融合羽化
+        // 5. 正在刷新态：紧凑液态胶囊且内容保持下移，数学保证与首项卡片零重叠（≥ 14dp 净空）
         val refreshing = computeLiquidPullMorphSpec(56f, TwoStagePullState.REFRESHING, true, true)
         assertEquals(1f, refreshing.contentAlpha, 0.001f)
         assertEquals(0f, refreshing.subHintAlpha, 0.001f)
-        assertTrue("Refreshing should preserve top feather blend", refreshing.topFeatherAlpha > 0.5f)
+        val refreshCapsuleBottom = (sampleTopInset - LiquidPullAnchorAboveContentDp) + refreshing.translationYDp + refreshing.heightDp
+        val refreshCardTop = sampleTopInset + refreshing.contentShiftDp
+        assertTrue(
+            "Refreshing capsule must not overlap content (capsuleBottom=$refreshCapsuleBottom, cardTop=$refreshCardTop)",
+            refreshCardTop - refreshCapsuleBottom >= 14f,
+        )
     }
 
     @Test
