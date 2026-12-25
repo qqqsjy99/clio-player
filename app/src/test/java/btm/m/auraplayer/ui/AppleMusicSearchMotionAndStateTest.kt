@@ -571,4 +571,60 @@ class AppleMusicSearchMotionAndStateTest {
         // 经典三键导航栏（nav=48dp）：导航栏上沿额外保留 8dp 呼吸间距
         assertEquals(56f, computeSearchDockedMiniBottomDp(48f), 0.01f)
     }
+
+    @Test
+    fun groupedPlayingRowGeometry_isStrictlyConcentricWithOuterCardAndConsistentWithLocalRows() {
+        val outerR = SearchDesignTokens.CardCornerRadiusDp // 22dp
+        val inset = SearchDesignTokens.PlayingRowInsetDp   // 6dp
+        val expectedConcentric = outerR - inset            // 16dp
+
+        // 1. 首项（多条列表）：顶边内缩 == 左右内缩 == 6dp，顶部圆角严格同心 16dp，底边柔和衔接
+        val first = computeGroupedPlayingRowGeometry(index = 0, itemCount = 5)
+        assertEquals(inset, first.horizontalInsetDp, 0.01f)
+        assertEquals(inset, first.topInsetDp, 0.01f)
+        assertEquals(expectedConcentric, first.topCornerRadiusDp, 0.01f)
+        assertEquals(SearchDesignTokens.PlayingRowInnerVerticalGapDp, first.bottomInsetDp, 0.01f)
+
+        // 2. 中间项：左右统一 6dp（保证封面/文字与首尾项 X 坐标 100% 对齐），上下轻盈 2dp
+        val middle = computeGroupedPlayingRowGeometry(index = 2, itemCount = 5)
+        assertEquals(inset, middle.horizontalInsetDp, 0.01f)
+        assertEquals(SearchDesignTokens.PlayingRowInnerVerticalGapDp, middle.topInsetDp, 0.01f)
+        assertEquals(SearchDesignTokens.PlayingRowInnerVerticalGapDp, middle.bottomInsetDp, 0.01f)
+        assertEquals(middle.topCornerRadiusDp, middle.bottomCornerRadiusDp, 0.01f)
+
+        // 3. 尾项：底边内缩 == 左右内缩 == 6dp，底部圆角严格同心 16dp
+        val last = computeGroupedPlayingRowGeometry(index = 4, itemCount = 5)
+        assertEquals(inset, last.horizontalInsetDp, 0.01f)
+        assertEquals(inset, last.bottomInsetDp, 0.01f)
+        assertEquals(expectedConcentric, last.bottomCornerRadiusDp, 0.01f)
+
+        // 4. 唯一项：四边等距 6dp，四角全部严格同心 16dp
+        val single = computeGroupedPlayingRowGeometry(index = 0, itemCount = 1)
+        assertEquals(inset, single.topInsetDp, 0.01f)
+        assertEquals(inset, single.bottomInsetDp, 0.01f)
+        assertEquals(expectedConcentric, single.topCornerRadiusDp, 0.01f)
+        assertEquals(expectedConcentric, single.bottomCornerRadiusDp, 0.01f)
+
+        // 5. 本地曲库独立歌曲行圆角与搜索分组同心圆角保持一致（16dp）
+        assertEquals(expectedConcentric, SearchDesignTokens.StandalonePlayingRowCornerRadiusDp, 0.01f)
+    }
+
+    @Test
+    fun playingSongRows_neverPrefixSongTitleWithBulletDot() {
+        val root = File(".").canonicalFile
+        val projectRoot = if (File(root, "app/src/main/java/btm/m/auraplayer/ui/HomeSearchOverlay.kt").exists()) root else root.parentFile
+        val overlaySrc = File(projectRoot, "app/src/main/java/btm/m/auraplayer/ui/HomeSearchOverlay.kt").readText()
+        val rowBody = overlaySrc.substringAfter("private fun AppleMusicSearchResultRow(")
+            .substringBefore("private fun SearchErrorContent(")
+        assertFalse(
+            "AppleMusicSearchResultRow must not draw a leading bullet/dot before playing song titles",
+            rowBody.contains(".size(7.dp)") || rowBody.contains("●"),
+        )
+        val librarySrc = File(projectRoot, "app/src/main/java/btm/m/auraplayer/ui/LibraryPages.kt").readText()
+        val songRowBody = librarySrc.substringAfter("fun SongRow(").substringBefore("fun SectionTitle(")
+        assertTrue(
+            "Local SongRow in HYPER style must render unified playingSongRowBackgroundColor",
+            songRowBody.contains("playingSongRowBackgroundColor("),
+        )
+    }
 }

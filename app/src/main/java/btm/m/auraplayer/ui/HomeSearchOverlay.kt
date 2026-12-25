@@ -218,6 +218,7 @@ internal data class SearchQuickShortcut(
     val title: String,
     val subtitle: String,
     val artwork: String = "",
+    val songKey: String = "",
     val onClick: () -> Unit,
 )
 
@@ -278,7 +279,6 @@ internal fun PhoneAppleMusicSearchOverlay(
     quickShortcuts: List<SearchQuickShortcut>,
     localLibrarySummary: String,
     currentPlayingKey: String? = null,
-    isPlaybackActive: Boolean = false,
     hasMiniPlayer: Boolean = false,
     backEnabled: Boolean = true,
     onDismiss: () -> Unit,
@@ -496,6 +496,7 @@ internal fun PhoneAppleMusicSearchOverlay(
                                     history = history,
                                     quickShortcuts = quickShortcuts,
                                     localLibrarySummary = localLibrarySummary,
+                                    currentPlayingKey = currentPlayingKey,
                                     listState = listState,
                                     bottomPadding = scrollBottomPadding,
                                     enabled = interactive,
@@ -557,7 +558,6 @@ internal fun PhoneAppleMusicSearchOverlay(
                                     hasMore = hasMore,
                                     loadingMore = loadingMore,
                                     currentPlayingKey = currentPlayingKey,
-                                    isPlaybackActive = isPlaybackActive,
                                     listState = listState,
                                     bottomPadding = scrollBottomPadding,
                                     enabled = interactive,
@@ -1389,6 +1389,7 @@ private fun SearchIdleContent(
     history: List<String>,
     quickShortcuts: List<SearchQuickShortcut>,
     localLibrarySummary: String,
+    currentPlayingKey: String?,
     listState: LazyListState,
     bottomPadding: Dp,
     enabled: Boolean,
@@ -1530,12 +1531,31 @@ private fun SearchIdleContent(
                             .background(cardColor)
                             .border(0.6.dp, dividerColor, SearchCardShape),
                     ) {
+                        val playingRowBg = playingSongRowBackgroundColor(dark, scheme.primary, scheme.onSurface)
                         quickShortcuts.forEachIndexed { idx, item ->
+                            val isPlayingShortcut = !currentPlayingKey.isNullOrBlank() && item.songKey == currentPlayingKey
+                            val nextIsPlayingShortcut = !currentPlayingKey.isNullOrBlank() &&
+                                quickShortcuts.getOrNull(idx + 1)?.songKey == currentPlayingKey
+                            val geom = computeGroupedPlayingRowGeometry(idx, quickShortcuts.size)
+                            val rowShape = RoundedCornerShape(
+                                topStart = geom.topCornerRadiusDp.dp,
+                                topEnd = geom.topCornerRadiusDp.dp,
+                                bottomEnd = geom.bottomCornerRadiusDp.dp,
+                                bottomStart = geom.bottomCornerRadiusDp.dp,
+                            )
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .padding(
+                                        start = geom.horizontalInsetDp.dp,
+                                        end = geom.horizontalInsetDp.dp,
+                                        top = geom.topInsetDp.dp,
+                                        bottom = geom.bottomInsetDp.dp,
+                                    )
+                                    .clip(rowShape)
+                                    .background(if (isPlayingShortcut) playingRowBg else Color.Transparent)
                                     .clickable(enabled = enabled) { onQuickShortcutClick(item) }
-                                    .padding(horizontal = 10.dp, vertical = 9.dp),
+                                    .padding(horizontal = 6.dp, vertical = 7.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 if (item.artwork.isNotBlank()) {
@@ -1553,8 +1573,8 @@ private fun SearchIdleContent(
                                         text = item.title,
                                         style = MiuixTheme.textStyles.body1,
                                         fontSize = 14.5.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        color = scheme.onSurface,
+                                        fontWeight = if (isPlayingShortcut) FontWeight.SemiBold else FontWeight.Medium,
+                                        color = if (isPlayingShortcut) scheme.primary else scheme.onSurface,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
@@ -1575,11 +1595,11 @@ private fun SearchIdleContent(
                                     colorFilter = ColorFilter.tint(scheme.onSurfaceVariantSummary.copy(alpha = 0.65f)),
                                 )
                             }
-                            if (idx < quickShortcuts.lastIndex) {
+                            if (idx < quickShortcuts.lastIndex && !isPlayingShortcut && !nextIsPlayingShortcut) {
                                 Box(
                                     Modifier
                                         .fillMaxWidth()
-                                        .padding(start = if (item.artwork.isNotBlank()) 66.dp else 14.dp, end = 14.dp)
+                                        .padding(start = if (item.artwork.isNotBlank()) 68.dp else 14.dp, end = 14.dp)
                                         .height(0.5.dp)
                                         .background(dividerColor),
                                 )
@@ -1990,7 +2010,6 @@ private fun SearchResultsContent(
     hasMore: Boolean,
     loadingMore: Boolean,
     currentPlayingKey: String?,
-    isPlaybackActive: Boolean,
     listState: LazyListState,
     bottomPadding: Dp,
     enabled: Boolean,
@@ -2033,16 +2052,19 @@ private fun SearchResultsContent(
                 ) {
                     section.items.forEachIndexed { idx, result ->
                         val isPlayingRow = !currentPlayingKey.isNullOrBlank() && result.songKey == currentPlayingKey
+                        val nextIsPlayingRow = !currentPlayingKey.isNullOrBlank() &&
+                            section.items.getOrNull(idx + 1)?.songKey == currentPlayingKey
                         AppleMusicSearchResultRow(
                             result = result,
+                            index = idx,
+                            itemCount = section.items.size,
                             showScopeTag = !showSectionHeaders && category == SearchCategory.ALL,
                             isCurrentSong = isPlayingRow,
-                            isPlaybackActive = isPlayingRow && isPlaybackActive,
                             enabled = enabled,
                             onClick = { onResultClick(result) },
                             onMore = onResultMore(result),
                         )
-                        if (idx < section.items.lastIndex) {
+                        if (idx < section.items.lastIndex && !isPlayingRow && !nextIsPlayingRow) {
                             Box(
                                 Modifier
                                     .fillMaxWidth()
@@ -2087,27 +2109,43 @@ private fun SearchResultsContent(
 @Composable
 private fun AppleMusicSearchResultRow(
     result: HomeSearchResult,
+    index: Int,
+    itemCount: Int,
     showScopeTag: Boolean,
     isCurrentSong: Boolean,
-    isPlaybackActive: Boolean,
     enabled: Boolean,
     onClick: () -> Unit,
     onMore: (() -> Unit)?,
 ) {
     val colors = MiuixTheme.colorScheme
+    val dark = colors.surface.luminance() < 0.5f
     val isArtist = result.category == SearchCategory.ARTIST
     val rowInteraction = remember { MutableInteractionSource() }
     val moreInteraction = remember { MutableInteractionSource() }
     val alpha = if (enabled) 1f else 0.5f
+    val geom = remember(index, itemCount) { computeGroupedPlayingRowGeometry(index, itemCount) }
+    val rowShape = remember(geom) {
+        RoundedCornerShape(
+            topStart = geom.topCornerRadiusDp.dp,
+            topEnd = geom.topCornerRadiusDp.dp,
+            bottomEnd = geom.bottomCornerRadiusDp.dp,
+            bottomStart = geom.bottomCornerRadiusDp.dp,
+        )
+    }
+    val playingRowBg = playingSongRowBackgroundColor(dark, colors.primary, colors.onSurface)
 
-    val rowShape = remember { RoundedCornerShape(14.dp) }
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 6.dp, vertical = 2.dp)
+            .padding(
+                start = geom.horizontalInsetDp.dp,
+                end = geom.horizontalInsetDp.dp,
+                top = geom.topInsetDp.dp,
+                bottom = geom.bottomInsetDp.dp,
+            )
             .heightIn(min = 58.dp)
             .clip(rowShape)
-            .background(if (isCurrentSong) colors.primary.copy(alpha = 0.085f) else Color.Transparent)
+            .background(if (isCurrentSong) playingRowBg else Color.Transparent)
             .clickable(
                 interactionSource = rowInteraction,
                 indication = null,
@@ -2131,28 +2169,15 @@ private fun AppleMusicSearchResultRow(
                 .weight(1f)
                 .padding(start = if (result.artwork.isNotBlank()) 12.dp else 4.dp, end = 8.dp),
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                if (isCurrentSong) {
-                    Box(
-                        modifier = Modifier
-                            .size(7.dp)
-                            .clip(CircleShape)
-                            .background(colors.primary.copy(alpha = if (isPlaybackActive) 1f else 0.55f)),
-                    )
-                }
-                Text(
-                    text = result.title,
-                    style = MiuixTheme.textStyles.body1,
-                    fontSize = 15.sp,
-                    fontWeight = if (isCurrentSong) FontWeight.SemiBold else FontWeight.Medium,
-                    color = (if (isCurrentSong) colors.primary else colors.onSurface).copy(alpha = alpha),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
+            Text(
+                text = result.title,
+                style = MiuixTheme.textStyles.body1,
+                fontSize = 15.sp,
+                fontWeight = if (isCurrentSong) FontWeight.SemiBold else FontWeight.Medium,
+                color = (if (isCurrentSong) colors.primary else colors.onSurface).copy(alpha = alpha),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
             if (result.description.isNotBlank() || result.showVipBadge || (showScopeTag && result.scopes.isNotBlank())) {
                 Row(
                     modifier = Modifier.padding(top = 2.dp),

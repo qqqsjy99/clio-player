@@ -1105,6 +1105,7 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                                         title = song.title,
                                         subtitle = song.artist,
                                         artwork = song.artwork,
+                                        songKey = song.key,
                                         onClick = { model.play(recentCloud, idx) },
                                     )
                                 }
@@ -1120,6 +1121,7 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                                         title = song.title,
                                         subtitle = song.artist,
                                         artwork = song.artwork,
+                                        songKey = song.key,
                                         onClick = { model.play(recentLocal, idx) },
                                     )
                                 }
@@ -1167,7 +1169,6 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                             quickShortcuts = quickShortcuts,
                             localLibrarySummary = localLibrarySummary,
                             currentPlayingKey = model.current?.key,
-                            isPlaybackActive = model.playbackRequested,
                             hasMiniPlayer = playerSong != null,
                             backEnabled = !playerOpen && playerExpansion <= .001f,
                             onDismiss = searchController::close,

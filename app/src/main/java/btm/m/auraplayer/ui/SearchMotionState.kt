@@ -13,6 +13,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp as lerpColor
 import btm.m.auraplayer.data.SearchCategory
 import btm.m.auraplayer.data.Song
 import kotlinx.coroutines.CoroutineScope
@@ -30,6 +32,73 @@ internal object SearchDesignTokens {
     const val ConcentricArtworkRadiusDp = 12f
     const val ConcentricIconBoxRadiusDp = 12f
     const val TrackInnerPaddingDp = 3f
+    /** 分组白卡内高亮行四边等距同心内缩（首项顶/尾项底与左右统一 6dp）。 */
+    const val PlayingRowInsetDp = 6f
+    /** 严格数学同心圆角：22dp - 6dp = 16dp，与外层 22dp 卡片弧线 100% 平行同心。 */
+    const val PlayingRowConcentricCornerRadiusDp = CardCornerRadiusDp - PlayingRowInsetDp
+    /** 中间项不贴靠外卡圆角时的上下柔和间距。 */
+    const val PlayingRowInnerVerticalGapDp = 2f
+    /** 本地曲库等通栏歌曲行（SongRow / RankSongRow）正在播放柔底圆角，与搜索同心圆角 16dp 保持一致。 */
+    const val StandalonePlayingRowCornerRadiusDp = 16f
+}
+
+/** 分组卡片内单行高亮底色的同心几何参数（dp）。 */
+internal data class GroupedPlayingRowGeometry(
+    val horizontalInsetDp: Float,
+    val topInsetDp: Float,
+    val bottomInsetDp: Float,
+    val topCornerRadiusDp: Float,
+    val bottomCornerRadiusDp: Float,
+)
+
+/**
+ * 计算分组卡片（外圆角 [outerCornerRadiusDp]）内任意位置行的严格同心内缩几何：
+ * - 左右统一内缩 [insetDp]（默认 6dp）；
+ * - 首项顶边同样内缩 [insetDp]，顶部圆角 = max(outerCornerRadiusDp - insetDp, 12dp) = 16dp，
+ *   确保左上/右上弧线与外层白色卡片 22dp 圆角 100% 等距同心平行；
+ * - 尾项底边同样内缩 [insetDp]，底部圆角 = 16dp，与外卡左下/右下弧线 100% 同心平行；
+ * - 非贴边侧保持轻盈间距 [innerVerticalGapDp]（2dp）与柔和圆角（14dp）；
+ * - 几何仅取决于索引位置而非播放状态，切歌时封面与文字基线 ±0px 零跳动。
+ */
+internal fun computeGroupedPlayingRowGeometry(
+    index: Int,
+    itemCount: Int,
+    outerCornerRadiusDp: Float = SearchDesignTokens.CardCornerRadiusDp,
+    insetDp: Float = SearchDesignTokens.PlayingRowInsetDp,
+    innerVerticalGapDp: Float = SearchDesignTokens.PlayingRowInnerVerticalGapDp,
+): GroupedPlayingRowGeometry {
+    val safeCount = itemCount.coerceAtLeast(1)
+    val safeIndex = index.coerceIn(0, safeCount - 1)
+    val isFirst = safeIndex == 0
+    val isLast = safeIndex == safeCount - 1
+    val concentricRadius = (outerCornerRadiusDp - insetDp).coerceAtLeast(12f)
+    val innerRadius = (concentricRadius - 2f).coerceAtLeast(12f)
+    return GroupedPlayingRowGeometry(
+        horizontalInsetDp = insetDp,
+        topInsetDp = if (isFirst) insetDp else innerVerticalGapDp,
+        bottomInsetDp = if (isLast) insetDp else innerVerticalGapDp,
+        topCornerRadiusDp = if (isFirst) concentricRadius else innerRadius,
+        bottomCornerRadiusDp = if (isLast) concentricRadius else innerRadius,
+    )
+}
+
+/**
+ * 统一的正在播放歌曲行柔和加深背景色（适配浅色模式、深色模式与关闭取色岩灰模式）：
+ * 在搜索页（云端/本地分组白卡）与本地曲库（SongRow / RankSongRow / 详情页）间保持一致质感。
+ */
+internal fun playingSongRowBackgroundColor(
+    dark: Boolean,
+    primary: Color,
+    onSurface: Color,
+): Color {
+    val neutralTint = if (dark) Color.White else onSurface
+    val neutralAlpha = if (dark) 0.08f else 0.058f
+    val primaryAlpha = if (dark) 0.145f else 0.088f
+    return lerpColor(
+        neutralTint.copy(alpha = neutralAlpha),
+        primary.copy(alpha = primaryAlpha),
+        0.48f,
+    )
 }
 
 /** 液态滑动指示胶囊的逐帧几何（含速度驱动的水平拉伸与近似面积守恒的纵向微压缩）。 */

@@ -426,20 +426,26 @@ fun SongRow(
         }
         AppUiStyle.HYPER -> Unit
     }
-    val hyperTargetBg = if (selectionMode && selected) {
-        MiuixTheme.colorScheme.primaryContainer.copy(alpha = 0.38f)
-    } else {
-        Color.Transparent
+    val hyperColors = MiuixTheme.colorScheme
+    val hyperDark = hyperColors.surface.luminance() < 0.5f
+    val hyperTargetBg = when {
+        selectionMode && selected -> hyperColors.primaryContainer.copy(alpha = 0.38f)
+        isCurrent -> playingSongRowBackgroundColor(
+            dark = hyperDark,
+            primary = hyperColors.primary,
+            onSurface = hyperColors.onSurface,
+        )
+        else -> Color.Transparent
     }
-    val hyperRowBg = hyperTargetBg
+    val hyperRowShape = remember { RoundedCornerShape(SearchDesignTokens.StandalonePlayingRowCornerRadiusDp.dp) }
     Row(
         Modifier
             .fillMaxWidth()
             .padding(vertical = outerVerticalPadding)
-            .clip(RoundedCornerShape(12.dp))
-            .background(hyperRowBg)
+            .clip(hyperRowShape)
+            .background(hyperTargetBg)
             .then(rowInteractionModifier)
-            .padding(vertical = 5.5.dp, horizontal = 4.dp),
+            .padding(vertical = 6.dp, horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         SelectionLeading()
@@ -2426,8 +2432,20 @@ private fun RankSongRow(
     val openActions = LocalSongActions.current
     val backdrop = LocalToolbarBackdrop.current
     val haptics = LocalHapticFeedback.current
+    val isCurrent = model.current?.key == song.key
+    val rankColors = MiuixTheme.colorScheme
+    val rankDark = rankColors.surface.luminance() < 0.5f
+    val rankRowShape = remember { RoundedCornerShape(SearchDesignTokens.StandalonePlayingRowCornerRadiusDp.dp) }
     val rowBg by animateColorAsState(
-        targetValue = if (selectionMode && selected) MiuixTheme.colorScheme.primaryContainer.copy(alpha = 0.38f) else Color.Transparent,
+        targetValue = when {
+            selectionMode && selected -> rankColors.primaryContainer.copy(alpha = 0.38f)
+            isCurrent -> playingSongRowBackgroundColor(
+                dark = rankDark,
+                primary = rankColors.primary,
+                onSurface = rankColors.onSurface,
+            )
+            else -> Color.Transparent
+        },
         animationSpec = tween(180),
         label = "rankRowBg",
     )
@@ -2448,10 +2466,10 @@ private fun RankSongRow(
         Modifier
             .fillMaxWidth()
             .padding(vertical = 2.dp)
-            .clip(RoundedCornerShape(12.dp))
+            .clip(rankRowShape)
             .background(rowBg)
             .then(interactionModifier)
-            .padding(vertical = 5.5.dp, horizontal = 4.dp),
+            .padding(vertical = 6.dp, horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         AnimatedVisibility(
@@ -2476,7 +2494,8 @@ private fun RankSongRow(
         Artwork(song.artwork, Modifier.size(44.dp), cornerRadius = ListArtworkCornerRadius)
         Column(Modifier.weight(1f).padding(horizontal = 11.dp)) {
             Text(song.title.ifBlank { tr("unknown_title", "未命名歌曲") }, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 15.sp,
-                fontWeight = if (model.current?.key == song.key) FontWeight.Bold else FontWeight.Medium)
+                fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
+                color = if (isCurrent) rankColors.primary else rankColors.onSurface)
             Row(
                 modifier = Modifier.padding(top = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,

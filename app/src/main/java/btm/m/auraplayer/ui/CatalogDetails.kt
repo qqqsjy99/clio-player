@@ -122,8 +122,26 @@ internal fun PopularSongStrip(
                         val song = songs[index]
                         val detail = subtitle(song)
                         val showVip = song.shouldShowVipBadge(model.settings.value)
-                        Row(Modifier.fillMaxWidth().heightIn(min = rowHeight).clickable { onPlay(index) },
-                            verticalAlignment = Alignment.CenterVertically) {
+                        val isCurrent = model.current?.key == song.key
+                        val rowBg = if (isCurrent) {
+                            playingSongRowBackgroundColor(
+                                dark = foreground.luminance() > 0.5f,
+                                primary = accent,
+                                onSurface = foreground,
+                            )
+                        } else {
+                            Color.Transparent
+                        }
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = rowHeight)
+                                .clip(RoundedCornerShape(SearchDesignTokens.StandalonePlayingRowCornerRadiusDp.dp))
+                                .background(rowBg)
+                                .clickable { onPlay(index) }
+                                .padding(horizontal = 6.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
                             Artwork(song.artwork, Modifier.size(40.dp * 1.35f * .88f * .93f), cornerRadius = ListArtworkCornerRadius)
                             Column(Modifier.weight(1f).padding(start = 10.dp, end = 4.dp)) {
                                 Text(song.title, color = if (model.current?.key == song.key) accent else foreground,
@@ -961,12 +979,34 @@ internal fun CatalogDetailPage(
                 CloudPagingFooter(cloud.loading, cloud.failed) { model.loadMoreCloudSongsFor(cloud) }
         }
         itemsIndexed(if (artist) emptyList() else tracks, key = { _, song -> song.key }) { index, song ->
+            val isCurrent = model.current?.key == song.key
+            val prevIsCurrent = index > 0 && model.current?.key == tracks[index - 1].key
+            val trackRowBg = if (isCurrent) {
+                playingSongRowBackgroundColor(
+                    dark = foreground.luminance() > 0.5f,
+                    primary = accent,
+                    onSurface = foreground,
+                )
+            } else {
+                Color.Transparent
+            }
             Column(Modifier.padding(horizontal = margin)) {
-                HorizontalDivider(color = foreground.copy(alpha = .12f))
+                if (!isCurrent && !prevIsCurrent) {
+                    HorizontalDivider(color = foreground.copy(alpha = .12f))
+                }
                 // Keep the 44 dp action; apply the successive height reductions to the whole row.
                 val trackPadding = if (artist) 8.dp else AlbumTrackRowVerticalPadding
                 val showTrackArtist = !artist && shouldShowAlbumTrackArtist(song, albumArtist)
-                Row(Modifier.fillMaxWidth().clickable { model.playCollection(tracks, index, cloud) }.padding(vertical = trackPadding), verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 2.dp)
+                        .clip(RoundedCornerShape(SearchDesignTokens.StandalonePlayingRowCornerRadiusDp.dp))
+                        .background(trackRowBg)
+                        .clickable { model.playCollection(tracks, index, cloud) }
+                        .padding(horizontal = 8.dp, vertical = trackPadding),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     if (artist) Artwork(song.artwork, Modifier.size(42.dp), cornerRadius = ListArtworkCornerRadius)
                     else Text("${index + 1}", color = muted, fontSize = 13.sp, modifier = Modifier.width(28.dp))
                     val showVip = song.shouldShowVipBadge(model.settings.value)
