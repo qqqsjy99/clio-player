@@ -1108,9 +1108,9 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                         )
                     }
                 }
-                // 搜索展开期间，迷你播放底栏与底部主导航胶囊同帧同步优雅退让，彻底避免突兀悬浮或与键盘冲突。
+                // 搜索展开期间，迷你播放底栏与底部主导航胶囊共用同一条从容退让曲线，同帧同步隐退与恢复。
                 val searchMiniHideProgress = if (phoneAppleSearch) {
-                    searchSmoothstep(0.0f, 0.40f, searchController.progress.coerceIn(0f, 1f))
+                    searchBottomChromeHide(searchController.progress)
                 } else {
                     0f
                 }
@@ -1961,8 +1961,8 @@ internal fun AuraBottomBar(selected: MutableIntState, model: AuraViewModel, back
     val navInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val barHeight = btm.m.auraplayer.ui.player.PlayerNavigationGeometry.barHeight
     val navExit = secondaryProgress
-    // 手机版搜索形变展开时，主导航胶囊柔和下沉微缩淡出，彻底让出底部视觉空间。
-    val searchNavHide = if (!BuildConfig.CLIO_CAR_EDITION) searchSmoothstep(0.0f, 0.42f, searchProgress.coerceIn(0f, 1f)) else 0f
+    // 手机版搜索形变展开时，主导航胶囊与迷你底栏共用同一条从容退让曲线。
+    val searchNavHide = if (!BuildConfig.CLIO_CAR_EDITION) searchBottomChromeHide(searchProgress) else 0f
     val buttonCloseProgress = if (BuildConfig.CLIO_CAR_EDITION) searchPhase(searchProgress, .15f, .85f) else 0f
     val buttonMotionAlpha = if (searchButtonHidden) 0f else (1f - searchExitProgress)
     // Tab ids stay 0 = home, 1 = cloud, 2 = local; pure local mode simply omits the cloud tab.

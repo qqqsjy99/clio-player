@@ -70,7 +70,8 @@ class AppleMusicSearchMotionAndStateTest {
         assertEquals(0f, endFrame.bottomNavAlpha, 0.001f)
         assertEquals(1f, endFrame.miniPlayerHideProgress, 0.001f)
 
-        // 中段飞行期（p = 0.45f）文字与筛选内容尚未显现，避免飞行胶囊压过下方文字
+        // 中段飞行期（p = 0.45f）输入占位与下方内容尚未显现，避免飞行胶囊压过文字；
+        // 至 p = 0.48f 时底部导航与迷你底栏彻底退让完成，与内容轻柔入场无缝衔接。
         val midFlight = computeSearchMorphFrame(
             anchor = anchor,
             target = target,
@@ -83,8 +84,30 @@ class AppleMusicSearchMotionAndStateTest {
         )
         assertEquals(0f, midFlight.fieldContentAlpha, 0.001f)
         assertEquals(0f, midFlight.contentAlpha, 0.001f)
-        assertEquals(0f, midFlight.bottomNavAlpha, 0.001f)
-        assertEquals(1f, midFlight.miniPlayerHideProgress, 0.001f)
+        assertEquals(1f - searchBottomChromeHide(0.45f), midFlight.bottomNavAlpha, 0.001f)
+        assertEquals(searchBottomChromeHide(0.45f), midFlight.miniPlayerHideProgress, 0.001f)
+
+        val handoffPoint = computeSearchMorphFrame(
+            anchor = anchor,
+            target = target,
+            progress = 0.48f,
+            iconSizePx = iconSize,
+            fieldIconStartPaddingPx = iconStartPad,
+            cancelSlideDistancePx = 60f,
+            contentSlideDistancePx = 54f,
+            bottomNavSlideDistancePx = 60f,
+        )
+        assertEquals(0f, handoffPoint.bottomNavAlpha, 0.001f)
+        assertEquals(1f, handoffPoint.miniPlayerHideProgress, 0.001f)
+        assertEquals(0f, handoffPoint.contentAlpha, 0.001f)
+
+        // 校验展开/收起弹簧位于从容优雅区间（避免过冲或「傻快」）
+        val expandSpring = searchMorphSpring(expanding = true)
+        val collapseSpring = searchMorphSpring(expanding = false)
+        assertTrue(expandSpring.stiffness in 200f..280f)
+        assertTrue(expandSpring.dampingRatio in 0.88f..0.95f)
+        assertTrue(collapseSpring.stiffness in 220f..300f)
+        assertTrue(collapseSpring.dampingRatio in 0.90f..0.96f)
 
         // 全程采样及轻微弹簧过冲均无 NaN、尺寸为正且透明度严格位于 [0, 1]
         val samples = listOf(-0.02f, 0f, 0.12f, 0.25f, 0.45f, 0.65f, 0.85f, 1f, 1.02f)

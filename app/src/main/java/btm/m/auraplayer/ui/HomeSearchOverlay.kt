@@ -324,7 +324,10 @@ internal fun PhoneAppleMusicSearchOverlay(
 
     val topInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val navInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val imeBottomInsets = WindowInsets.ime.union(WindowInsets.navigationBars).only(WindowInsetsSides.Bottom)
+    val imeBottomDp = WindowInsets.ime.asPaddingValues().calculateBottomPadding()
+    // 滚动内容区高度始终固定铺满，仅靠 contentPadding.bottom 为输入法留出可滚动缓冲，
+    // 从根本上消除 IME 弹起瞬间父容器高度被压缩引起的滑动内容跳动。
+    val scrollBottomPadding = maxOf(navInset, imeBottomDp) + 28.dp
 
     BoxWithConstraints(
         Modifier
@@ -364,19 +367,16 @@ internal fun PhoneAppleMusicSearchOverlay(
                 progress = progress,
                 iconSizePx = 22.dp.toPx(),
                 fieldIconStartPaddingPx = 15.dp.toPx(),
-                cancelSlideDistancePx = 20.dp.toPx(),
-                contentSlideDistancePx = 24.dp.toPx(),
+                cancelSlideDistancePx = 16.dp.toPx(),
+                contentSlideDistancePx = 12.dp.toPx(),
                 bottomNavSlideDistancePx = 20.dp.toPx(),
             )
         }
-        val fieldMounted = frame.fieldContentAlpha > 0.01f
-        LaunchedEffect(expanded, fieldMounted) {
-            if (expanded && fieldMounted) {
-                delay(24)
-                if (controller.isExpanded) {
-                    runCatching { focusRequester.requestFocus() }
-                    keyboard?.show()
-                }
+        val readyForKeyboard = expanded && progress >= 0.62f && frame.fieldContentAlpha > 0.01f
+        LaunchedEffect(readyForKeyboard) {
+            if (readyForKeyboard) {
+                runCatching { focusRequester.requestFocus() }
+                keyboard?.show()
             }
         }
 
@@ -432,12 +432,12 @@ internal fun PhoneAppleMusicSearchOverlay(
                     if (query.isBlank()) emptyList() else buildSearchSuggestions(query, history, localSongs, limit = 4)
                 }
 
-                // 仅内容区跟随软键盘（IME）与底部导航栏平滑伸缩，顶栏与液态分栏纹丝不动
+                // 滚动容器保持固定全高铺满下方区域（不施加 windowInsetsPadding(ime) 压缩 viewport），
+                // 避免输入法弹出瞬间重算容器高度导致滑动内容向上跳动；底部留白由 LazyColumn contentPadding 承接。
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f)
-                        .windowInsetsPadding(imeBottomInsets)
                         .nestedScroll(scrollDismissKeyboard),
                     contentAlignment = Alignment.TopCenter,
                 ) {
@@ -463,6 +463,7 @@ internal fun PhoneAppleMusicSearchOverlay(
                                     quickShortcuts = quickShortcuts,
                                     localLibrarySummary = localLibrarySummary,
                                     listState = listState,
+                                    bottomPadding = scrollBottomPadding,
                                     enabled = interactive,
                                     onSelectHistory = { term ->
                                         focusManager.clearFocus()
@@ -482,6 +483,7 @@ internal fun PhoneAppleMusicSearchOverlay(
                             SearchUiState.LOADING -> {
                                 SearchLoadingContent(
                                     suggestions = suggestions,
+                                    bottomPadding = scrollBottomPadding,
                                     onSelectSuggestion = { term ->
                                         focusManager.clearFocus()
                                         keyboard?.hide()
@@ -493,6 +495,7 @@ internal fun PhoneAppleMusicSearchOverlay(
                             SearchUiState.ERROR -> {
                                 SearchErrorContent(
                                     message = searchError ?: tr("cloud_search_failed", "云端搜索失败，请重试"),
+                                    bottomPadding = scrollBottomPadding,
                                     onRetry = onRetry,
                                 )
                             }
@@ -503,6 +506,7 @@ internal fun PhoneAppleMusicSearchOverlay(
                                     cloud = filters.cloud,
                                     cloudEnabled = cloudEnabled,
                                     suggestions = suggestions,
+                                    bottomPadding = scrollBottomPadding,
                                     onSelectSuggestion = { term ->
                                         focusManager.clearFocus()
                                         keyboard?.hide()
@@ -521,6 +525,7 @@ internal fun PhoneAppleMusicSearchOverlay(
                                     currentPlayingKey = currentPlayingKey,
                                     isPlaybackActive = isPlaybackActive,
                                     listState = listState,
+                                    bottomPadding = scrollBottomPadding,
                                     enabled = interactive,
                                     onResultClick = { result ->
                                         focusManager.clearFocus()
@@ -542,12 +547,14 @@ internal fun PhoneAppleMusicSearchOverlay(
                         }
                     }
 
-                    // 输入法 / 底部安全区上沿的柔和垂直渐隐承接层，让内容自然融入键盘边缘不生硬截断
+                    // 仅在绘制层随键盘上沿平移的柔和渐隐承接层（零 layout 重排、零内容跳动）
+                    val imeFadeOffsetPx = with(density) { maxOf(imeBottomDp, navInset).toPx() }
                     Box(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .fillMaxWidth()
                             .height(22.dp)
+                            .graphicsLayer { translationY = -imeFadeOffsetPx }
                             .background(
                                 Brush.verticalGradient(
                                     0f to scheme.surface.copy(alpha = 0f),
@@ -1293,8 +1300,8 @@ private fun ScrollableLiquidTabBar(
 /**
  * 空查询态：
  * - 统一 22dp 大圆角与 12dp 同心圆角规范；
- * - 有历史/快捷播放时以整合面板 + 轻盈底部源提示脚注呈现，消除孤立双白卡割裂感；
- * - 无历史时居中浮于分栏与输入法之间的黄金重心，为输入法留足呼吸空间。
+ * - 全程采用稳定的顶部自然流式间距（绝不依赖剩余高度动态居中），保证软键盘弹出/收起时内容 Y 坐标纹丝不动；
+ * - 有历史/快捷播放时以整合面板 + 轻盈底部源提示脚注呈现，消除孤立双白卡割裂感。
  */
 @Composable
 private fun SearchIdleContent(
@@ -1304,6 +1311,7 @@ private fun SearchIdleContent(
     quickShortcuts: List<SearchQuickShortcut>,
     localLibrarySummary: String,
     listState: LazyListState,
+    bottomPadding: Dp,
     enabled: Boolean,
     onSelectHistory: (String) -> Unit,
     onRemoveHistory: (String) -> Unit,
@@ -1336,7 +1344,7 @@ private fun SearchIdleContent(
     LazyColumn(
         state = listState,
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(top = 4.dp, bottom = 26.dp),
+        contentPadding = PaddingValues(top = 6.dp, bottom = bottomPadding),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         if (history.isNotEmpty()) {
@@ -1533,53 +1541,47 @@ private fun SearchIdleContent(
                 }
             }
         } else {
-            // 干净初始空态：在分栏下方与输入法上方之间以统一 22dp/12dp 同心圆角卡片居中落位
-            item(key = "scope_guide_centered") {
-                Box(
+            // 干净初始空态：固定顶部自然流式留白（不随剩余视口高度动态居中），键盘弹出/收起时 ±0px 零跳动
+            item(key = "scope_guide_stable") {
+                Row(
                     modifier = Modifier
-                        .fillParentMaxHeight(0.86f)
-                        .fillMaxWidth(),
-                    contentAlignment = Alignment.Center,
+                        .fillMaxWidth()
+                        .padding(top = 20.dp)
+                        .clip(SearchCardShape)
+                        .background(cardColor)
+                        .border(0.6.dp, dividerColor, SearchCardShape)
+                        .padding(horizontal = 14.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Row(
+                    Box(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(SearchCardShape)
-                            .background(cardColor)
-                            .border(0.6.dp, dividerColor, SearchCardShape)
-                            .padding(horizontal = 14.dp, vertical = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                            .size(44.dp)
+                            .clip(RoundedCornerShape(SearchIconBoxRadius))
+                            .background(scheme.primaryContainer.copy(alpha = if (dark) 0.78f else 0.92f)),
+                        contentAlignment = Alignment.Center,
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(44.dp)
-                                .clip(RoundedCornerShape(SearchIconBoxRadius))
-                                .background(scheme.primaryContainer.copy(alpha = if (dark) 0.78f else 0.92f)),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                imageVector = ClioSearchIcon,
-                                contentDescription = null,
-                                modifier = Modifier.size(20.dp),
-                                tint = scheme.onPrimaryContainer,
-                            )
-                        }
-                        Spacer(Modifier.width(14.dp))
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Icon(
+                            imageVector = ClioSearchIcon,
+                            contentDescription = null,
+                            modifier = Modifier.size(20.dp),
+                            tint = scheme.onPrimaryContainer,
+                        )
+                    }
+                    Spacer(Modifier.width(14.dp))
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text(
+                            text = guideHeadline,
+                            style = MiuixTheme.textStyles.body1,
+                            fontSize = 14.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = scheme.onSurface,
+                        )
+                        if (guideSubtitle.isNotBlank()) {
                             Text(
-                                text = guideHeadline,
-                                style = MiuixTheme.textStyles.body1,
-                                fontSize = 14.5.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = scheme.onSurface,
+                                text = guideSubtitle,
+                                style = MiuixTheme.textStyles.footnote2,
+                                color = scheme.onSurfaceVariantSummary,
                             )
-                            if (guideSubtitle.isNotBlank()) {
-                                Text(
-                                    text = guideSubtitle,
-                                    style = MiuixTheme.textStyles.footnote2,
-                                    color = scheme.onSurfaceVariantSummary,
-                                )
-                            }
                         }
                     }
                 }
@@ -1592,6 +1594,7 @@ private fun SearchIdleContent(
 @Composable
 private fun SearchLoadingContent(
     suggestions: List<SearchSuggestionItem>,
+    bottomPadding: Dp,
     onSelectSuggestion: (String) -> Unit,
 ) {
     val scheme = MiuixTheme.colorScheme
@@ -1612,7 +1615,7 @@ private fun SearchLoadingContent(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(top = 4.dp, bottom = 26.dp),
+        contentPadding = PaddingValues(top = 6.dp, bottom = bottomPadding),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         if (suggestions.isNotEmpty()) {
@@ -1740,10 +1743,11 @@ private fun SearchSuggestionsCard(
     }
 }
 
-/** 错误重试态：清晰克制、统一 22dp 大圆角，无打断式弹窗。 */
+/** 错误重试态：稳定顶部流式排布与统一 22dp 大圆角，不随 IME 重算居中跳动。 */
 @Composable
 private fun SearchErrorContent(
     message: String,
+    bottomPadding: Dp,
     onRetry: () -> Unit,
 ) {
     val scheme = MiuixTheme.colorScheme
@@ -1751,48 +1755,50 @@ private fun SearchErrorContent(
     val cardColor = searchPanelCardColor(dark)
     val dividerColor = searchPanelDividerColor(dark)
 
-    Box(
-        modifier = Modifier.fillMaxSize().padding(bottom = 26.dp),
-        contentAlignment = Alignment.Center,
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(top = 20.dp, bottom = bottomPadding),
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(SearchCardShape)
-                .background(cardColor)
-                .border(0.6.dp, dividerColor, SearchCardShape)
-                .padding(horizontal = 24.dp, vertical = 26.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Text(
-                text = message,
-                style = MiuixTheme.textStyles.body1,
-                fontWeight = FontWeight.Medium,
-                color = scheme.onSurface,
-                textAlign = TextAlign.Center,
-            )
-            Text(
-                text = tr("search_error_subtitle", "请检查网络连接或切换其他音源平台后重试"),
-                style = MiuixTheme.textStyles.footnote2,
-                color = scheme.onSurfaceVariantSummary,
-                textAlign = TextAlign.Center,
-            )
-            Spacer(Modifier.height(4.dp))
-            Box(
+        item(key = "error_card") {
+            Column(
                 modifier = Modifier
-                    .clip(CircleShape)
-                    .background(scheme.primary)
-                    .clickable(onClick = onRetry)
-                    .padding(horizontal = 22.dp, vertical = 9.dp),
-                contentAlignment = Alignment.Center,
+                    .fillMaxWidth()
+                    .clip(SearchCardShape)
+                    .background(cardColor)
+                    .border(0.6.dp, dividerColor, SearchCardShape)
+                    .padding(horizontal = 24.dp, vertical = 26.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Text(
-                    text = tr("retry", "重试"),
-                    fontSize = 13.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = scheme.onPrimary,
+                    text = message,
+                    style = MiuixTheme.textStyles.body1,
+                    fontWeight = FontWeight.Medium,
+                    color = scheme.onSurface,
+                    textAlign = TextAlign.Center,
                 )
+                Text(
+                    text = tr("search_error_subtitle", "请检查网络连接或切换其他音源平台后重试"),
+                    style = MiuixTheme.textStyles.footnote2,
+                    color = scheme.onSurfaceVariantSummary,
+                    textAlign = TextAlign.Center,
+                )
+                Spacer(Modifier.height(4.dp))
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(scheme.primary)
+                        .clickable(onClick = onRetry)
+                        .padding(horizontal = 22.dp, vertical = 9.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = tr("retry", "重试"),
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = scheme.onPrimary,
+                    )
+                }
             }
         }
     }
@@ -1805,6 +1811,7 @@ private fun SearchEmptyResultsContent(
     cloud: Boolean,
     cloudEnabled: Boolean,
     suggestions: List<SearchSuggestionItem>,
+    bottomPadding: Dp,
     onSelectSuggestion: (String) -> Unit,
     onSwitchScope: (Boolean) -> Unit,
 ) {
@@ -1815,7 +1822,7 @@ private fun SearchEmptyResultsContent(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(top = 8.dp, bottom = 26.dp),
+        contentPadding = PaddingValues(top = 12.dp, bottom = bottomPadding),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         item(key = "empty_card") {
@@ -1906,6 +1913,7 @@ private fun SearchResultsContent(
     currentPlayingKey: String?,
     isPlaybackActive: Boolean,
     listState: LazyListState,
+    bottomPadding: Dp,
     enabled: Boolean,
     onResultClick: (HomeSearchResult) -> Unit,
     onResultMore: (HomeSearchResult) -> (() -> Unit)?,
@@ -1921,7 +1929,7 @@ private fun SearchResultsContent(
     LazyColumn(
         state = listState,
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(top = 4.dp, bottom = 26.dp),
+        contentPadding = PaddingValues(top = 6.dp, bottom = bottomPadding),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         sections.forEach { section ->

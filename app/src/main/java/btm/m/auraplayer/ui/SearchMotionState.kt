@@ -110,14 +110,23 @@ internal data class SearchMorphFrame(
 )
 
 /**
- * 参考 Apple Music 的悬浮胶囊搜索形变曲线：
- * 展开带极克制的弹性阻尼到位，收起干脆紧实回位，并支持中途打断平滑反向。
+ * 底部主导航胶囊与迷你播放底栏在搜索展开期间的统一退让曲线。
+ * 0.00 -> 0.48 从容舒展退让，与搜索圆钮起步拉伸平滑衔接。
+ */
+internal fun searchBottomChromeHide(progress: Float): Float =
+    searchSmoothstep(0.0f, 0.48f, progress.coerceIn(0f, 1f))
+
+/**
+ * 参考 Apple Music / iOS 流体响应的悬浮胶囊搜索形变曲线（v1.0.53 舒缓调校）：
+ * 展开采用 response≈0.41s 的柔和阻尼弹簧（stiffness = 235, dampingRatio = 0.90），
+ * 告别过快冲顶的「傻快」感；收起略紧实利落（stiffness = 265, dampingRatio = 0.93），
+ * 并支持中途打断无缝反向。
  */
 internal fun searchMorphSpring(expanding: Boolean): SpringSpec<Float> =
     if (expanding) {
-        spring(dampingRatio = 0.86f, stiffness = 420f, visibilityThreshold = 0.001f)
+        spring(dampingRatio = 0.90f, stiffness = 235f, visibilityThreshold = 0.001f)
     } else {
-        spring(dampingRatio = 0.94f, stiffness = 390f, visibilityThreshold = 0.001f)
+        spring(dampingRatio = 0.93f, stiffness = 265f, visibilityThreshold = 0.001f)
     }
 
 internal fun searchSmoothstep(edge0: Float, edge1: Float, x: Float): Float {
@@ -165,15 +174,19 @@ internal fun computeSearchMorphFrame(
     val cornerRadius = (minOf(width, height) * 0.5f).coerceAtLeast(1f)
 
     val startIconLeft = ((safeAnchor.width - iconSizePx) * 0.5f).coerceAtLeast(0f)
-    val iconLeftOffset = searchLerp(startIconLeft, fieldIconStartPaddingPx, searchSmoothstep(0.05f, 0.78f, clamped))
+    val iconLeftOffset = searchLerp(startIconLeft, fieldIconStartPaddingPx, searchSmoothstep(0.08f, 0.82f, clamped))
 
-    // 胶囊拉宽到位后再淡入文字与清除键，收起时抢先淡出避免被窄胶囊挤压截断；
-    // 筛选条与内容区同样在胶囊飞抵顶部前错峰进出，避免飞行中的胶囊压过文字。
-    val fieldContentAlpha = searchSmoothstep(0.52f, 0.88f, clamped)
-    val cancelPhase = searchSmoothstep(0.55f, 0.94f, clamped)
-    val scrimAlpha = searchSmoothstep(0.0f, 0.72f, clamped)
-    val contentAlpha = searchSmoothstep(0.58f, 0.96f, clamped)
-    val navHide = searchSmoothstep(0.0f, 0.40f, clamped)
+    // 和谐流体相位编排：
+    // - 0.00..0.48：底栏与迷你播放器从容微缩下沉退让；
+    // - 0.00..0.82：背景浅幕布与柔焦舒缓铺开；
+    // - 0.46..0.88：胶囊拉宽至足够宽度后温和淡入输入框占位/文本与清除键；
+    // - 0.50..0.92：右侧「取消」轻柔滑入；
+    // - 0.48..0.96：液态分栏与内容区伴随极轻柔上浮渐显，避免憋到最后突兀冒出。
+    val fieldContentAlpha = searchSmoothstep(0.46f, 0.88f, clamped)
+    val cancelPhase = searchSmoothstep(0.50f, 0.92f, clamped)
+    val scrimAlpha = searchSmoothstep(0.0f, 0.82f, clamped)
+    val contentAlpha = searchSmoothstep(0.48f, 0.96f, clamped)
+    val navHide = searchBottomChromeHide(clamped)
 
     return SearchMorphFrame(
         left = left,
